@@ -1,13 +1,9 @@
 # Rust build artifacts
 native/target/
-src-tauri/target/
 
 # Installer & bundle outputs
-dist/
 dist-installer/
-
-# Node dependencies
-node_modules/
+test-build/
 
 # OS / editor files
 .DS_Store
