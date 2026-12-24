@@ -41,8 +41,7 @@ The full rules, including what is banned, are in [DESIGN.md](DESIGN.md).
 
 Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
 
-Boards are stored in `%APPDATA%\com.refboard.desktop`. To keep them beside the program instead, put an empty
-`portable.txt` next to `refboard-native.exe`; the data then goes in `refboard-data`.
+Boards are stored in `%APPDATA%\com.refboard.desktop`.
 
 ```
 cd native
@@ -60,4 +59,3 @@ The app checks this repository's GitHub releases once a day (Settings > Updates)
 
  1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
  2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe` attached.
- 3. For portable copies, also attach `Refboard-Portable-x.y.z.zip` containing `refboard-native.exe`.
