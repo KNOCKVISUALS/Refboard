@@ -1,0 +1,544 @@
+use eframe::egui::Color32;
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const MAX_HISTORY: usize = 50;
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn uid(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let t = now_ms();
+    format!("{prefix}_{:x}_{:x}", t & 0xFFFFF, c)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppState {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub active_board_id: String,
+    #[serde(default)]
+    pub settings: Settings,
+    #[serde(default)]
+    pub collections: Vec<Collection>,
+    #[serde(default)]
+    pub palettes: Vec<SavedPalette>,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+    #[serde(default)]
+    pub boards: Vec<Board>,
+    #[serde(default, rename = "_v12Clean")]
+    pub v12_clean: bool,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(default = "default_grid")]
+    pub grid_mode: String, // "none" | "dots" | "lines"
+    #[serde(default = "default_true")]
+    pub snap_enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_captions: bool,
+    #[serde(default = "default_true")]
+    pub auto_save: bool,
+    #[serde(default = "default_one")]
+    pub canvas_opacity: f32,
+    #[serde(default)]
+    pub pin_topbar: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            grid_mode: default_grid(),
+            snap_enabled: true,
+            show_captions: true,
+            auto_save: true,
+            canvas_opacity: 1.0,
+            pin_topbar: false,
+        }
+    }
+}
+
+fn default_grid() -> String {
+    "none".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_one() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedPalette {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub colors: Vec<String>,
+    #[serde(default)]
+    pub source_asset_id: Option<String>,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asset {
+    pub id: String,
+    #[serde(default = "default_image_type")]
+    pub r#type: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub thumb_name: Option<String>,
+    #[serde(default = "default_w")]
+    pub width: u32,
+    #[serde(default = "default_h")]
+    pub height: u32,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub palette: Vec<String>,
+    #[serde(default)]
+    pub collection_id: Option<String>,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+fn default_image_type() -> String {
+    "image".into()
+}
+fn default_w() -> u32 {
+    800
+}
+fn default_h() -> u32 {
+    600
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewport {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default = "default_one")]
+    pub zoom: f32,
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Board {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_preset")]
+    pub preset: String,
+    #[serde(default = "default_accent_hex")]
+    pub color: String,
+    #[serde(default = "default_bg")]
+    pub background: String,
+    #[serde(default)]
+    pub viewport: Viewport,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default)]
+    pub items: Vec<BoardItem>,
+}
+
+fn default_preset() -> String {
+    "art-direction".into()
+}
+fn default_accent_hex() -> String {
+    "#3892BA".into()
+}
+fn default_bg() -> String {
+    "bg-charcoal".into()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItem {
+    pub id: String,
+    pub r#type: String, // image|section|heading|text|sticky|swatch|palette|link|separator|shape|arrow
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default = "default_item_w")]
+    pub w: f32,
+    #[serde(default = "default_item_h")]
+    pub h: f32,
+    #[serde(default)]
+    pub z: i32,
+    #[serde(default)]
+    pub rotation: f32,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    // Image
+    #[serde(default)]
+    pub asset_id: Option<String>,
+    #[serde(default)]
+    pub fit: Option<String>, // "contain" | "cover"
+    #[serde(default)]
+    pub caption: Option<String>,
+    // Text / Heading / Sticky / Section / Link
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<f32>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub align: Option<String>,
+    // Sticky
+    #[serde(default)]
+    pub tone: Option<String>,
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub fg: Option<String>,
+    // Swatch / Palette
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub hex: Option<String>,
+    #[serde(default)]
+    pub colors: Option<Vec<String>>,
+    // Section / Shape
+    #[serde(default)]
+    pub border_color: Option<String>,
+    #[serde(default)]
+    pub fill: Option<String>,
+    #[serde(default)]
+    pub stroke: Option<String>,
+    #[serde(default)]
+    pub stroke_width: Option<f32>,
+    #[serde(default)]
+    pub shape_kind: Option<String>, // "rect" | "circle"
+    #[serde(default)]
+    pub radius: Option<f32>,
+    // Separator / Arrow endpoints normalized [0..1]
+    #[serde(default)]
+    pub x1: Option<f32>,
+    #[serde(default)]
+    pub y1: Option<f32>,
+    #[serde(default)]
+    pub x2: Option<f32>,
+    #[serde(default)]
+    pub y2: Option<f32>,
+    #[serde(default)]
+    pub thickness: Option<f32>,
+    // Link
+    #[serde(default)]
+    pub source_url: Option<String>,
+}
+
+fn default_item_w() -> f32 {
+    240.0
+}
+fn default_item_h() -> f32 {
+    160.0
+}
+
+impl BoardItem {
+    pub fn new(kind: &str, x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            id: uid("obj"),
+            r#type: kind.into(),
+            x,
+            y,
+            w,
+            h,
+            z: 0,
+            rotation: 0.0,
+            locked: false,
+            group_id: None,
+            asset_id: None,
+            fit: None,
+            caption: None,
+            text: None,
+            title: None,
+            label: None,
+            font_size: None,
+            color: None,
+            align: None,
+            tone: None,
+            bg: None,
+            fg: None,
+            name: None,
+            hex: None,
+            colors: None,
+            border_color: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            shape_kind: None,
+            radius: None,
+            x1: None,
+            y1: None,
+            x2: None,
+            y2: None,
+            thickness: None,
+            source_url: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct UndoSnapshot {
+    pub board_id: String,
+    pub items: Vec<BoardItem>,
+    pub background: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workspace {
+    Reference,
+    Moodboard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Select,
+    Pan,
+    Heading,
+    Text,
+    Sticky,
+    Swatch,
+    Section,
+    Separator,
+    Shape,
+    Arrow,
+}
+
+pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
+    ("bg-pure-dark", "Pure Black", Color32::from_rgb(0x00, 0x00, 0x00)),
+    ("bg-charcoal", "Charcoal", Color32::from_rgb(0x1D, 0x1D, 0x1D)),
+    ("bg-graphite", "Dark Gray", Color32::from_rgb(0x28, 0x28, 0x28)),
+    ("bg-warm-dark", "Medium Gray", Color32::from_rgb(0x53, 0x53, 0x53)),
+    ("bg-slate", "Light Gray", Color32::from_rgb(0xB8, 0xB8, 0xB8)),
+    ("bg-studio-light", "Pure White", Color32::from_rgb(0xFF, 0xFF, 0xFF)),
+];
+
+pub fn bg_color(id: &str) -> Color32 {
+    for (bid, _, col) in PS_BACKGROUNDS {
+        if *bid == id {
+            return *col;
+        }
+    }
+    Color32::from_rgb(0x1D, 0x1D, 0x1D)
+}
+
+pub fn is_light_bg(id: &str) -> bool {
+    id == "bg-slate" || id == "bg-studio-light"
+}
+
+pub const STICKY_TONES: &[(&str, &str, &str, &str)] = &[
+    ("paper", "Warm Paper", "#E6DEC8", "#23201A"),
+    ("sage", "Muted Sage", "#C9D8CB", "#1C241E"),
+    ("slate", "Cool Slate", "#C7D2E2", "#1B212A"),
+    ("blush", "Soft Clay", "#E2CFC8", "#2A1F1C"),
+    ("charcoal", "Ink Dark", "#2A2A32", "#ECECEF"),
+];
+
+pub const BOARD_PRESETS: &[(&str, &str, &str)] = &[
+    ("brand-identity", "Brand Identity", "#4E8DF5"),
+    ("poster-design", "Poster Design", "#E07A5F"),
+    ("album-artwork", "Album Artwork", "#9B7EDE"),
+    ("editorial", "Editorial", "#6FB98F"),
+    ("typography", "Typography", "#D8A04A"),
+    ("packaging", "Packaging", "#58B4C4"),
+    ("ui-inspiration", "UI Inspiration", "#5E81F4"),
+    ("photography", "Photography", "#B8B8C2"),
+    ("art-direction", "Art Direction", "#D96B98"),
+];
+
+pub fn parse_hex(input: &str) -> Option<Color32> {
+    let h = input.trim().trim_start_matches('#');
+    if h.len() == 3 {
+        let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()?;
+        let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()?;
+        let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()?;
+        Some(Color32::from_rgb(r, g, b))
+    } else if h.len() == 6 {
+        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+        Some(Color32::from_rgb(r, g, b))
+    } else if h.len() == 8 {
+        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+        let a = u8::from_str_radix(&h[6..8], 16).ok()?;
+        Some(Color32::from_rgba_unmultiplied(r, g, b, a))
+    } else {
+        None
+    }
+}
+
+pub fn normalize_hex(input: &str) -> Option<String> {
+    let c = parse_hex(input)?;
+    Some(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))
+}
+
+pub fn color_to_hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+pub fn normalize_angle(deg: f32) -> f32 {
+    let mut a = deg.rem_euclid(360.0);
+    if a > 180.0 {
+        a -= 360.0;
+    }
+    if a.abs() < 0.05 {
+        0.0
+    } else {
+        (a * 10.0).round() / 10.0
+    }
+}
+
+pub fn default_state() -> AppState {
+    let ref_id = uid("brd");
+    let mood_id = uid("brd");
+    let t = now_ms();
+
+    let mut sec = BoardItem::new("section", -380.0, -210.0, 760.0, 400.0);
+    sec.z = 0;
+    sec.title = Some("Creative Direction".into());
+    sec.border_color = Some("#3A3A44".into());
+
+    let mut hdg = BoardItem::new("heading", -348.0, -176.0, 440.0, 46.0);
+    hdg.z = 1;
+    hdg.text = Some("Quiet, Editorial, Tactile.".into());
+    hdg.font_size = Some(28.0);
+    hdg.color = Some("#ECECEF".into());
+
+    let mut txt = BoardItem::new("text", -348.0, -120.0, 380.0, 72.0);
+    txt.z = 2;
+    txt.text = Some("Combine high-contrast neutral photography with restrained studio blues, generous negative space, and clean grotesque typography.".into());
+    txt.font_size = Some(13.0);
+    txt.color = Some("#A0A0AA".into());
+
+    let mut sep = BoardItem::new("separator", -348.0, -28.0, 690.0, 12.0);
+    sep.z = 3;
+    sep.color = Some("#3F3F4A".into());
+
+    let mut st = BoardItem::new("sticky", -348.0, 4.0, 210.0, 146.0);
+    st.z = 4;
+    st.label = Some("Note".into());
+    st.text = Some("Drop your key visual references here, then extract a palette directly into this board.".into());
+    st.tone = Some("paper".into());
+    st.bg = Some("#E6DEC8".into());
+    st.fg = Some("#23201A".into());
+
+    let mut sw1 = BoardItem::new("swatch", -110.0, 4.0, 112.0, 146.0);
+    sw1.z = 5;
+    sw1.name = Some("Studio Charcoal".into());
+    sw1.hex = Some("#1A1A1D".into());
+
+    let mut sw2 = BoardItem::new("swatch", 16.0, 4.0, 112.0, 146.0);
+    sw2.z = 6;
+    sw2.name = Some("Accent Blue".into());
+    sw2.hex = Some("#3892BA".into());
+
+    let mut sw3 = BoardItem::new("swatch", 142.0, 4.0, 112.0, 146.0);
+    sw3.z = 7;
+    sw3.name = Some("Warm Bone".into());
+    sw3.hex = Some("#E6DEC8".into());
+
+    AppState {
+        version: 1,
+        active_board_id: ref_id.clone(),
+        settings: Settings::default(),
+        collections: vec![
+            Collection {
+                id: "col_inspiration".into(),
+                name: "General Inspiration".into(),
+                created_at: t,
+            },
+            Collection {
+                id: "col_type".into(),
+                name: "Typography & Print".into(),
+                created_at: t,
+            },
+        ],
+        palettes: vec![],
+        assets: vec![],
+        boards: vec![
+            Board {
+                id: ref_id,
+                name: "Studio References".into(),
+                preset: "art-direction".into(),
+                color: "#3892BA".into(),
+                background: "bg-charcoal".into(),
+                viewport: Viewport::default(),
+                created_at: t,
+                updated_at: t,
+                items: vec![],
+            },
+            Board {
+                id: mood_id,
+                name: "Brand Direction 01".into(),
+                preset: "brand-identity".into(),
+                color: "#D8A04A".into(),
+                background: "bg-graphite".into(),
+                viewport: Viewport::default(),
+                created_at: t,
+                updated_at: t,
+                items: vec![sec, hdg, txt, sep, st, sw1, sw2, sw3],
+            },
+        ],
+        v12_clean: true,
+    }
+}

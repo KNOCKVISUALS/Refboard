@@ -1,0 +1,26 @@
+[package]
+name = "refboard-native"
+version = "3.0.0"
+description = "Refboard — pure native Rust GPU reference & moodboard app (zero WebView2)"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+rfd = "0.15"
+arboard = "3"
+open = "5"
+ureq = "2"
+raw-window-handle = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

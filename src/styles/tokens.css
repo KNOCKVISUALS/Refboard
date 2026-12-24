@@ -1,0 +1,151 @@
+/* Refboard Design System Tokens
+ * UXP-safe: solid surfaces, subtle 1px borders, zero backdrop-filter, zero CSS grid.
+ */
+
+:root {
+  /* Core Palette — PureRef Matte Neutral Charcoal */
+  --bg-canvas: #1A1A1A;
+  --bg-app: #141414;
+  --bg-surface: #141414;
+  --bg-elevated: #222224;
+  --bg-hover: rgba(255, 255, 255, 0.07);
+  --bg-active: rgba(255, 255, 255, 0.11);
+  --bg-input: transparent;
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-focus: #3892BA;
+
+  /* Text */
+  --text-primary: #E8E8EA;
+  --text-secondary: #8C8C92;
+  --text-muted: #5C5C64;
+  --text-on-accent: #FFFFFF;
+
+  /* Restrained PureRef Cyan-Blue Accent */
+  --accent: #3892BA;
+  --accent-hover: #47A4CE;
+  --accent-soft: rgba(56, 146, 186, 0.16);
+  --accent-border: rgba(56, 146, 186, 0.55);
+
+  /* Semantic */
+  --danger: #DF5A5A;
+  --danger-soft: rgba(223, 90, 90, 0.14);
+  --success: #45B27C;
+  --warning: #D8A04A;
+  --guide-color: #3892BA;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Roboto", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Consolas", "Courier New", monospace;
+
+  /* Type Scale (compact studio proportions) */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 11.5px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  /* Radii (crisp, restrained) */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Sizing — Balanced PureRef slim chrome */
+  --topbar-h: 34px;
+  --rail-w: 42px;
+  --inspector-w: 240px;
+
+  /* Elevation (subtle, UXP-safe shadows) */
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.48);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.62);
+
+  /* Motion */
+  --ease-fast: 110ms ease;
+  --ease-med: 170ms ease;
+}
+
+/* Global Reset */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input, textarea, select {
+  font-family: inherit;
+  color: inherit;
+  user-select: text;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+button, [role="button"] {
+  font-family: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  box-shadow: none;
+}
+
+button:disabled,
+[role="button"].is-disabled,
+[role="button"][aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+/* Subtle Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #36363F;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4A4A56;
+}
