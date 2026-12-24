@@ -1,0 +1,1495 @@
+//! Drives the real app frame by frame with synthetic input: no window, no GPU, and an isolated
+//! data folder (see `storage::resolve_data_root`). None of these touch the system clipboard.
+
+use super::*;
+use crate::arrange::Layout;
+use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+
+const SCREEN: Vec2 = vec2(1200.0, 800.0);
+
+pub(super) struct Rig {
+    pub(super) ctx: egui::Context,
+    pub(super) app: RefboardApp,
+    time: f64,
+    pub(super) mods: Modifiers,
+    screen: Vec2,
+    /// How long the app said it can sleep after the last frame.
+    sleep: Duration,
+}
+
+impl Rig {
+    pub(super) fn new() -> Self {
+        let ctx = egui::Context::default();
+        let mut app = RefboardApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        app.state = crate::model::default_state();
+        app.state.settings.auto_save = false;
+        app.vp = Viewport::default();
+        app.launch_peek_until = Instant::now();
+        let mut r = Self { ctx, app, time: 0.0, mods: Modifiers::NONE, screen: SCREEN, sleep: Duration::ZERO };
+        r.frame(vec![]);
+        r
+    }
+
+    pub(super) fn frame(&mut self, events: Vec<Event>) {
+        self.frame_after(0.4, events); // Long enough that separate clicks never read as double-clicks.
+    }
+
+    pub(super) fn frame_after(&mut self, secs: f64, events: Vec<Event>) {
+        self.time += secs;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
+            time: Some(self.time),
+            max_texture_side: Some(16384),
+            modifiers: self.mods,
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let out = self.ctx.run(input, |ctx| app.ui(ctx));
+        self.sleep = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        self.ctx.tessellate(out.shapes, 1.0);
+    }
+
+    pub(super) fn sleep(&self) -> Duration {
+        self.sleep
+    }
+
+    pub(super) fn key(&mut self, key: Key, mods: Modifiers) {
+        self.mods = mods;
+        let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: mods };
+        self.frame(vec![ev(true)]);
+        self.frame(vec![ev(false)]);
+        self.mods = Modifiers::NONE;
+    }
+
+    pub(super) fn hover(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![]);
+    }
+
+    pub(super) fn button(&mut self, p: Pos2, button: PointerButton, pressed: bool) {
+        let modifiers = self.mods;
+        self.frame(vec![Event::PointerButton { pos: p, button, pressed, modifiers }]);
+    }
+
+    pub(super) fn drag(&mut self, a: Pos2, b: Pos2) {
+        self.hover(a);
+        self.button(a, PointerButton::Primary, true);
+        self.frame(vec![Event::PointerMoved(a.lerp(b, 0.5))]);
+        self.frame(vec![Event::PointerMoved(b)]);
+        self.button(b, PointerButton::Primary, false);
+        self.frame(vec![]);
+    }
+
+    pub(super) fn click(&mut self, p: Pos2) {
+        self.hover(p);
+        self.button(p, PointerButton::Primary, true);
+        self.button(p, PointerButton::Primary, false);
+        self.frame(vec![]);
+    }
+
+    pub(super) fn wait(&mut self, what: &str, done: impl Fn(&RefboardApp) -> bool) {
+        for _ in 0..1500 {
+            self.frame(vec![]);
+            if done(&self.app) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    /// Register an image file with a distinct colour in every pixel.
+    pub(super) fn asset(&mut self, w: u32, h: u32) -> String {
+        let (_, assets, _) = storage::ensure_dirs();
+        let id = uid("ast");
+        image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, (x / 256 * 16 + y / 256) as u8]))
+            .save(assets.join(format!("{id}.png")))
+            .unwrap();
+        self.app.state.assets.push(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "t", "fileName": format!("{id}.png"), "width": w, "height": h
+            }))
+            .unwrap(),
+        );
+        id
+    }
+
+    pub(super) fn image(&mut self, asset: &str, x: f32, y: f32, w: f32, h: f32) -> String {
+        let mut it = BoardItem::new("image", x, y, w, h);
+        it.asset_id = Some(asset.into());
+        it.z = self.app.next_z();
+        let id = it.id.clone();
+        self.app.active_board_mut().items.push(it);
+        id
+    }
+
+    pub(super) fn item(&self, id: &str) -> BoardItem {
+        self.app.active_board().items.iter().find(|i| i.id == id).unwrap().clone()
+    }
+
+    pub(super) fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.app.world_to_screen(pos2(x, y))
+    }
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.6
+}
+
+#[test]
+fn crop_by_dragging_margins_then_undo_and_reset() {
+    let mut r = Rig::new();
+    let a = r.asset(400, 300);
+    let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
+    r.app.selected = vec![id.clone()];
+    r.key(Key::C, Modifiers::SHIFT);
+    assert!(r.app.crop.is_some());
+
+    let (from, to) = (r.at(-200.0, 60.0), r.at(-100.0, 60.0));
+    r.drag(from, to);
+    let (from, to) = (r.at(200.0, 150.0), r.at(120.0, 90.0));
+    r.drag(from, to);
+    assert!(r.item(&id).crop.is_none(), "nothing is committed until applied");
+    r.key(Key::Enter, Modifiers::NONE);
+
+    let it = r.item(&id);
+    let c = it.crop.unwrap();
+    assert!((c[0] - 0.25).abs() < 0.01 && c[1] == 0.0 && (c[2] - 0.8).abs() < 0.01 && (c[3] - 0.8).abs() < 0.01, "{c:?}");
+    assert!(close(it.x, -100.0) && close(it.y, -150.0) && close(it.w, 220.0) && close(it.h, 240.0));
+
+    r.app.undo();
+    assert!(r.item(&id).crop.is_none() && close(r.item(&id).w, 400.0));
+    r.app.redo();
+    r.app.reset_crop(&id);
+    let it = r.item(&id);
+    assert!(it.crop.is_none() && close(it.x, -200.0) && close(it.w, 400.0) && close(it.h, 300.0));
+}
+
+#[test]
+fn crop_cancel_and_click_away() {
+    let mut r = Rig::new();
+    let a = r.asset(400, 300);
+    let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
+    r.app.selected = vec![id.clone()];
+    for (apply, expect) in [(false, false), (true, true)] {
+        r.key(Key::C, Modifiers::SHIFT);
+        let (from, to) = (r.at(200.0, 60.0), r.at(100.0, 60.0));
+        r.drag(from, to);
+        if apply {
+            let away = r.at(0.0, 300.0);
+            r.click(away);
+        } else {
+            r.key(Key::Escape, Modifiers::NONE);
+        }
+        assert!(r.app.crop.is_none());
+        assert_eq!(r.item(&id).crop.is_some(), expect);
+        assert_eq!(r.app.selected, vec![id.clone()]);
+    }
+    // Deleting the image from under the crop tool must not leave it dangling.
+    r.key(Key::C, Modifiers::SHIFT);
+    r.app.delete_selected();
+    r.frame(vec![]);
+    assert!(r.app.crop.is_none());
+}
+
+#[test]
+fn flip_and_grayscale_shortcuts_do_not_trigger_tools() {
+    let mut r = Rig::new();
+    let a = r.asset(40, 30);
+    let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
+    r.app.workspace = Workspace::Moodboard;
+    r.app.active_board_mut().items[0].rotation = 30.0;
+    r.app.selected = vec![id.clone()];
+    r.key(Key::H, Modifiers::SHIFT);
+    let it = r.item(&id);
+    assert!(it.flip_h && !it.flip_v && close(it.rotation, -30.0));
+    r.key(Key::V, Modifiers::SHIFT);
+    assert!(r.item(&id).flip_v && close(r.item(&id).rotation, 30.0));
+    r.key(Key::G, Modifiers::NONE);
+    assert!(r.item(&id).grayscale && !r.app.active_board().grayscale);
+    assert!(r.app.tool == Tool::Select);
+    r.key(Key::G, Modifiers::SHIFT);
+    assert!(r.app.active_board().grayscale);
+    r.key(Key::H, Modifiers::NONE);
+    assert!(r.app.tool == Tool::Pan, "plain H still picks the hand tool");
+}
+
+#[test]
+fn eyedropper_reads_exact_original_pixels() {
+    let mut r = Rig::new();
+    // Larger than any proxy in use, so only the original file has these exact values.
+    let a = r.asset(1000, 750);
+    let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
+    r.key(Key::E, Modifiers::NONE);
+    let p = r.at(-99.9, -49.9); // 100.1/400 of the width, 100.1/300 of the height
+    r.hover(p);
+    r.wait("pixels", |a| a.sampled(0, 0).is_some());
+    let px = |x: u32, y: u32| Color32::from_rgb((x % 256) as u8, (y % 256) as u8, (x / 256 * 16 + y / 256) as u8);
+    assert_eq!(r.app.sampled(0, 0), Some(px(250, 250)));
+    assert_eq!(r.app.sampled(1, -1), Some(px(251, 249)));
+
+    // Flipped and cropped: still the pixel you are looking at.
+    {
+        let it = r.app.active_board_mut().items.iter_mut().find(|i| i.id == id).unwrap();
+        it.flip_h = true;
+        it.crop = Some([0.0, 0.0, 0.5, 1.0]);
+    }
+    r.hover(p + vec2(0.01, 0.0));
+    assert_eq!(r.app.sampled(0, 0), Some(px(374, 250)));
+    assert_eq!(r.app.sampled(1, 0), Some(px(373, 250)));
+
+    r.mods = Modifiers::SHIFT;
+    r.click(p);
+    r.click(p);
+    r.mods = Modifiers::NONE;
+    let sw: Vec<BoardItem> = r.app.active_board().items.iter().filter(|i| i.r#type == "swatch").cloned().collect();
+    assert_eq!(sw.len(), 2);
+    assert_eq!(sw[0].hex.as_deref(), Some(color_to_hex(px(374, 250)).as_str()));
+    assert!(sw[1].y >= sw[0].y + sw[0].h, "swatches stack instead of overlapping");
+
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.eyedropper.is_none());
+}
+
+#[test]
+fn pack_shortcut_arranges_without_overlap_and_leaves_locked_items() {
+    let mut r = Rig::new();
+    let a = r.asset(40, 30);
+    for i in 0..25 {
+        let s = 60.0 + (i * 37 % 200) as f32;
+        let id = r.image(&a, (i * 13 % 90) as f32, (i * 29 % 70) as f32, s, s * 0.7);
+        if i % 5 == 0 {
+            r.app.active_board_mut().items.iter_mut().find(|x| x.id == id).unwrap().rotation = 35.0;
+        }
+    }
+    let locked = r.image(&a, 0.0, 0.0, 100.0, 100.0);
+    r.app.active_board_mut().items.last_mut().unwrap().locked = true;
+    let before = r.app.active_board().items.clone();
+
+    for layout in [None, Some(Layout::Grid), Some(Layout::Rows), Some(Layout::Columns)] {
+        match layout {
+            None => r.key(Key::P, Modifiers::COMMAND | Modifiers::CTRL),
+            Some(l) => r.app.arrange_items(l),
+        }
+        assert_eq!((r.item(&locked).x, r.item(&locked).y), (0.0, 0.0));
+        let boxes: Vec<Rect> = r
+            .app
+            .active_board()
+            .items
+            .iter()
+            .map(|i| {
+                let c = rotated_rect_corners(Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h)), i.rotation.to_radians());
+                Rect::from_points(&c).shrink(0.5)
+            })
+            .collect();
+        for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                assert!(!boxes[i].intersects(boxes[j]), "{i} overlaps {j}");
+            }
+        }
+        r.app.undo();
+        for (x, y) in r.app.active_board().items.iter().zip(&before) {
+            assert_eq!((x.x, x.y, x.w, x.h), (y.x, y.y, y.w, y.h));
+        }
+    }
+}
+
+#[test]
+fn arranging_inside_a_section_stays_inside_it() {
+    let mut r = Rig::new();
+    let a = r.asset(40, 30);
+    let mut sec = BoardItem::new("section", 0.0, 0.0, 300.0, 200.0);
+    sec.title = Some("S".into());
+    let sid = sec.id.clone();
+    r.app.active_board_mut().items.push(sec);
+    let ids: Vec<String> = (0..6).map(|i| r.image(&a, 10.0 + i as f32 * 20.0, 10.0, 160.0, 120.0)).collect();
+    r.app.selected = ids.clone();
+    r.app.arrange_items(Layout::Pack);
+    let s = r.item(&sid);
+    let sr = Rect::from_min_size(pos2(s.x, s.y), vec2(s.w, s.h));
+    for id in ids {
+        let i = r.item(&id);
+        assert!(sr.contains_rect(Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h))));
+    }
+}
+
+#[test]
+fn textures_follow_zoom_and_off_screen_ones_are_freed() {
+    let mut r = Rig::new();
+    let a0 = r.asset(1600, 1200);
+    // Imports always leave a 512px thumbnail on disk; proxies are made from it.
+    let (_, _, thumbs) = storage::ensure_dirs();
+    image::RgbImage::new(512, 384).save(thumbs.join(format!("{a0}.jpg"))).unwrap();
+    r.app.state.assets[0].thumb_name = Some(format!("{a0}.jpg"));
+    let base = r.app.state.assets[0].clone();
+    // 300 distinct assets backed by one file, laid out 20 x 15.
+    for i in 0..300 {
+        let mut a = base.clone();
+        a.id = format!("{a0}_{i}");
+        r.app.state.assets.push(a);
+        r.image(&format!("{a0}_{i}"), (i % 20) as f32 * 320.0, (i / 20) as f32 * 240.0, 300.0, 225.0);
+    }
+    r.app.vp = Viewport { x: 10.0, y: 10.0, zoom: 0.18 };
+    r.wait("all proxies", |a| a.textures.len() == 300);
+    assert!(r.app.textures.values().all(|s| s.tier == 256 && s.tex.size()[0] <= 256));
+    let mb = |a: &RefboardApp| a.textures.values().map(|s| crate::tiers::bytes(s.tex.size())).sum::<usize>() >> 20;
+    assert!(mb(&r.app) < 90, "{} MB", mb(&r.app));
+
+    // Zoom right into one image: it sharpens, the rest shrink to the off-screen budget.
+    let first = format!("{a0}_0");
+    r.app.vp = Viewport { x: 0.0, y: 0.0, zoom: 4.0 };
+    r.wait("sharp texture", |a| a.textures.get(&first).is_some_and(|s| s.tier == 2048));
+    assert!(r.app.loading_tex.len() <= 6);
+    let off: usize = r
+        .app
+        .textures
+        .values()
+        .filter(|s| s.last_seen.elapsed() > Duration::from_millis(50))
+        .map(|s| crate::tiers::bytes(s.tex.size()))
+        .sum();
+    assert!(off <= crate::tiers::TEXTURE_BUDGET);
+
+    // Pan away: the sharp texture goes after a moment.
+    r.app.vp = Viewport { x: -90000.0, y: 0.0, zoom: 4.0 };
+    r.frame(vec![]);
+    std::thread::sleep(Duration::from_millis(1700));
+    r.frame(vec![]);
+    assert!(!r.app.textures.contains_key(&first));
+}
+
+#[test]
+fn missing_files_do_not_retry_forever() {
+    let mut r = Rig::new();
+    let a = r.asset(20, 20);
+    r.app.state.assets[0].file_name = Some("nope.png".into());
+    r.image(&a, 0.0, 0.0, 100.0, 100.0);
+    r.wait("failure", |x| x.failed_tex.contains_key(&a));
+    for _ in 0..5 {
+        r.frame(vec![]);
+    }
+    assert!(r.app.loading_tex.is_empty());
+}
+
+#[test]
+fn board_file_round_trip_through_the_app() {
+    let mut r = Rig::new();
+    let a = r.asset(64, 48);
+    let id = r.image(&a, 5.0, 6.0, 200.0, 150.0);
+    r.app.active_board_mut().items[0].flip_h = true;
+    r.app.active_board_mut().name = "Trip".into();
+    let boards = r.app.state.boards.len();
+    let path = storage::data_root().join("trip.refb");
+    r.app.export_board_to(path.clone());
+    r.wait("export", |_| path.exists());
+    r.app.open_board_files(vec![path.clone(), "ignored.txt".into()]);
+    r.wait("open", |a| a.state.boards.len() == boards + 1);
+    let b = r.app.active_board();
+    assert_eq!(b.name, "Trip");
+    assert_ne!(b.items[0].id, id);
+    assert!(b.items[0].flip_h);
+    let new_asset = b.items[0].asset_id.clone().unwrap();
+    assert_ne!(new_asset, a);
+    r.wait("texture of opened board", |x| x.textures.contains_key(&new_asset));
+}
+
+#[test]
+fn ctrl_v_is_detected_with_text_and_with_image_only_clipboards() {
+    let mut r = Rig::new();
+    let mut feed = |mods: Modifiers, events: Vec<Event>| {
+        r.time += 0.05;
+        let input = RawInput { time: Some(r.time), modifiers: mods, events, ..Default::default() };
+        let mut hit = false;
+        let app = &mut r.app;
+        let _ = r.ctx.run(input, |ctx| hit |= app.ctrl_v_pressed(ctx));
+        hit
+    };
+    let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+    let v = |pressed, modifiers| Event::Key { key: Key::V, physical_key: None, pressed, repeat: false, modifiers };
+    // Text: one paste, not a second one on release.
+    assert!(feed(ctrl, vec![Event::Paste("hi".into())]));
+    assert!(!feed(ctrl, vec![v(false, ctrl)]));
+    // Image only: just the release arrives, even if Ctrl was let go first.
+    assert!(!feed(ctrl, vec![]));
+    assert!(feed(Modifiers::NONE, vec![v(false, Modifiers::NONE)]));
+    // A plain V is the select tool, not a paste.
+    std::thread::sleep(Duration::from_millis(720));
+    assert!(!feed(Modifiers::NONE, vec![v(true, Modifiers::NONE)]));
+    assert!(!feed(Modifiers::NONE, vec![v(false, Modifiers::NONE)]));
+}
+
+#[test]
+fn every_panel_and_menu_draws_at_every_window_size() {
+    for screen in [vec2(320.0, 240.0), vec2(700.0, 420.0), SCREEN] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        let a = r.asset(64, 48);
+        let one = r.image(&a, -60.0, -40.0, 120.0, 90.0);
+        r.image(&a, 90.0, -40.0, 120.0, 90.0);
+        r.app.inspector_open = true;
+        r.app.state.settings.pin_topbar = true;
+        r.app.state.boards[0].items[0].crop = Some([0.1, 0.1, 0.9, 0.9]);
+        for sel in 0..3 {
+            r.app.selected = r.app.active_board().items.iter().take(sel).map(|i| i.id.clone()).collect();
+            let hit = (sel > 0).then(|| one.clone());
+            r.app.popup = Some(Popup::ContextMenu { pos: pos2(100.0, 100.0), item_id: hit, world_pt: Pos2::ZERO });
+            r.hover(pos2(screen.x * 0.4, screen.y * 0.6));
+            r.app.popup = Some(Popup::BoardMenu);
+            r.frame(vec![]);
+            r.app.popup = Some(Popup::AddMenu);
+            r.frame(vec![]);
+            r.app.popup = None;
+        }
+        r.app.selected = vec![one.clone()];
+        r.app.start_crop(&one);
+        r.frame(vec![]);
+        r.app.crop = None;
+        r.app.toggle_board_gray();
+        r.app.toggle_eyedropper();
+        r.hover(pos2(screen.x * 0.4, screen.y * 0.5));
+        r.app.stop_eyedropper();
+        r.app.lightbox = Some(Lightbox { item_id: one, compare: true });
+        r.frame(vec![]);
+    }
+}
+
+#[test]
+fn boards_saved_by_older_versions_still_load() {
+    let old = r##"{"version":1,"activeBoardId":"b","settings":{"gridMode":"dots"},"boards":[{"id":"b","name":"Old","items":[{"id":"i","type":"image","x":1,"y":2,"w":3,"h":4,"assetId":"a","fit":"cover"}]}]}"##;
+    let s: AppState = serde_json::from_str(old).unwrap();
+    let it = &s.boards[0].items[0];
+    assert!(it.crop.is_none() && !it.flip_h && !it.grayscale && !s.boards[0].grayscale);
+    assert_eq!(s.settings.arrange_gap, 12.0);
+    assert_eq!(s.settings.theme, "studio");
+    assert_eq!(crate::model::default_state().settings.theme, "refboard");
+}
+
+#[test]
+fn themes_cross_fade_and_the_picker_draws_in_all_of_them() {
+    let mut r = Rig::new();
+    assert_eq!(th().id, "refboard");
+    for t in crate::theme::THEMES {
+        r.app.set_theme(t.id);
+        r.app.inspector_open = true;
+        r.app.modal = Some(Modal::Settings);
+        r.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(270));
+        r.frame(vec![]);
+        assert_eq!(th(), *t);
+        assert!(r.app.theme_fade.is_none());
+        assert_eq!(r.ctx.style().visuals.panel_fill, t.chrome);
+    }
+    r.app.state.settings.theme = "from-a-newer-version".into();
+    r.frame(vec![]);
+    std::thread::sleep(Duration::from_millis(270));
+    r.frame(vec![]);
+    assert_eq!(th().id, "refboard");
+}
+
+#[test]
+fn chrome_animations_settle_and_the_idle_app_sleeps() {
+    let mut r = Rig::new();
+    let a = r.asset(64, 48);
+    let id = r.image(&a, -60.0, -40.0, 120.0, 90.0);
+    r.wait("texture", |x| x.textures.contains_key(&a));
+    r.app.state.settings.pin_topbar = true;
+    let settle = |r: &mut Rig, what: &str| {
+        for _ in 0..80 {
+            r.frame(vec![]);
+            if r.sleep > Duration::from_millis(1) {
+                return;
+            }
+        }
+        panic!("still repainting continuously: {what}");
+    };
+    settle(&mut r, "at rest");
+    r.key(Key::Num2, Modifiers::NONE);
+    settle(&mut r, "tool rail in");
+    r.key(Key::S, Modifiers::NONE);
+    settle(&mut r, "tool highlight moved");
+    r.app.tool = Tool::Select;
+    r.app.selected = vec![id];
+    r.app.inspector_open = true;
+    settle(&mut r, "context bar and inspector");
+    r.hover(pos2(SCREEN.x - 20.0, 17.0));
+    settle(&mut r, "hovering a button");
+    r.app.popup = Some(Popup::BoardMenu);
+    settle(&mut r, "menu");
+}
+
+#[test]
+fn tool_rail_floats_over_the_canvas_and_takes_its_own_clicks() {
+    for screen in [vec2(320.0, 240.0), SCREEN] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        r.app.state.settings.pin_topbar = true;
+        r.key(Key::Num2, Modifiers::NONE);
+        for _ in 0..20 {
+            r.frame(vec![]);
+        }
+        let n = r.app.active_board().items.len();
+        let mut picked = Vec::new();
+        let mut y = TOPBAR_H + 6.0;
+        while y < screen.y {
+            r.app.tool = Tool::Select;
+            r.click(pos2(24.0, y));
+            if !picked.contains(&r.app.tool) {
+                picked.push(r.app.tool);
+            }
+            y += 8.0;
+        }
+        // Six fixed tools plus the shape group, all reachable; nothing lands on the canvas.
+        assert_eq!(picked.len(), 7, "{screen:?}: {picked:?}");
+        assert_eq!(r.app.active_board().items.len(), n);
+    }
+}
+
+#[test]
+fn auto_arrange_button_works_on_narrow_windows() {
+    for w in [320.0, 380.0, 519.0, 1200.0] {
+        let mut r = Rig::new();
+        r.screen = vec2(w, 400.0);
+        r.app.state.settings.pin_topbar = true;
+        let a = r.asset(40, 30);
+        for _ in 0..4 {
+            r.image(&a, 0.0, 0.0, 100.0, 80.0);
+        }
+        r.frame(vec![]);
+        r.frame(vec![]);
+        let btn = r.ctx.read_response(Id::new("top_arrange")).expect("button is shown").rect;
+        assert!(btn.left() > 0.0 && btn.right() < w);
+        r.click(btn.center());
+        // Undo exists only if the layout ran.
+        assert_eq!(r.app.undo_stack.len(), 1, "width {w}");
+    }
+}
+
+#[test]
+fn context_bar_stays_on_screen_and_off_the_rail_when_narrow() {
+    let mut r = Rig::new();
+    r.screen = vec2(320.0, 400.0);
+    r.app.workspace = Workspace::Moodboard;
+    let a = r.asset(40, 30);
+    let id = r.image(&a, 0.0, 0.0, 100.0, 80.0);
+    r.app.selected = vec![id];
+    for _ in 0..10 {
+        r.frame(vec![]);
+    }
+    let b = r.app.context_bar_rect;
+    assert!(b.left() >= RAIL_W && b.right() <= r.screen.x, "{b:?}");
+}
+
+impl Rig {
+    /// Let animations finish; panics if something keeps asking for frames.
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            self.time += 0.05;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let out = self.ctx.run(input, |ctx| app.ui(ctx));
+            if out.viewport_output.values().all(|v| v.repaint_delay > Duration::from_millis(5)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("still animating");
+    }
+}
+
+#[test]
+fn focus_view_buttons_receive_clicks() {
+    for screen in [vec2(320.0, 240.0), SCREEN] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        r.app.state.settings.pin_topbar = true; // The top bar lies underneath and must not steal clicks.
+        let a = r.asset(400, 300);
+        let one = r.image(&a, -200.0, -150.0, 400.0, 300.0);
+        let two = r.image(&a, 300.0, -150.0, 400.0, 300.0);
+        r.app.state.assets[0].palette = vec!["#112233".into(), "#445566".into()];
+        let open = |r: &mut Rig| {
+            r.app.lightbox = Some(Lightbox { item_id: one.clone(), compare: false });
+            r.frame(vec![]);
+            r.frame(vec![]);
+        };
+        let id = |r: &Rig| r.app.lightbox.as_ref().map(|l| l.item_id.clone());
+        let small = screen.x < 640.0;
+
+        open(&mut r);
+        r.settle();
+        let inset = if small { 28.0 } else { 34.0 };
+        r.click(pos2(screen.x - inset, screen.y * 0.5));
+        assert_eq!(id(&r), Some(two.clone()));
+        r.key(Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(id(&r), Some(one.clone()));
+
+        r.click(screen.to_pos2() * 0.5); // On the picture: stays open.
+        assert!(id(&r).is_some());
+        r.click(pos2(screen.x - 30.0, 30.0)); // Close
+        assert!(id(&r).is_none(), "close button at {screen:?}");
+        r.settle();
+        assert_eq!(r.app.selected, Vec::<String>::new(), "clicks must not reach the canvas");
+
+        open(&mut r);
+        r.click(pos2(4.0, screen.y - 4.0)); // Empty backdrop
+        assert!(id(&r).is_none());
+        open(&mut r);
+        r.key(Key::Escape, Modifiers::NONE);
+        assert!(id(&r).is_none());
+    }
+}
+
+#[test]
+fn dialogs_answer_enter_escape_and_buttons() {
+    for screen in [vec2(320.0, 240.0), SCREEN] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        let boards = r.app.state.boards.len();
+        let new = || Some(Modal::CreateBoard { name: "Fresh".into(), preset: 0, layout: None });
+
+        r.app.modal = new();
+        r.frame(vec![]);
+        r.key(Key::Escape, Modifiers::NONE);
+        assert!(r.app.modal.is_none() && r.app.state.boards.len() == boards);
+
+        r.app.modal = new();
+        r.frame(vec![]);
+        r.frame(vec![Event::Text("er".into())]);
+        r.key(Key::Enter, Modifiers::NONE);
+        assert!(r.app.modal.is_none());
+        assert_eq!(r.app.active_board().name, "Fresher", "the name field has focus on opening");
+        r.settle();
+
+        for tab in ["appearance", "canvas", "storage", "updates", "about"] {
+            r.app.modal = Some(Modal::Settings);
+            r.app.fx.show_tab(tab);
+            r.frame(vec![]);
+            r.settle();
+            let d = r.app.fx.dialog_rect(Rect::from_min_size(Pos2::ZERO, screen));
+            assert!(d.height() > 60.0 && d.height() <= screen.y, "{tab}: {d:?}");
+            r.click(d.right_bottom() - vec2(50.0, 28.0)); // Done
+            assert!(r.app.modal.is_none(), "{tab} at {screen:?}");
+        }
+    }
+}
+
+#[test]
+fn menus_close_with_an_animation_that_ends() {
+    let mut r = Rig::new();
+    r.app.popup = Some(Popup::ContextMenu { pos: pos2(300.0, 200.0), item_id: None, world_pt: Pos2::ZERO });
+    r.frame(vec![]);
+    r.frame(vec![]);
+    r.click(pos2(900.0, 700.0));
+    assert!(r.app.popup.is_none());
+    r.settle();
+}
+
+/* ---------------- text & sticky notes ---------------- */
+
+fn typed(r: &mut Rig, s: &str) {
+    r.frame(vec![Event::Text(s.into())]);
+    r.frame(vec![]);
+}
+
+fn last(r: &Rig) -> BoardItem {
+    r.app.active_board().items.last().unwrap().clone()
+}
+
+/// Screen rect of every piece of text drawn this frame that contains `what`.
+fn drawn(r: &mut Rig, what: &str) -> Vec<(Pos2, Vec2)> {
+    fn walk(s: &egui::Shape, what: &str, out: &mut Vec<(Pos2, Vec2)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, what, out)),
+            egui::Shape::Text(t) if t.galley.text().contains(what) => out.push((t.pos, t.galley.rect.size())),
+            _ => {}
+        }
+    }
+    r.time += 0.4;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, r.screen)),
+        time: Some(r.time),
+        max_texture_side: Some(16384),
+        ..Default::default()
+    };
+    let app = &mut r.app;
+    let full = r.ctx.run(input, |ctx| app.ui(ctx));
+    let mut out = Vec::new();
+    full.shapes.iter().for_each(|s| walk(&s.shape, what, &mut out));
+    out
+}
+
+#[test]
+fn text_tool_types_in_place_and_commits() {
+    let mut r = Rig::new();
+    r.key(Key::T, Modifiers::NONE);
+    assert!(r.app.tool == Tool::Text && r.app.workspace == Workspace::Moodboard, "T works from the reference view");
+    let undo = r.app.undo_stack.len();
+    let at = pos2(600.0, 400.0);
+    r.click(at);
+    let id = r.app.editing_id.clone().expect("editing right away");
+    assert_eq!(r.item(&id).text.as_deref(), Some(""), "the placeholder is not text");
+    assert!(!drawn(&mut r, "Type something").is_empty());
+    typed(&mut r, "Hello N T");
+    assert!(drawn(&mut r, "Type something").is_empty());
+    let narrow = r.item(&id).w;
+    typed(&mut r, " wider");
+    assert!(r.item(&id).w > narrow);
+    // Selecting with the mouse inside the editor must not move the item.
+    let (x, p) = (r.item(&id).x, r.app.edit_rect.center());
+    r.drag(p, p + vec2(20.0, 0.0));
+    assert!(r.app.editing_id.is_some() && r.item(&id).x == x);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.editing_id.is_none());
+    assert_eq!(r.item(&id).text.as_deref(), Some("Hello N T wider"));
+    assert_eq!(r.app.selected, vec![id.clone()]);
+    assert_eq!(r.app.undo_stack.len(), undo + 1);
+    assert!(r.app.active_board().items.len() == 1 && r.app.tool == Tool::Select);
+
+    // Edit again; click away commits as one more step.
+    r.key(Key::Enter, Modifiers::NONE);
+    assert!(r.app.editing_id.is_some());
+    typed(&mut r, "New");
+    typed(&mut r, "er");
+    r.click(pos2(200.0, 700.0));
+    assert!(r.app.editing_id.is_none() && r.app.selected.is_empty());
+    assert_eq!(r.item(&id).text.as_deref(), Some("Newer"));
+    assert_eq!(r.app.undo_stack.len(), undo + 2);
+    r.app.undo();
+    assert_eq!(r.item(&id).text.as_deref(), Some("Hello N T wider"));
+    r.app.undo();
+    assert!(r.app.active_board().items.is_empty());
+    r.app.redo();
+    r.app.redo();
+    assert_eq!(r.item(&id).text.as_deref(), Some("Newer"));
+}
+
+#[test]
+fn empty_text_disappears_but_empty_notes_stay() {
+    let mut r = Rig::new();
+    let undo = r.app.undo_stack.len();
+    r.key(Key::T, Modifiers::NONE);
+    r.click(pos2(600.0, 400.0));
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.active_board().items.is_empty() && r.app.undo_stack.len() == undo);
+
+    r.key(Key::N, Modifiers::NONE);
+    r.click(pos2(600.0, 400.0));
+    typed(&mut r, "note");
+    r.key(Key::Enter, Modifiers::COMMAND | Modifiers::CTRL);
+    assert!(r.app.editing_id.is_none());
+    let n = last(&r);
+    assert_eq!((n.text.as_deref(), n.w, n.h, n.label), (Some("note"), 200.0, 200.0, None));
+
+    // Emptying existing text removes it, and undo brings it back.
+    r.app.create_tool_item_at(Tool::Text, pos2(-300.0, 0.0));
+    r.frame(vec![]);
+    typed(&mut r, "x");
+    r.key(Key::Escape, Modifiers::NONE);
+    r.key(Key::Enter, Modifiers::NONE);
+    r.frame(vec![Event::Key { key: Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(r.app.active_board().items.len(), 1);
+    r.app.undo();
+    assert_eq!(last(&r).text.as_deref(), Some("x"));
+}
+
+#[test]
+fn text_does_not_move_when_editing_ends() {
+    for zoom in [0.37, 1.0, 2.6] {
+        for align in ["left", "center", "right"] {
+            for (tool, bold) in [(Tool::Text, false), (Tool::Heading, true), (Tool::Sticky, false)] {
+                for bullets in [false, true] {
+                    let mut r = Rig::new();
+                    r.app.vp.zoom = zoom;
+                    r.app.create_tool_item_at(tool, pos2(10.0, 10.0));
+                    let id = r.app.editing_id.clone().unwrap();
+                    {
+                        let it = r.app.active_board_mut().items.last_mut().unwrap();
+                        it.align = Some(align.into());
+                        it.bold = bold;
+                    }
+                    r.frame(vec![]);
+                    if bullets {
+                        let p = r.ctx.layer_painter(LayerId::background());
+                        r.app.toggle_text_prop(&id, "bullet", &p);
+                    }
+                    typed(&mut r, "Quick brown fox");
+                    r.key(Key::Enter, Modifiers::NONE);
+                    typed(&mut r, "jumps");
+                    let mut a = drawn(&mut r, "jumps");
+                    r.key(Key::Escape, Modifiers::NONE);
+                    let mut b = drawn(&mut r, "jumps");
+                    a.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+                    b.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+                    assert_eq!(a.len(), b.len());
+                    for (a, b) in a.iter().zip(&b) {
+                        assert!((a.0 - b.0).length() < 0.51 && (a.1 - b.1).length() < 0.51, "{zoom} {align} {tool:?} {bullets}: {a:?} {b:?}");
+                    }
+                    assert_eq!(r.item(&id).text.as_deref(), Some("Quick brown fox\njumps"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dragged_text_wraps_and_handles_resize_it() {
+    let mut r = Rig::new();
+    r.key(Key::T, Modifiers::NONE);
+    r.drag(pos2(500.0, 300.0), pos2(650.0, 330.0));
+    typed(&mut r, "several words that need more than a single line");
+    r.key(Key::Escape, Modifiers::NONE);
+    let a = last(&r);
+    assert!(!a.auto_width && close(a.w, 150.0) && a.h > 50.0);
+    // Right side: wider box, fewer lines, same size.
+    let p = r.at(a.x + a.w, a.y + a.h * 0.5);
+    r.drag(p, p + vec2(250.0, 0.0));
+    let b = last(&r);
+    assert!(close(b.w, 400.0) && b.h < a.h && b.font_size == a.font_size && close(b.x, a.x));
+    // Corner: bigger letters.
+    let p = r.at(b.x + b.w, b.y + b.h);
+    r.drag(p, p + vec2(200.0, 0.0));
+    let c = last(&r);
+    assert!(c.font_size.unwrap() > b.font_size.unwrap() * 1.4 && close(c.x, b.x) && c.w > 550.0, "{c:?}");
+}
+
+#[test]
+fn notes_shrink_text_then_grow_and_shrink_back() {
+    let mut r = Rig::new();
+    r.app.create_tool_item_at(Tool::Sticky, Pos2::ZERO);
+    r.frame(vec![]);
+    let long = "lorem ipsum dolor sit amet ".repeat(4);
+    typed(&mut r, &long);
+    let id = last(&r).id;
+    assert_eq!(r.item(&id).h, 200.0, "text shrinks first");
+    typed(&mut r, &long.repeat(6));
+    assert!(r.item(&id).h > 220.0);
+    let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+    r.key(Key::A, ctrl);
+    typed(&mut r, "short");
+    assert_eq!((r.item(&id).h, r.item(&id).text.as_deref()), (200.0, Some("short")));
+
+    // Tab adds the next note, same colour, and the colour sticks for new notes.
+    let ctx = r.ctx.clone();
+    r.app.set_sticky_tone(&ctx, &id, 5);
+    r.key(Key::Tab, Modifiers::NONE);
+    let n = last(&r);
+    assert!(n.id != id && r.app.editing_id == Some(n.id.clone()));
+    assert_eq!((n.x, n.y, n.tone.as_deref()), (r.item(&id).x + 224.0, r.item(&id).y, Some("blue")));
+    r.key(Key::Escape, Modifiers::NONE);
+    r.app.create_tool_item_at(Tool::Sticky, pos2(0.0, 600.0));
+    assert_eq!(last(&r).tone.as_deref(), Some("blue"));
+    r.key(Key::Escape, Modifiers::NONE);
+
+    // The plus button below the first note.
+    r.app.selected = vec![id.clone()];
+    let it = r.item(&id);
+    let p = r.at(it.x + 100.0, it.y + 200.0) + vec2(0.0, 42.0);
+    let n = r.app.active_board().items.len();
+    r.click(p);
+    assert_eq!(r.app.active_board().items.len(), n + 1);
+    assert_eq!((last(&r).x, last(&r).y), (it.x, it.y + 224.0));
+}
+
+#[test]
+fn typing_spaces_never_pans_and_old_notes_keep_their_look() {
+    let mut r = Rig::new();
+    let mut old = BoardItem::new("sticky", -100.0, -70.0, 200.0, 140.0);
+    old.label = Some("Note".into());
+    old.text = Some("Old body".into());
+    old.rotation = 20.0;
+    r.app.active_board_mut().items.push(old.clone());
+    assert_eq!((drawn(&mut r, "NOTE").len(), drawn(&mut r, "Old body").len()), (1, 1));
+    r.app.create_tool_item_at(Tool::Text, pos2(-300.0, 200.0));
+    r.frame(vec![]);
+    let vp = r.app.vp.clone();
+    r.frame(vec![Event::Key { key: Key::Space, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Event::Text(" ".into())]);
+    typed(&mut r, "a b");
+    r.drag(pos2(900.0, 700.0), pos2(1000.0, 760.0));
+    assert!(r.app.vp.x == vp.x || r.app.editing_id.is_none());
+    // Undo while editing finishes the edit first and leaves nothing half done.
+    r.app.create_tool_item_at(Tool::Text, pos2(-300.0, 300.0));
+    r.frame(vec![]);
+    typed(&mut r, "zz");
+    let n = r.app.active_board().items.len();
+    r.app.undo();
+    r.frame(vec![]);
+    assert!(r.app.active_board().items.len() == n - 1 && r.app.editing_id.is_none() && r.app.edit.is_none());
+}
+
+#[test]
+fn tab_on_a_selected_note_adds_a_neighbour() {
+    let mut r = Rig::new();
+    r.key(Key::N, Modifiers::NONE);
+    let p = pos2(600.0, 400.0);
+    r.click(p);
+    r.frame(vec![Event::Text("one".into())]);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.editing_id.is_none() && r.app.selected.len() == 1);
+    r.key(Key::Tab, Modifiers::NONE);
+    r.frame(vec![Event::Text("two".into())]);
+    r.key(Key::Escape, Modifiers::NONE);
+    let texts: Vec<_> = r.app.active_board().items.iter().filter_map(|i| i.text.clone()).collect();
+    assert!(texts.contains(&"one".to_string()) && texts.contains(&"two".to_string()), "{texts:?}");
+}
+
+#[test]
+fn lined_paper_is_a_note_style_that_grows_with_its_writing() {
+    let mut r = Rig::new();
+    let ctx = r.ctx.clone();
+    r.key(Key::N, Modifiers::NONE);
+    r.click(pos2(600.0, 400.0));
+    typed(&mut r, "one");
+    r.key(Key::Escape, Modifiers::NONE);
+    let id = last(&r).id;
+    let before = r.item(&id);
+    let tone = STICKY_TONES.iter().position(|t| t.0 == lined::TONE).unwrap();
+    r.app.set_sticky_tone(&ctx, &id, tone);
+    r.frame(vec![]);
+    r.frame(vec![]); // The handwriting font arrives a frame later.
+    let it = r.item(&id);
+    assert_eq!((it.x, it.y, it.w, it.h), (before.x, before.y, 300.0, 200.0));
+    r.app.undo();
+    assert_eq!(r.item(&id).w, 200.0);
+    r.app.redo();
+
+    // New notes keep the style; long writing makes the sheet longer, not smaller.
+    r.app.create_tool_item_at(Tool::Sticky, pos2(0.0, 600.0));
+    r.frame(vec![]);
+    typed(&mut r, &"words and more words ".repeat(20));
+    let n = last(&r);
+    assert_eq!((n.tone.as_deref(), n.w, n.font_size), (Some("lined"), 300.0, Some(20.0)));
+    assert!(n.h > 300.0, "{}", n.h);
+}
+
+#[test]
+fn the_launch_moment_is_short_and_gives_way_to_input() {
+    let mut r = Rig::new();
+    r.app.state.settings.motion = "off".into();
+    r.app.play_launch();
+    assert!(r.app.launch.is_none());
+
+    r.app.state.settings.motion = "full".into();
+    r.app.play_launch();
+    let mut frames = 0;
+    while r.app.launch.is_some() {
+        r.frame(vec![]);
+        frames += 1;
+        assert!(frames < 40);
+    }
+
+    // A key pressed meanwhile does its job, and the cover leaves right away.
+    r.app.play_launch();
+    r.frame(vec![]);
+    r.key(Key::N, Modifiers::NONE);
+    assert!(r.app.tool == Tool::Sticky);
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    assert!(r.app.launch.is_none());
+}
+
+/* ---------------- getting around ---------------- */
+
+#[test]
+fn every_action_runs_on_a_full_and_on_an_empty_board() {
+    // These open a system dialog, touch the clipboard, or need a real window.
+    let skip = ["import", "open", "export", "picture", "paste", "click_through"];
+    for full in [false, true] {
+        for a in commands::ACTIONS.iter().filter(|a| !skip.contains(&a.id)) {
+            let mut r = Rig::new();
+            if full {
+                let img = r.asset(40, 30);
+                r.app.selected = (0..3).map(|i| r.image(&img, i as f32 * 120.0, 0.0, 100.0, 80.0)).collect();
+            }
+            let ctx = r.ctx.clone();
+            r.app.run_actions(&ctx, [a.id]);
+            r.frame(vec![]);
+            r.frame(vec![]);
+        }
+    }
+}
+
+#[test]
+fn the_palette_finds_and_runs_things_from_the_keyboard() {
+    let mut r = Rig::new();
+    let open = |r: &mut Rig, s: &str| {
+        r.key(Key::K, Modifiers::CTRL);
+        assert!(matches!(r.app.modal, Some(Modal::Palette(_))));
+        r.frame(vec![Event::Text(s.into())]);
+    };
+    open(&mut r, "sticky");
+    r.key(Key::Enter, Modifiers::NONE);
+    assert!(r.app.modal.is_none());
+    assert!(r.app.tool == Tool::Sticky && r.app.workspace == Workspace::Moodboard);
+
+    let first = r.app.state.active_board_id.clone();
+    open(&mut r, "brand direction");
+    r.key(Key::Enter, Modifiers::NONE);
+    assert_ne!(r.app.state.active_board_id, first, "boards are found by name");
+
+    // Something that can't be used says why and leaves the palette open.
+    r.app.selected.clear();
+    open(&mut r, "crop");
+    r.key(Key::Enter, Modifiers::NONE);
+    assert!(r.app.modal.is_some() && r.app.toast.is_some() && r.app.crop.is_none());
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.modal.is_none());
+    r.settle();
+}
+
+#[test]
+fn keyboard_focus_on_a_button_does_not_switch_shortcuts_off() {
+    let mut r = Rig::new();
+    r.app.state.settings.pin_topbar = true;
+    r.frame(vec![]);
+    r.key(Key::Tab, Modifiers::NONE);
+    r.frame(vec![]);
+    r.key(Key::N, Modifiers::NONE);
+    assert_eq!(r.app.tool, Tool::Sticky);
+}
+
+#[test]
+fn deleting_items_offers_them_back() {
+    let mut r = Rig::new();
+    let a = r.asset(40, 30);
+    let id = r.image(&a, 0.0, 0.0, 100.0, 80.0);
+    r.app.selected = vec![id.clone()];
+    r.key(Key::Delete, Modifiers::NONE);
+    assert!(r.app.active_board().items.is_empty() && r.app.toast_can_undo());
+    r.frame(vec![]);
+    let b = r.ctx.memory(|m| m.area_rect(Id::new("toast_undo"))).expect("undo button");
+    r.click(b.center());
+    assert_eq!(r.app.active_board().items[0].id, id);
+    assert!(!r.app.toast_can_undo());
+
+    // Another step in between: the button must not undo that one instead.
+    r.app.selected = vec![id];
+    r.key(Key::Delete, Modifiers::NONE);
+    r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
+    assert!(!r.app.toast_can_undo());
+}
+
+#[test]
+fn boards_can_be_deleted_and_brought_back_but_never_the_last() {
+    let mut r = Rig::new();
+    let ids: Vec<String> = r.app.state.boards.iter().map(|b| b.id.clone()).collect();
+    r.app.ask_delete_board(&ids[1]); // Has things on it, so it asks.
+    assert!(matches!(r.app.modal, Some(Modal::DeleteBoardConfirm { .. })));
+    r.frame(vec![]);
+    r.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(r.app.state.boards.len(), 1);
+    r.app.use_toast_undo();
+    assert_eq!(r.app.state.boards.iter().map(|b| b.id.clone()).collect::<Vec<_>>(), ids);
+    assert_eq!(r.app.state.active_board_id, ids[1]);
+    assert_eq!(r.app.active_board().items.len(), 8);
+
+    r.app.ask_delete_board(&ids[0]); // Empty: goes at once.
+    assert_eq!(r.app.state.boards.len(), 1);
+    r.app.delete_board(&ids[1]);
+    assert_eq!(r.app.state.boards.len(), 1);
+}
+
+#[test]
+fn layouts_fill_an_empty_board_and_leave_a_used_one_alone() {
+    for i in 0..flow::LAYOUTS.len() {
+        let mut r = Rig::new();
+        r.app.start_layout(i);
+        let items = &r.app.active_board().items;
+        assert!(items.len() >= 6 && items.iter().all(|i| i.w > 0.0 && i.h > 0.0));
+        let ids: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids.len(), items.len());
+        let n = items.len();
+        r.settle();
+        let boards = r.app.state.boards.len();
+        r.app.start_layout(i);
+        assert_eq!(r.app.state.boards.len(), boards + 1);
+        assert_eq!(r.app.active_board().items.len(), n);
+        r.app.switch_board(r.app.state.boards[0].id.clone());
+        r.app.undo();
+        assert!(r.app.active_board().items.is_empty());
+    }
+}
+
+#[test]
+fn the_welcome_greets_only_newcomers_and_ends_when_something_arrives() {
+    let mut r = Rig::new();
+    r.app.start_flow();
+    r.frame(vec![]);
+    assert!(matches!(r.app.modal, Some(Modal::Welcome { .. })) && r.app.state.settings.pin_topbar);
+    r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
+    r.frame(vec![]);
+    assert!(r.app.modal.is_none() && r.app.state.settings.welcomed);
+
+    // Someone from an older version: no flag yet, but things on a board.
+    let mut r = Rig::new();
+    r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
+    r.app.start_flow();
+    assert!(r.app.modal.is_none() && r.app.state.settings.welcomed && !r.app.state.settings.pin_topbar);
+}
+
+#[test]
+fn panels_and_empty_boards_draw_and_settle_at_every_size() {
+    for screen in [vec2(320.0, 240.0), vec2(420.0, 700.0), vec2(1080.0, 720.0)] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        for id in ["palette", "shortcuts", "welcome", "boards", "new_board"] {
+            let ctx = r.ctx.clone();
+            r.app.run_actions(&ctx, [id]);
+            r.frame(vec![]);
+            assert!(r.app.modal.is_some(), "{id}");
+            // A text cursor blinks, which is not an animation that has to end.
+            if !matches!(id, "palette" | "new_board") {
+                r.settle();
+            }
+            r.key(Key::Escape, Modifiers::NONE);
+            assert!(r.app.modal.is_none(), "{id}");
+        }
+        for ws in [Workspace::Reference, Workspace::Moodboard] {
+            r.app.workspace = ws;
+            r.settle();
+        }
+        r.app.popup = Some(Popup::WindowMenu { right: screen.x - 60.0 });
+        r.frame(vec![]);
+        r.settle();
+    }
+}
+
+#[test]
+fn escape_while_naming_a_board_keeps_the_overview_and_the_old_name() {
+    let mut r = Rig::new();
+    let (id, name) = (r.app.state.boards[0].id.clone(), r.app.state.boards[0].name.clone());
+    r.app.modal = Some(Modal::Boards { renaming: Some((id.clone(), name.clone())) });
+    r.frame(vec![]);
+    r.frame(vec![]);
+    r.frame(vec![Event::Text("New".into())]);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(matches!(&r.app.modal, Some(Modal::Boards { renaming: None })), "still open");
+    assert_eq!(r.app.state.boards[0].name, name);
+    r.app.modal = Some(Modal::Boards { renaming: Some((id, name)) });
+    r.frame(vec![]);
+    r.frame(vec![]);
+    r.frame(vec![Event::Text("New".into())]);
+    r.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(r.app.state.boards[0].name, "New", "typing replaces the selected name");
+}
+
+/// Stickers are gone, but the ones people placed were pictures with a file of their own.
+#[test]
+fn stickers_already_on_boards_stay_as_ordinary_images() {
+    let mut r = Rig::new();
+    let a = r.asset(512, 512);
+    let old = serde_json::json!({
+        "id": "s1", "type": "image", "assetId": a, "sticker": "heart", "x": 40.0, "y": 60.0, "w": 104.0, "h": 104.0, "rotation": 12.0
+    });
+    let it: BoardItem = serde_json::from_value(old).unwrap();
+    assert_eq!((it.r#type.as_str(), it.asset_id.as_deref(), it.w, it.rotation), ("image", Some(a.as_str()), 104.0, 12.0));
+    assert!(serde_json::to_value(&it).unwrap().get("sticker").is_none());
+    r.app.active_board_mut().items = vec![it];
+    r.wait("the picture", |app| app.tex(&a).is_some());
+    r.app.selected = vec!["s1".into()];
+    assert!(r.app.blocked("crop").is_none() && r.app.blocked("view_image").is_none());
+}
+
+const NO: Modifiers = Modifiers::NONE;
+
+/// A board in Select mode with one swatch, `#3892BA`, and its place on screen.
+fn with_swatch() -> (Rig, String, Pos2) {
+    let mut r = Rig::new();
+    let mut it = BoardItem::new("swatch", 0.0, 0.0, 76.0, 96.0);
+    it.hex = Some("#3892BA".into());
+    let id = it.id.clone();
+    r.app.active_board_mut().items = vec![it];
+    let at = r.at(30.0, 30.0);
+    (r, id, at)
+}
+
+#[test]
+fn a_click_on_a_swatch_chooses_its_colour_in_one_undo_step() {
+    let (mut r, id, at) = with_swatch();
+    let steps = r.app.undo_stack.len();
+    r.click(at);
+    assert!(r.app.picker.is_some());
+    assert_eq!(r.app.undo_stack.len(), steps, "looking changes nothing");
+    for c in [Color32::RED, Color32::GREEN, Color32::from_rgb(1, 2, 3)] {
+        r.app.pick(c);
+        r.frame(vec![]);
+        assert_eq!(r.item(&id).hex, Some(color_to_hex(c)), "shown at once");
+    }
+    assert_eq!(r.app.undo_stack.len(), steps + 1);
+    let away = at + vec2(-300.0, 200.0);
+    r.click(away);
+    assert!(r.app.picker.is_none());
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#010203"), "clicking away keeps it");
+    r.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
+
+    // Escape takes it back, and what could be redone still can be.
+    r.click(at);
+    r.app.pick(Color32::RED);
+    r.key(Key::Escape, NO);
+    assert!(r.app.picker.is_none());
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
+    assert_eq!((r.app.undo_stack.len(), r.app.redo_stack.len()), (steps, 1));
+
+    // An undo with the picker open takes back everything chosen in it.
+    r.click(at);
+    r.app.pick(Color32::RED);
+    r.app.pick(Color32::BLUE);
+    r.key(Key::Z, Modifiers::CTRL);
+    assert!(r.app.picker.is_none());
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
+}
+
+#[test]
+fn the_field_and_the_colour_code_change_the_swatch() {
+    let (mut r, id, at) = with_swatch();
+    r.click(at);
+    r.frame(vec![]);
+    // The card stands right of the swatch, its field at the top.
+    let field = r.at(76.0, 0.0) + vec2(12.0 + 10.0, 10.0);
+    r.drag(field + vec2(20.0, 20.0), field + vec2(204.0, 0.0));
+    let c = parse_hex(r.item(&id).hex.as_deref().unwrap()).unwrap();
+    assert!(c.r() == 0 && c.b() == 255, "full saturation of the same hue: {c:?}");
+    assert!(r.app.picker.is_some());
+    r.click(field + vec2(80.0, 128.0 + 10.0 + 12.0 + 12.0 + 14.0));
+    typed(&mut r, "#ABCDEF"); // Over the old code, which is selected.
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#ABCDEF"));
+    r.key(Key::Enter, NO);
+    assert!(r.app.picker.is_none());
+    r.app.undo();
+    assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
+
+    // It fits every window the app allows.
+    for size in [vec2(320.0, 240.0), vec2(420.0, 320.0), vec2(420.0, 700.0)] {
+        r.screen = size;
+        r.app.state.settings.pin_topbar = true;
+        r.app.open_picker(picker::Of::Swatch(id.clone()), None, false);
+        r.frame(vec![]);
+        r.frame(vec![]);
+        let card = r.app.picker.as_ref().unwrap().rect;
+        assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(card), "{card:?} in {size:?}");
+        r.app.picker = None;
+    }
+}
+
+#[test]
+fn only_a_plain_click_on_an_unlocked_swatch_opens_the_picker() {
+    let (mut r, id, at) = with_swatch();
+    r.drag(at, at + vec2(80.0, 40.0));
+    assert!(r.app.picker.is_none() && r.item(&id).x > 10.0, "dragging moves it");
+    r.app.undo();
+    r.click(at);
+    r.click(at);
+    assert!(r.app.picker.is_none(), "a second click closes it");
+    r.mods = Modifiers::SHIFT;
+    r.click(at);
+    r.mods = NO;
+    assert!(r.app.picker.is_none(), "shift only selects");
+    // A quick double-click leaves it open.
+    r.frame_after(1.0, vec![Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        r.frame_after(0.05, vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: NO }]);
+    }
+    assert!(r.app.picker.is_some());
+    r.key(Key::Escape, NO);
+    r.app.active_board_mut().items[0].locked = true;
+    r.click(at);
+    assert!(r.app.picker.is_none(), "locked");
+}
+
+#[test]
+fn placing_a_swatch_leads_into_its_colour() {
+    let mut r = Rig::new();
+    r.app.workspace = Workspace::Moodboard;
+    r.app.tool = Tool::Swatch;
+    r.click(pos2(500.0, 300.0));
+    assert!(r.app.picker.is_some());
+    r.app.pick(Color32::RED);
+    r.frame(vec![]);
+    assert_eq!(last(&r).hex.as_deref(), Some("#FF0000"));
+    r.app.undo();
+    assert!(r.app.active_board().items.is_empty(), "placing and choosing are one step");
+    r.frame(vec![]);
+    assert!(r.app.picker.is_none());
+}
+
+#[test]
+fn single_colours_of_a_palette_can_be_chosen() {
+    let mut r = Rig::new();
+    let mut it = BoardItem::new("palette", 0.0, 0.0, 200.0, 80.0);
+    it.colors = Some(["#111111", "#222222", "#333333", "#444444"].map(String::from).to_vec());
+    let id = it.id.clone();
+    r.app.active_board_mut().items = vec![it];
+    let (title, third) = (r.at(100.0, 8.0), r.at(125.0, 50.0));
+    r.click(title);
+    assert!(r.app.picker.is_none());
+    r.click(third);
+    r.app.pick(Color32::WHITE);
+    let cols = r.item(&id).colors.unwrap();
+    assert_eq!(cols, ["#111111", "#222222", "#FFFFFF", "#444444"]);
+}
+
+#[test]
+fn the_eyedropper_picks_for_the_open_picker() {
+    let (mut r, id, at) = with_swatch();
+    let a = r.asset(400, 300);
+    r.image(&a, -500.0, -150.0, 400.0, 300.0);
+    r.click(at);
+    r.key(Key::E, NO);
+    assert!(r.app.eyedropper.is_some() && r.app.picker.is_some());
+    let q = r.at(-400.0, -50.0);
+    r.hover(q);
+    r.wait("pixels", |a| a.sampled(0, 0).is_some());
+    let want = color_to_hex(r.app.sampled(0, 0).unwrap());
+    r.click(q);
+    assert!(r.app.eyedropper.is_none() && r.app.picker.is_some());
+    assert_eq!(r.item(&id).hex, Some(want));
+}
+
+#[test]
+fn the_frame_rate_is_a_setting_and_lets_the_app_sleep() {
+    let mut r = Rig::new();
+    let shown = |r: &mut Rig| {
+        r.frame(vec![]);
+        r.app.fps_hud_rect.is_positive()
+    };
+    r.hover(pos2(80.0, 780.0));
+    assert!(!shown(&mut r), "off means off, also with the pointer there");
+    r.key(Key::F, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.state.settings.show_fps && shown(&mut r));
+    for _ in 0..14 {
+        std::thread::sleep(Duration::from_millis(120)); // It is measured on the real clock.
+        r.frame_after(3.0, vec![]);
+    }
+    assert!(r.sleep() > Duration::from_millis(600), "{:?}", r.sleep());
+    let old = r#"{"gridMode":"dots"}"#;
+    assert!(!serde_json::from_str::<crate::model::Settings>(old).unwrap().show_fps);
+}
+
+#[test]
+fn settings_and_about_are_one_click_away_at_every_width() {
+    for w in [320.0, 420.0, 700.0, 1200.0] {
+        let mut r = Rig::new();
+        r.screen.x = w;
+        r.app.state.settings.pin_topbar = true;
+        for _ in 0..4 {
+            r.frame(vec![]);
+        }
+        let gear = r.ctx.read_response(Id::new("top_settings")).unwrap().rect;
+        assert!(gear.left() > 0.0 && gear.right() < w);
+        r.click(gear.center());
+        assert!(matches!(r.app.modal, Some(Modal::Settings)), "{w}");
+        r.app.modal = None;
+        r.app.run_actions(&r.ctx.clone(), ["about"]);
+        assert!(matches!(r.app.modal, Some(Modal::Settings)) && r.app.fx.settings_tab == "about");
+    }
+}
+
+#[test]
+fn swatch_labels_never_overlap_or_leave_their_strip() {
+    use super::canvas::swatch_label_tops;
+    let (top, name_h, hex_h) = (100.0, 10.0, 9.0);
+    for room in 0..60 {
+        let bottom = top + room as f32;
+        let (name, hex) = swatch_label_tops(top, bottom, name_h, hex_h);
+        assert_eq!(name.is_some(), room >= 10);
+        assert_eq!(hex.is_some(), room >= 19);
+        if let Some(y) = name {
+            assert!(y >= top && y + name_h <= bottom);
+        }
+        if let (Some(n), Some(h)) = (name, hex) {
+            assert!(h >= n + name_h - 0.001 && h + hex_h <= bottom + 0.001);
+        }
+    }
+}
+
+#[test]
+fn the_board_pattern_suits_every_display() {
+    use super::canvas::GridLook;
+    // Scaling, display in pixels, line in pixels, dot radius in pixels.
+    for (ppp, w, h, line, dot) in [
+        (1.0, 1366.0, 768.0, 1.0, 1.25),
+        (1.0, 1920.0, 1080.0, 1.0, 1.25),
+        (1.5, 1920.0, 1080.0, 2.0, 1.875),
+        (1.0, 2560.0, 1440.0, 2.0, 1.667),
+        (1.0, 1440.0, 2560.0, 2.0, 1.667),
+        (1.0, 3840.0, 2160.0, 3.0, 2.5),
+        (2.0, 3840.0, 2160.0, 3.0, 2.5),
+        (3.0, 3840.0, 2160.0, 4.0, 3.75),
+    ] {
+        let l = GridLook::on(ppp, Some(vec2(w, h)));
+        assert!((l.line * ppp - line).abs() < 0.01 && (l.dot * ppp - dot).abs() < 0.01, "{w}x{h} at {ppp}: {l:?}");
+        assert!(l.spread >= 1.0);
+    }
+    assert_eq!(GridLook::on(1.5, None), GridLook::on(1.5, Some(vec2(1920.0, 1080.0))));
+}
+
+#[test]
+fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
+    for (n, mood) in [(1, false), (2, true), (3, true)] {
+        let mut r = Rig::new();
+        r.app.workspace = if mood { Workspace::Moodboard } else { Workspace::Reference };
+        r.app.state.settings.pin_topbar = true;
+        let mut items = vec![BoardItem::new("shape", 5000.0, 3000.0, 60.0, 40.0)];
+        if n > 1 {
+            // Turned, so it reaches further than its box.
+            items.push(BoardItem { rotation: 90.0, ..BoardItem::new("shape", -400.0, 0.0, 2000.0, 100.0) });
+        }
+        if n > 2 {
+            items.push(BoardItem::new("shape", -60000.0, 0.0, 100.0, 100.0));
+        }
+        r.app.active_board_mut().items = items.clone();
+        r.frame(vec![]);
+        r.key(Key::Num0, Modifiers::ALT);
+        r.settle();
+        let b = clip::bounds(&items).unwrap();
+        let on = Rect::from_min_max(r.app.world_to_screen(b.min), r.app.world_to_screen(b.max));
+        let area = r.app.open_canvas();
+        assert!(area.top() >= TOPBAR_H && area.expand(0.5).contains_rect(on), "{n}: {on:?} in {area:?}");
+        assert!((on.center() - area.center()).length() < 1.5);
+        let filled = (on.width() / area.width()).max(on.height() / area.height());
+        assert!(n == 1 || filled > 0.85, "{n}: {filled}");
+        // Without Alt it is still 100%.
+        r.key(Key::Num0, Modifiers::NONE);
+        r.settle();
+        assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
+    }
+}
+
+#[test]
+fn new_things_look_the_same_size_at_every_zoom() {
+    for zoom in [0.08, 0.2, 0.45, 0.9, 1.0, 1.1, 2.0, 5.0] {
+        for (tool, side, font) in [(Tool::Sticky, 200.0, 20.0), (Tool::Swatch, 144.0, 0.0), (Tool::Text, 0.0, 18.0), (Tool::Heading, 0.0, 32.0)] {
+            let mut r = Rig::new();
+            r.app.vp.zoom = zoom;
+            r.app.create_tool_item_at(tool, Pos2::ZERO);
+            let it = last(&r);
+            let near = |is: f32, want: f32| want == 0.0 || (is / want).log2().abs() < 0.3;
+            assert!(near(it.w * zoom, side), "{tool:?} at {zoom}: {}", it.w * zoom);
+            assert!(near(it.font_size.unwrap_or(0.0) * zoom, font), "{tool:?} at {zoom}: {:?}", it.font_size);
+        }
+    }
+    // Not a different size after every little zoom, and exactly the usual one near 100%.
+    let mut r = Rig::new();
+    for zoom in [0.86, 1.0, 1.18] {
+        r.app.vp.zoom = zoom;
+        assert_eq!(r.app.reading_scale(), 1.0);
+    }
+}
+
+#[test]
+fn a_note_beside_a_large_one_matches_it() {
+    let mut r = Rig::new();
+    let ctx = r.ctx.clone();
+    r.app.vp.zoom = 0.25;
+    r.app.create_tool_item_at(Tool::Sticky, Pos2::ZERO);
+    let a = last(&r);
+    r.app.vp.zoom = 1.0;
+    r.app.add_adjacent_note(&ctx, &a, 1);
+    let b = last(&r);
+    assert_eq!((b.w, b.h, b.font_size, b.scale, b.x), (a.w, a.h, a.font_size, a.scale, a.x + a.w + 96.0));
+}

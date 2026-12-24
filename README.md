@@ -1,29 +1,63 @@
-# Refboard — Adobe Photoshop UXP Reference & Moodboard Plugin
+# Refboard for Windows
 
-A native, dockable, local-first **reference canvas, moodboard workspace, and asset library** built for Adobe Photoshop using **UXP Manifest v5** (Photoshop 23.3.0+ / API v2). Zero build step required — load directly in Adobe UXP Developer Tool.
+<img src="native/assets/icon.png" width="96" alt="Refboard mark: an R made of a tall reference, a pinned one and a peeled note">
 
-## Structure
+**Your references, pinned up while you work.**
 
-- `manifest.json` — UXP Manifest v5 declaration (`localFileSystem: "request"`, `clipboard: "readAndWrite"`, `network: { domains: "all" }`, `launchProcess: { schemes: ["https", "http"] }`).
-- `index.html` — Native dockable panel entry point (`minimumSize: 280x360`, `preferredDockedSize: 460x640`, `preferredFloatingSize: 980x680`).
-- `icons/` — `23x23` and `46x46` (`@2x`) dark & light Photoshop theme icons.
-- `src/styles/` — Flexbox-only UXP-compatible design system (no CSS Grid, no `backdrop-filter`).
-- `src/core/` — Icons, utilities, thumbnail & median-cut palette extraction, atomic local storage (`refboard-state.json` + `.tmp` + `.bak` recovery, `assets/`, `thumbs/`), normalized state + undo/redo stack.
-- `src/platform/` — Verified UXP & Photoshop API v2 adapters (`localFileSystem`, `createSessionToken`, `shell.openExternal`, `core.executeAsModal`, `action.batchPlay` with `placeEvent`, `app.createDocument`, `imaging.getPixels` / `imaging.encodeImageData`, `action.addNotificationListener`).
-- `src/ui/` — Shared pan/zoom canvas engine (Reference Canvas + Moodboard), Reference Library, collapsible properties Inspector, Modals, and Focus/Side-by-Side Comparison Lightbox.
+A native reference and moodboard canvas: drop images in, arrange them in one click, pin the window over your work. Written in Rust (egui + OpenGL). Boards stay on your computer.
 
-## Loading in Adobe Photoshop
+| Feature | How |
+| --- | --- |
+| Auto-arrange | The top-bar button or `Ctrl+P`: sizes images into one clean block, for the selection or the whole board. Pack, grid, rows and columns are in the right-click menu |
+| Crop (original file untouched) | `Shift+C`, drag the edges, `Enter` applies, `Esc` cancels, `Shift` keeps the aspect ratio at corners |
+| Flip horizontal / vertical | `Shift+H` / `Shift+V` |
+| Grayscale | `G` for selected images, `Shift+G` for the whole board |
+| Eyedropper | `E`, click copies the HEX, `Shift`+click also adds a swatch, `Esc` exits |
+| Always on top | `Ctrl+Shift+A` |
+| Click-through | `Ctrl+Shift+F8` turns it on and off, also while another app has focus |
+| Portable board file | `Ctrl+E` exports a `.refb`, `Ctrl+O` or drag and drop opens one |
+| Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, also between boards. Other apps get the image, a picture of the selection, or the text |
+| Save as picture | `Ctrl+Shift+E` saves the whole board as PNG or JPG |
+| Fit on screen | `Alt+0` (or `F`) shows the whole board as large as the window allows; `Shift+F` does the same for the selection |
+| Groups | `Ctrl+G`; a click takes the whole group, `Ctrl`+click one item of it |
+| Nudge | Arrow keys, `Shift` for ten times as far |
+| Text | `T`: click to type, drag for a fixed width. `Esc` or clicking away keeps the text |
+| Sticky note | `N`; `Tab` adds a note beside it, colours are in the bar above |
+| Focus view | Double-click an image: compare, extract its palette, copy colours |
+| Themes | Settings > Appearance |
 
-1. Install **Adobe UXP Developer Tool (UDT)** from Adobe Creative Cloud Desktop.
-2. Open **Adobe Photoshop** (23.3.0 or newer; document capture requires 24.4+ for `photoshop.imaging`).
-3. In Photoshop, enable developer mode if prompted: *Preferences → Plugins → Enable Developer Mode*, then restart Photoshop.
-4. Open **Adobe UXP Developer Tool → Add Plugin** and select `manifest.json` inside this folder.
-5. Click **Load** (or **Watch** for live reload).
-6. In Photoshop, open **Plugins → Refboard → Refboard** and dock the panel wherever you like.
+A `.refb` is an ordinary ZIP holding `board.json` and the board's images. Opening one always adds a new board.
 
-## Known UXP Limitations
+Icons are from [Solar](https://www.figma.com/community/file/1166831539721848736) (CC BY 4.0) and [Vadivam](https://github.com/praveenjuge/vadivam) (MIT), by way of [icons-d2](https://github.com/godwin159/icons-d2). See [THIRD-PARTY-NOTICES.txt](native/THIRD-PARTY-NOTICES.txt).
 
-- **External OS drag-and-drop**: Older UXP runtimes restrict dragging files directly from Explorer/Finder onto non-WebView panel surfaces. Native multi-file picking (`+ Add → Import Images…`) is always available and recommended inside Photoshop.
-- **Image clipboard paste**: UXP's `navigator.clipboard` reliably exposes text/URLs across versions, while raw binary image clipboard reading depends on the host UXP runtime version.
-- **URL image imports & CORS**: External sites that block cross-origin fetches or serve HTML instead of direct image bytes return a clear error rather than failing silently; use *Add Website Reference* for non-image pages.
-- **Palette extraction**: Uses 2D Canvas `getImageData` median-cut quantization; if a specific UXP build restricts pixel reads from `HTMLImageElement` onto 2D canvas, a clear error toast is reported.
+## Brand notes
+
+The full rules, including what is banned, are in [DESIGN.md](DESIGN.md).
+
+- **Mark**: an R laid out like a board. The stem is a tall reference, the bowl a pinned one, the leg a note with its corner peeled. Leave a sixth of its width clear around it, and do not recolour, outline or tilt it.
+- **Colour**: neutral mid greys, so the interface never tints the images being judged. Yellow `#F2B233`, the note in the mark, is for what is live or selected. Coral `#EA552F` belongs to the mark only. The default theme is "Refboard".
+- **Type**: Segoe UI and Segoe UI Semibold in the interface; notes and text boxes keep the bundled font so saved boards never reflow. The wordmark is drawn, not typed.
+- **Voice**: short and concrete. Say what happens ("Your boards are saved first"), use the names on the buttons, no exclamation marks.
+
+Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
+
+Boards are stored in `%APPDATA%\com.refboard.desktop`. To keep them beside the program instead, put an empty
+`portable.txt` next to `refboard-native.exe`; the data then goes in `refboard-data`.
+
+```
+cd native
+cargo test
+cargo build --release
+```
+
+The installer is built from `native/installer.iss` with Inno Setup 6, after the release build.
+If Refboard is already installed, it offers **Update**, which replaces only the program file and keeps boards,
+settings and shortcuts. Set `AppVersion` at the top of the script for each release.
+
+## Releasing an update
+
+The app checks this repository's GitHub releases once a day (Settings > Updates). To ship version `x.y.z`:
+
+ 1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
+ 2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe` attached.
+ 3. For portable copies, also attach `Refboard-Portable-x.y.z.zip` containing `refboard-native.exe`.

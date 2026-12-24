@@ -1,23 +1,37 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod arrange;
+mod brand;
+mod crop;
+mod fonts;
+#[cfg(test)]
+mod design_rules;
+mod gl_gray;
 mod icons;
+mod mem;
 mod model;
 mod palette;
+mod picture;
+mod refb;
 mod storage;
+mod theme;
+mod tiers;
+mod updater;
+mod vector;
 mod win32;
 
 use eframe::egui;
 
+/// On Windows the icon comes from the executable's own resources, drawn for each size; the empty
+/// one here only keeps eframe from setting its logo.
 fn load_app_icon() -> Option<egui::IconData> {
-    let bytes = include_bytes!("../assets/icon.png");
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    Some(egui::IconData {
-        rgba: img.into_raw(),
-        width: w,
-        height: h,
-    })
+    if cfg!(windows) {
+        return Some(egui::IconData::default());
+    }
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData { rgba: img.into_raw(), width, height })
 }
 
 fn main() -> eframe::Result<()> {
@@ -45,6 +59,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Refboard",
         options,
-        Box::new(|cc| Ok(Box::new(app::RefboardApp::new(cc)))),
+        Box::new(|cc| {
+            let mut app = app::RefboardApp::new(cc);
+            // `refboard-native.exe board.refb`, or a board dropped onto the executable
+            let files: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
+            if files.is_empty() {
+                app.play_launch();
+            }
+            app.open_board_files(files);
+            Ok(Box::new(app))
+        }),
     )
 }

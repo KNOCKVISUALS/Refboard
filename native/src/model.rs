@@ -1,5 +1,7 @@
 use eframe::egui::Color32;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_HISTORY: usize = 50;
@@ -16,7 +18,7 @@ pub fn uid(prefix: &str) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
     let c = COUNTER.fetch_add(1, Ordering::Relaxed);
     let t = now_ms();
-    format!("{prefix}_{:x}_{:x}", t & 0xFFFFF, c)
+    format!("{prefix}_{t:x}_{c:x}")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +61,21 @@ pub struct Settings {
     pub canvas_opacity: f32,
     #[serde(default)]
     pub pin_topbar: bool,
+    #[serde(default = "default_gap")]
+    pub arrange_gap: f32,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+    /// How much moves: "full" | "subtle" | "off".
+    #[serde(default = "default_motion")]
+    pub motion: String,
+    /// The welcome has been seen or skipped.
+    #[serde(default)]
+    pub welcomed: bool,
+    /// Frame rate at the bottom left.
+    #[serde(default)]
+    pub show_fps: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +87,12 @@ impl Default for Settings {
             auto_save: true,
             canvas_opacity: 1.0,
             pin_topbar: false,
+            arrange_gap: default_gap(),
+            theme: "refboard".into(),
+            auto_update: true,
+            motion: default_motion(),
+            welcomed: false,
+            show_fps: false,
         }
     }
 }
@@ -82,6 +105,16 @@ fn default_true() -> bool {
 }
 fn default_one() -> f32 {
     1.0
+}
+fn default_gap() -> f32 {
+    12.0
+}
+fn default_motion() -> String {
+    "full".into()
+}
+/// For settings saved before there was a choice; new ones start on the "refboard" theme.
+fn default_theme() -> String {
+    "studio".into()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,7 +139,7 @@ pub struct SavedPalette {
     pub created_at: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
     pub id: String,
@@ -148,7 +181,7 @@ fn default_h() -> u32 {
     600
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Viewport {
     #[serde(default)]
@@ -169,7 +202,7 @@ impl Default for Viewport {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
     pub id: String,
@@ -180,6 +213,9 @@ pub struct Board {
     pub color: String,
     #[serde(default = "default_bg")]
     pub background: String,
+    /// Value check: show the whole board desaturated.
+    #[serde(default)]
+    pub grayscale: bool,
     #[serde(default)]
     pub viewport: Viewport,
     #[serde(default)]
@@ -200,7 +236,7 @@ fn default_bg() -> String {
     "bg-charcoal".into()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardItem {
     pub id: String,
@@ -228,6 +264,15 @@ pub struct BoardItem {
     pub fit: Option<String>, // "contain" | "cover"
     #[serde(default)]
     pub caption: Option<String>,
+    /// Non-destructive crop: [left, top, right, bottom] as fractions of the source image.
+    #[serde(default)]
+    pub crop: Option<[f32; 4]>,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
+    #[serde(default)]
+    pub grayscale: bool,
     // Text / Heading / Sticky / Section / Link
     #[serde(default)]
     pub text: Option<String>,
@@ -237,10 +282,32 @@ pub struct BoardItem {
     pub label: Option<String>,
     #[serde(default)]
     pub font_size: Option<f32>,
+    /// How much larger than usual a note or swatch was made, so that it read well at the zoom
+    /// it was placed at. Items from before 3.6 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
     pub align: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    #[serde(default)]
+    pub is_heading: bool,
+    #[serde(default)]
+    pub bullet_list: bool,
+    /// Text box as wide as its longest line; otherwise text wraps at `w`.
+    #[serde(default)]
+    pub auto_width: bool,
+    /// Height a sticky note returns to when its text gets shorter.
+    #[serde(default)]
+    pub min_h: Option<f32>,
     // Sticky
     #[serde(default)]
     pub tone: Option<String>,
@@ -258,6 +325,8 @@ pub struct BoardItem {
     // Section / Shape
     #[serde(default)]
     pub border_color: Option<String>,
+    #[serde(default)]
+    pub collapsed: bool,
     #[serde(default)]
     pub fill: Option<String>,
     #[serde(default)]
@@ -279,6 +348,17 @@ pub struct BoardItem {
     pub y2: Option<f32>,
     #[serde(default)]
     pub thickness: Option<f32>,
+    // FigJam connector anchors
+    #[serde(default)]
+    pub start_item_id: Option<String>,
+    #[serde(default)]
+    pub start_side: Option<u8>,
+    #[serde(default)]
+    pub end_item_id: Option<String>,
+    #[serde(default)]
+    pub end_side: Option<u8>,
+    #[serde(default)]
+    pub connector_style: Option<String>, // "elbow" | "curved" | "straight"
     // Link
     #[serde(default)]
     pub source_url: Option<String>,
@@ -307,12 +387,25 @@ impl BoardItem {
             asset_id: None,
             fit: None,
             caption: None,
+            crop: None,
+            flip_h: false,
+            flip_v: false,
+            grayscale: false,
             text: None,
             title: None,
             label: None,
             font_size: None,
+            scale: None,
             color: None,
             align: None,
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            is_heading: false,
+            bullet_list: false,
+            auto_width: false,
+            min_h: None,
             tone: None,
             bg: None,
             fg: None,
@@ -320,6 +413,7 @@ impl BoardItem {
             hex: None,
             colors: None,
             border_color: None,
+            collapsed: false,
             fill: None,
             stroke: None,
             stroke_width: None,
@@ -330,6 +424,11 @@ impl BoardItem {
             x2: None,
             y2: None,
             thickness: None,
+            start_item_id: None,
+            start_side: None,
+            end_item_id: None,
+            end_side: None,
+            connector_style: None,
             source_url: None,
         }
     }
@@ -338,8 +437,31 @@ impl BoardItem {
 #[derive(Clone, Debug)]
 pub struct UndoSnapshot {
     pub board_id: String,
-    pub items: Vec<BoardItem>,
+    /// Shared with neighbouring snapshots wherever an item did not change between them.
+    pub items: Vec<Arc<BoardItem>>,
     pub background: String,
+}
+
+impl UndoSnapshot {
+    pub fn of(board: &Board, neighbour: Option<&UndoSnapshot>) -> Self {
+        let known: HashMap<&str, &Arc<BoardItem>> = neighbour
+            .filter(|n| n.board_id == board.id)
+            .map(|n| n.items.iter().map(|i| (i.id.as_str(), i)).collect())
+            .unwrap_or_default();
+        let items = board
+            .items
+            .iter()
+            .map(|i| match known.get(i.id.as_str()) {
+                Some(&k) if **k == *i => k.clone(),
+                _ => Arc::new(i.clone()),
+            })
+            .collect();
+        Self { board_id: board.id.clone(), items, background: board.background.clone() }
+    }
+
+    pub fn into_items(self) -> Vec<BoardItem> {
+        self.items.into_iter().map(|i| Arc::try_unwrap(i).unwrap_or_else(|i| (*i).clone())).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,11 +507,21 @@ pub fn is_light_bg(id: &str) -> bool {
 }
 
 pub const STICKY_TONES: &[(&str, &str, &str, &str)] = &[
+    ("yellow", "Yellow", "#FFE299", "#1E1E1E"),
+    ("orange", "Orange", "#FFD3A8", "#1E1E1E"),
+    ("red", "Red", "#FFC7C2", "#1E1E1E"),
+    ("pink", "Pink", "#FFC2EC", "#1E1E1E"),
+    ("violet", "Violet", "#DCCCFF", "#1E1E1E"),
+    ("blue", "Blue", "#A8DAFF", "#1E1E1E"),
+    ("teal", "Teal", "#B3F4EF", "#1E1E1E"),
+    ("green", "Green", "#B3EFBD", "#1E1E1E"),
+    ("gray", "Gray", "#E6E6E6", "#1E1E1E"),
     ("paper", "Warm Paper", "#E6DEC8", "#23201A"),
     ("sage", "Muted Sage", "#C9D8CB", "#1C241E"),
     ("slate", "Cool Slate", "#C7D2E2", "#1B212A"),
     ("blush", "Soft Clay", "#E2CFC8", "#2A1F1C"),
     ("charcoal", "Ink Dark", "#2A2A32", "#ECECEF"),
+    ("lined", "Lined Paper", "#F5F5F0", "#000000"),
 ];
 
 pub const BOARD_PRESETS: &[(&str, &str, &str)] = &[
@@ -522,6 +654,7 @@ pub fn default_state() -> AppState {
                 preset: "art-direction".into(),
                 color: "#3892BA".into(),
                 background: "bg-charcoal".into(),
+                grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,
                 updated_at: t,
@@ -533,6 +666,7 @@ pub fn default_state() -> AppState {
                 preset: "brand-identity".into(),
                 color: "#D8A04A".into(),
                 background: "bg-graphite".into(),
+                grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,
                 updated_at: t,
