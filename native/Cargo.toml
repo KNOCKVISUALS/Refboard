@@ -1,8 +1,9 @@
 [package]
 name = "refboard-native"
-version = "3.0.0"
+version = "3.6.0"
 description = "Refboard — pure native Rust GPU reference & moodboard app (zero WebView2)"
 edition = "2021"
+build = "build.rs"
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
@@ -13,7 +14,11 @@ rfd = "0.15"
 arboard = "3"
 open = "5"
 ureq = "2"
+ring = "0.17" # already in the tree through ureq; used for SHA-256
+ab_glyph = "0.2" # already in the tree through egui; checks a system font before egui gets it
 raw-window-handle = "0.6"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+
 
 [target.'cfg(unix)'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
