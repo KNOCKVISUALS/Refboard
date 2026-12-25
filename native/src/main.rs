@@ -9,6 +9,8 @@ mod fonts;
 mod design_rules;
 mod gl_gray;
 mod icons;
+#[cfg(target_os = "macos")]
+mod mac;
 mod mem;
 mod model;
 mod palette;
@@ -23,10 +25,10 @@ mod win32;
 
 use eframe::egui;
 
-/// On Windows the icon comes from the executable's own resources, drawn for each size; the empty
-/// one here only keeps eframe from setting its logo.
+/// On Windows the icon comes from the executable's own resources, drawn for each size, and on a Mac
+/// from the app bundle; the empty one here only keeps eframe from setting its logo.
 fn load_app_icon() -> Option<egui::IconData> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         return Some(egui::IconData::default());
     }
     let img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
@@ -56,13 +58,23 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    #[cfg(target_os = "macos")]
+    mac::listen_for_files();
+
     eframe::run_native(
         "Refboard",
         options,
         Box::new(|cc| {
             let mut app = app::RefboardApp::new(cc);
             // `refboard-native.exe board.refb`, or a board dropped onto the executable
-            let files: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
+            #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+            let mut files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+            #[cfg(target_os = "macos")]
+            {
+                let ctx = cc.egui_ctx.clone();
+                mac::on_opened(move || ctx.request_repaint());
+                files.extend(mac::take_opened());
+            }
             if files.is_empty() {
                 app.play_launch();
             }

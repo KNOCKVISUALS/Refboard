@@ -363,6 +363,18 @@ mod assets {
         img
     }
 
+    /// Mac icon: the mark on a rounded plate, with the clear space macOS expects around it.
+    fn mac_icon() -> RgbaImage {
+        const PX: f32 = 1024.0;
+        let mut img = RgbaImage::new(PX as u32, PX as u32);
+        let plate = Rect::from_center_size(pos2(PX, PX) * 0.5, Vec2::splat(824.0));
+        let core = plate.shrink(185.0);
+        fill(&mut img, plate, INK, |p| (p - core.clamp(p)).length() < 185.0);
+        let side = 600.0;
+        draw_mark(&mut img, Vec2::splat((PX - side) * 0.5), side, 1.0);
+        img
+    }
+
     /// Windows icon file: plain bitmaps up to 48 px, which every shell reads, PNG above.
     fn ico(sizes: &[u32]) -> Vec<u8> {
         let mut head = vec![0, 0, 1, 0, sizes.len() as u8, 0];
@@ -434,6 +446,7 @@ mod assets {
     fn brand_assets() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         icon(256).save(dir.join("icon.png")).unwrap();
+        mac_icon().save(dir.join("icon-mac.png")).unwrap();
         std::fs::write(dir.join("icon.ico"), ico(&[16, 20, 24, 32, 36, 40, 48, 64, 128, 256])).unwrap();
         wizard_large(INK, PAPER).save(dir.join("wizard.png")).unwrap();
         icon(138).save(dir.join("wizard-small.png")).unwrap();

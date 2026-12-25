@@ -715,7 +715,10 @@ impl RefboardApp {
         let mut changed = toggle_row(
             ui,
             "Snap to other items",
-            "Lines up edges and centres while you drag. Hold Alt to skip it once.",
+            on_mac(
+                "Lines up edges and centres while you drag. Hold Alt to skip it once.",
+                "Lines up edges and centres while you drag. Hold Option to skip it once.",
+            ),
             &mut self.state.settings.snap_enabled,
         );
         changed |= toggle_row(

@@ -1,0 +1,43 @@
+name: Mac app
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, macos-app]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --locked
+        working-directory: native
+
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: native/macos/bundle.sh
+      - name: Use it
+        run: |
+          # The Dock would cover the bottom of the window on this small screen.
+          defaults write com.apple.dock autohide -bool true && killall Dock
+          swift native/macos/check.swift dist-installer/Refboard.app shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Refboard-Mac
+          path: |
+            dist-installer/*.dmg
+            dist-installer/*.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore

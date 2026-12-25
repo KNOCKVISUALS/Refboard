@@ -154,7 +154,18 @@ pub fn release_unused() {
     }
 }
 
-#[cfg(not(all(target_os = "windows", not(test))))]
+#[cfg(all(target_os = "macos", not(test)))]
+pub fn release_unused() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // No zone = every zone, no goal = as much as possible.
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(all(any(target_os = "windows", target_os = "macos"), not(test))))]
 pub fn release_unused() {}
 
 #[cfg(test)]
