@@ -83,6 +83,20 @@ func moves(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
     return miss
 }
 
+/// Puts a window against the left edge of the screen, then drags it away at an angle. macOS may hold
+/// it there, so this only says how far it came sideways.
+func leavesEdge(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
+    for _ in 0..<3 where abs(window(of: app)!.frame.minX) > 0.5 {
+        let f = window(of: app)!.frame
+        drag(grab(f), CGVector(dx: -f.minX, dy: 0))
+    }
+    let f = window(of: app)!.frame
+    let way = drag(grab(f), CGVector(dx: 80, dy: 90), watching: app)
+    let g = window(of: app)!.frame
+    print("         \(app) from the edge by 80, 90:", f.origin, "to", g.origin, "by way of", way)
+    return g.minX - f.minX
+}
+
 try? FileManager.default.removeItem(at: work)
 try! FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 try! FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true)
@@ -111,20 +125,21 @@ if let img = NSImage(contentsOfFile: shot)?.representations.first as? NSBitmapIm
     check("the window can be captured", false)
 }
 
+let grabBar = { (f: CGRect) in CGPoint(x: f.minX + 215, y: f.minY + 18) }
 if CGPreflightPostEventAccess() {
     var f = window()!.frame
-    drag(CGPoint(x: f.maxX - 1, y: f.midY), CGVector(dx: -120, dy: 0))
+    drag(CGPoint(x: f.maxX - 1, y: f.midY), CGVector(dx: -320, dy: 0))
     var g = window()!.frame
-    check("dragging the right edge resizes", abs(f.width - g.width - 120) < 12 && f.minX == g.minX, g)
+    check("dragging the right edge resizes", abs(f.width - g.width - 320) < 12 && f.minX == g.minX, g)
     f = g
     drag(CGPoint(x: f.midX, y: f.minY + 1), CGVector(dx: 0, dy: 200))
     g = window()!.frame
     check("dragging the top edge resizes", abs(f.height - g.height - 200) < 12 && abs(f.maxY - g.maxY) < 2, g)
     // The free part of the top bar lies between the board's name and the buttons on the right.
-    check("dragging the top bar moves the window", moves(id) { CGPoint(x: $0.minX + 350, y: $0.minY + 18) } < 15)
+    check("dragging the top bar moves the window", moves(id, grab: grabBar) < 15)
     // The outermost pixels of a rounded corner are see-through, so not every spot has to work.
     var worked: [CGFloat] = []
-    for inset in [1, 3, 5, 7] as [CGFloat] {
+    for inset in [1, 3, 5, 7] as [CGFloat] where worked.isEmpty {
         f = window()!.frame
         drag(CGPoint(x: f.maxX - inset, y: f.maxY - inset), CGVector(dx: -40, dy: -40))
         g = window()!.frame
@@ -144,7 +159,13 @@ if CGPreflightPostEventAccess() {
     run("/usr/bin/open", ["-a", "TextEdit", note.path])
     sleep(4)
     if window(of: "com.apple.TextEdit") != nil {
-        print("         TextEdit missed by", moves("com.apple.TextEdit") { CGPoint(x: $0.midX + 120, y: $0.minY + 12) })
+        let title = { (f: CGRect) in CGPoint(x: f.midX + 120, y: f.minY + 12) }
+        print("         TextEdit missed by", moves("com.apple.TextEdit", grab: title))
+        let apple = leavesEdge("com.apple.TextEdit", grab: title)
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+        sleep(1)
+        let ours = leavesEdge(id, grab: grabBar)
+        check("leaves the screen edge as easily as TextEdit", ours > apple - 15, "\(ours) against \(apple)")
     }
     NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.terminate()
 }
