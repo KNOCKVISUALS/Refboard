@@ -1361,8 +1361,9 @@ fn the_frame_rate_is_a_setting_and_lets_the_app_sleep() {
     assert!(!shown(&mut r), "off means off, also with the pointer there");
     r.key(Key::F, Modifiers::CTRL | Modifiers::SHIFT);
     assert!(r.app.state.settings.show_fps && shown(&mut r));
-    for _ in 0..14 {
-        std::thread::sleep(Duration::from_millis(120)); // It is measured on the real clock.
+    // Measured on the real clock, and past the one time it wakes to hand memory back.
+    for _ in 0..24 {
+        std::thread::sleep(Duration::from_millis(120));
         r.frame_after(3.0, vec![]);
     }
     assert!(r.sleep() > Duration::from_millis(600), "{:?}", r.sleep());
