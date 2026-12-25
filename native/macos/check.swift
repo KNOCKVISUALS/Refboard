@@ -38,7 +38,7 @@ func board(_ name: String) -> String {
     return file
 }
 
-func window() -> (id: Int, frame: CGRect)? {
+func window(of id: String = id) -> (id: Int, frame: CGRect)? {
     guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.processIdentifier else { return nil }
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for w in all where w[kCGWindowOwnerPID as String] as? Int32 == pid && w[kCGWindowLayer as String] as? Int == 0 {
@@ -53,16 +53,34 @@ func mouse(_ kind: CGEventType, _ p: CGPoint) {
     usleep(40_000)
 }
 
-func drag(_ a: CGPoint, _ d: CGVector) {
+/// Drags by `d` and returns where the window of `app` was along the way.
+@discardableResult
+func drag(_ a: CGPoint, _ d: CGVector, watching app: String? = nil) -> [CGPoint] {
+    var seen: [CGPoint] = []
     mouse(.mouseMoved, CGPoint(x: a.x - 2, y: a.y + 2))
     mouse(.mouseMoved, a)
     usleep(500_000)
     mouse(.leftMouseDown, a)
     for i in 1...15 {
         mouse(.leftMouseDragged, CGPoint(x: a.x + d.dx * CGFloat(i) / 15, y: a.y + d.dy * CGFloat(i) / 15))
+        if let app, i % 3 == 0, let w = window(of: app) { seen.append(w.frame.origin) }
     }
     mouse(.leftMouseUp, CGPoint(x: a.x + d.dx, y: a.y + d.dy))
     sleep(1)
+    return seen
+}
+
+/// Moves a window by its title area in several directions. Returns the largest miss in points.
+func moves(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
+    var miss: CGFloat = 0
+    for d in [CGVector(dx: 80, dy: 0), CGVector(dx: 60, dy: -80), CGVector(dx: -50, dy: 40)] {
+        let f = window(of: app)!.frame
+        let way = drag(grab(f), d, watching: app)
+        let g = window(of: app)!.frame
+        miss = max(miss, abs(g.minX - f.minX - d.dx), abs(g.minY - f.minY - d.dy))
+        print("         \(app) by \(d.dx), \(d.dy):", f.origin, "to", g.origin, "by way of", way)
+    }
+    return miss
 }
 
 try? FileManager.default.removeItem(at: work)
@@ -103,12 +121,7 @@ if CGPreflightPostEventAccess() {
     g = window()!.frame
     check("dragging the top edge resizes", abs(f.height - g.height - 200) < 12 && abs(f.maxY - g.maxY) < 2, g)
     // The free part of the top bar lies between the board's name and the buttons on the right.
-    f = g
-    for part in [0.36, 0.42, 0.48, 0.54] where window()!.frame.origin == f.origin {
-        drag(CGPoint(x: f.minX + f.width * part, y: f.minY + 18), CGVector(dx: 80, dy: -90))
-    }
-    g = window()!.frame
-    check("dragging the top bar moves the window", abs(g.minX - f.minX - 80) < 15 && abs(g.minY - f.minY + 90) < 15 && g.size == f.size, g)
+    check("dragging the top bar moves the window", moves(id) { CGPoint(x: $0.minX + 350, y: $0.minY + 18) } < 15)
     // The outermost pixels of a rounded corner are see-through, so not every spot has to work.
     var worked: [CGFloat] = []
     for inset in [1, 3, 5, 7] as [CGFloat] {
@@ -122,6 +135,18 @@ if CGPreflightPostEventAccess() {
     run("/usr/sbin/screencapture", ["-x", shots + "/moved.png"])
 } else {
     print("skipped  mouse checks: this machine does not let programs move the pointer")
+}
+
+// The same drags on one of Apple's own windows, to compare with.
+if CGPreflightPostEventAccess() {
+    let note = work.appendingPathComponent("note.txt")
+    try! "hello".write(to: note, atomically: true, encoding: .utf8)
+    run("/usr/bin/open", ["-a", "TextEdit", note.path])
+    sleep(4)
+    if window(of: "com.apple.TextEdit") != nil {
+        print("         TextEdit missed by", moves("com.apple.TextEdit") { CGPoint(x: $0.midX + 120, y: $0.minY + 12) })
+    }
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.terminate()
 }
 
 NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.terminate()
