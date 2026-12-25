@@ -1,0 +1,45 @@
+name: Mac app
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, macos-app]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+        working-directory: native
+
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: native/macos/bundle.sh
+      # Starts the app the way Finder does and keeps what it looks like.
+      - name: Start it
+        run: |
+          mkdir -p shots
+          open dist-installer/Refboard.app
+          sleep 12
+          screencapture -x shots/start.png || true
+          pgrep -x refboard-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Refboard-Mac
+          path: |
+            dist-installer/*.dmg
+            dist-installer/*.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore

@@ -22,6 +22,10 @@ pub(super) enum ToastUndo {
 /// How long a toast with a button stays.
 const UNDO_TIME: Duration = Duration::from_millis(7000);
 
+const PASTE: &str = on_mac("Ctrl+V", "Cmd+V");
+const FIND: &str = on_mac("Ctrl+K", "Cmd+K");
+const BOARDS: &str = on_mac("Ctrl+B", "Cmd+B");
+
 /// "1 item", "3 items"
 pub(super) fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
@@ -94,7 +98,7 @@ pub(super) fn layout_items(which: usize, light: bool, ctx: &egui::Context) -> Ve
             {
                 swatch(-584.0 + i as f32 * 122.0, 248.0, n, h);
             }
-            note("yellow", 64.0, 228.0, 256.0, 180.0, "Drop images into a frame, then press Ctrl+P to tidy them.");
+            note("yellow", 64.0, 228.0, 256.0, 180.0, on_mac("Drop images into a frame, then press Ctrl+P to tidy them.", "Drop images into a frame, then press Cmd+P to tidy them."));
             note("blue", 344.0, 228.0, 256.0, 180.0, "Write the three words this has to feel like.");
         }
         1 => {
@@ -343,7 +347,7 @@ impl RefboardApp {
                     if big_btn(ui, Icon::Canvas, "Import images…", None, true, Some(w)).clicked() {
                         app.open_file_picker(c);
                     }
-                    if big_btn(ui, Icon::Copy, "Paste", Some("Ctrl+V"), false, Some(w)).clicked() {
+                    if big_btn(ui, Icon::Copy, "Paste", Some(PASTE), false, Some(w)).clicked() {
                         app.paste_clipboard(c);
                     }
                     if big_btn(ui, Icon::Folder, "Open a .refb board…", None, false, Some(w)).clicked() {
@@ -387,9 +391,9 @@ impl RefboardApp {
                 let skip = Rect::from_min_max(pos2(foot.right() - 128.0, foot.top()), foot.max);
                 let mut b = ui.new_child(egui::UiBuilder::new().max_rect(skip));
                 done |= ui_pill_btn(&mut b, "Start empty", 128.0, false, true).on_hover_text("Close this and use a blank board (Esc)").clicked();
-                let kw = keycaps_width(ui.painter(), "Ctrl+K");
+                let kw = keycaps_width(ui.painter(), FIND);
                 let room = skip.left() - foot.left() - kw - 18.0;
-                keycaps(ui.painter(), pos2(foot.left() + kw, foot.center().y), "Ctrl+K", 1.0);
+                keycaps(ui.painter(), pos2(foot.left() + kw, foot.center().y), FIND, 1.0);
                 paint_text_truncated(ui.painter(), pos2(foot.left() + kw + 8.0, foot.center().y), Align2::LEFT_CENTER, if wide { "finds everything, this screen included" } else { "finds everything" }, FontId::proportional(12.0), th().text_sec, room);
             });
         });
@@ -498,7 +502,7 @@ impl RefboardApp {
                     if big_btn(ui, Icon::Canvas, "Import images…", None, !mood, None).clicked() {
                         self.open_file_picker(c);
                     }
-                    let k = (!narrow).then_some("Ctrl+V");
+                    let k = (!narrow).then_some(PASTE);
                     if big_btn(ui, Icon::Copy, "Paste", k, false, None).clicked() {
                         self.paste_clipboard(c);
                     }
@@ -517,7 +521,7 @@ impl RefboardApp {
                 ui.add_space(20.0);
                 let (r, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
                 let hints: &[(&str, &str)] =
-                    if narrow { &[("Ctrl+K", "find anything")] } else { &[("Ctrl+K", "find anything"), ("?", "shortcuts"), ("Ctrl+B", "all boards")] };
+                    if narrow { &[(FIND, "find anything")] } else { &[(FIND, "find anything"), ("?", "shortcuts"), (BOARDS, "all boards")] };
                 paint_hints(ui.painter(), r.center(), hints, sub);
             });
         let h = resp.response.rect.height();
