@@ -1,10 +1,12 @@
-# Refboard for Windows
+# Refboard for Windows and Mac
 
 <img src="native/assets/icon.png" width="96" alt="Refboard mark: an R made of a tall reference, a pinned one and a peeled note">
 
 **Your references, pinned up while you work.**
 
 A native reference and moodboard canvas: drop images in, arrange them in one click, pin the window over your work. Written in Rust (egui + OpenGL). Boards stay on your computer.
+
+On a Mac, use `Cmd` where the table says `Ctrl` and `Option` where it says `Alt`. Only switching boards keeps `Ctrl+Tab`.
 
 | Feature | How |
 | --- | --- |
@@ -36,12 +38,12 @@ The full rules, including what is banned, are in [DESIGN.md](DESIGN.md).
 
 - **Mark**: an R laid out like a board. The stem is a tall reference, the bowl a pinned one, the leg a note with its corner peeled. Leave a sixth of its width clear around it, and do not recolour, outline or tilt it.
 - **Colour**: neutral mid greys, so the interface never tints the images being judged. Yellow `#F2B233`, the note in the mark, is for what is live or selected. Coral `#EA552F` belongs to the mark only. The default theme is "Refboard".
-- **Type**: Segoe UI and Segoe UI Semibold in the interface; notes and text boxes keep the bundled font so saved boards never reflow. The wordmark is drawn, not typed.
+- **Type**: Segoe UI and Segoe UI Semibold in the interface, Helvetica Neue on a Mac; notes and text boxes keep the bundled font so saved boards never reflow. The wordmark is drawn, not typed.
 - **Voice**: short and concrete. Say what happens ("Your boards are saved first"), use the names on the buttons, no exclamation marks.
 
 Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
 
-Boards are stored in `%APPDATA%\com.refboard.desktop`.
+Boards are stored in `%APPDATA%\com.refboard.desktop`, on a Mac in `~/Library/Application Support/com.refboard.desktop`.
 
 ```
 cd native
@@ -53,9 +55,25 @@ The installer is built from `native/installer.iss` with Inno Setup 6, after the 
 If Refboard is already installed, it offers **Update**, which replaces only the program file and keeps boards,
 settings and shortcuts. Set `AppVersion` at the top of the script for each release.
 
+### Mac
+
+The Mac app is the same code; what differs is in `native/src/mac.rs`. On a Mac with Rust and Xcode's command line tools:
+
+```
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+native/macos/bundle.sh
+```
+
+This makes `Refboard.app` for Apple silicon and Intel (macOS 11 or later), `Refboard-Mac-x.y.z.dmg` to install from and
+`Refboard-Mac-x.y.z.zip` for the in-app updater, all in `dist-installer`. The "Mac app" workflow on GitHub does the same and
+keeps both files with the run.
+
+The app is not notarized by Apple, so the first start is blocked: open it once, then choose **Open Anyway** in
+System Settings > Privacy & Security.
+
 ## Releasing an update
 
 The app checks this repository's GitHub releases once a day (Settings > Updates). To ship version `x.y.z`:
 
  1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
- 2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe` attached.
+ 2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.dmg` and `Refboard-Mac-x.y.z.zip` attached.

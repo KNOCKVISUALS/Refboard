@@ -26,7 +26,7 @@ pub(super) struct Updates {
     /// Looked at the disk once after start.
     primed: bool,
     dismissed: bool,
-    /// Portable copy: start the replaced program once this one has saved and closed.
+    /// Portable copy or Mac app: start the replaced program once this one has saved and closed.
     relaunch: Option<PathBuf>,
 }
 
@@ -101,7 +101,7 @@ impl Updates {
     /// After the final save, as the very last thing this process does.
     pub(super) fn on_exit(&mut self) {
         if let Some(exe) = self.relaunch.take() {
-            let _ = std::process::Command::new(exe).spawn();
+            updater::relaunch(&exe);
         }
     }
 }
@@ -162,6 +162,12 @@ impl RefboardApp {
                 Kind::Portable => std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
                     updater::swap_portable(&path, &exe)?;
                     self.updates.relaunch = Some(exe);
+                    Ok(())
+                }),
+                Kind::Mac => std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                    let app = updater::bundle_of(&exe)?;
+                    updater::swap_bundle(&path, &app)?;
+                    self.updates.relaunch = Some(app);
                     Ok(())
                 }),
                 Kind::Loose => Err("this copy can't update itself".into()),

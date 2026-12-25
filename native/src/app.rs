@@ -5,7 +5,7 @@ use crate::model::{
     BOARD_PRESETS, MAX_HISTORY, PS_BACKGROUNDS, STICKY_TONES,
 };
 use crate::storage::{self, BgWorker, WorkerCmd, WorkerMsg};
-use crate::win32;
+use crate::win32::{self, on_mac};
 use eframe::egui::epaint::{Mesh, Vertex};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, LayerId,
@@ -1676,7 +1676,8 @@ impl RefboardApp {
     }
 
     fn draw_window_resize_edges(&self, ctx: &egui::Context) -> bool {
-        if self.maximized {
+        // macOS resizes frameless windows by their edges on its own.
+        if self.maximized || cfg!(target_os = "macos") {
             return false;
         }
         let sr = ctx.screen_rect();
@@ -1758,7 +1759,7 @@ impl RefboardApp {
 
 impl eframe::App for RefboardApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Grab Win32 HWND once and apply persisted window opacity
+        // Grab the window handle once and apply persisted window opacity
         if self.hwnd == 0 {
             self.hwnd = win32::extract_hwnd(frame);
             win32::set_window_icons(self.hwnd);
@@ -1766,6 +1767,9 @@ impl eframe::App for RefboardApp {
                 win32::set_window_opacity(self.hwnd, self.state.settings.canvas_opacity);
             }
         }
+
+        #[cfg(target_os = "macos")]
+        self.open_board_files(crate::mac::take_opened());
 
         self.start_flow();
         self.ui(ctx);

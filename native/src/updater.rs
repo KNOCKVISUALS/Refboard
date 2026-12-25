@@ -1,7 +1,7 @@
 //! Finding, downloading, verifying and installing new versions from GitHub Releases. No UI here.
 //!
-//! The version comes from the asset name (`Refboard-Setup-<version>.exe`), not from the release
-//! tag. Nothing about the user is sent: the only requests are the public release lookup and the
+//! The version comes from the asset name (`Refboard-Setup-<version>.exe`, or
+//! `Refboard-Mac-<version>.zip` for Macs), not from the release tag. Nothing about the user is sent: the only requests are the public release lookup and the
 //! download itself.
 
 use serde::Deserialize;
@@ -29,10 +29,15 @@ pub enum Kind {
     Portable,
     /// A loose exe: we can only point at the release page.
     Loose,
+    /// `Refboard.app` on a Mac.
+    Mac,
 }
 
 impl Kind {
     pub fn detect() -> Self {
+        if cfg!(target_os = "macos") {
+            return Kind::Mac;
+        }
         std::env::current_exe().ok().and_then(|e| e.parent().map(Self::of_dir)).unwrap_or(Kind::Loose)
     }
 
@@ -64,6 +69,15 @@ fn setup_version(name: &str) -> Option<Version> {
 
 fn portable_version(name: &str) -> Option<Version> {
     parse_version(name.strip_prefix("Refboard-Portable-")?.strip_suffix(".zip")?)
+}
+
+fn mac_version(name: &str) -> Option<Version> {
+    parse_version(name.strip_prefix("Refboard-Mac-")?.strip_suffix(".zip")?)
+}
+
+/// Version of any file of ours that `download` may have left behind.
+fn any_version(name: &str) -> Option<Version> {
+    setup_version(name).or(portable_version(name)).or(mac_version(name))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,13 +183,19 @@ pub fn check(fetch: Fetch, current: &str, kind: Kind) -> Result<Option<Release>,
     let api: ApiRelease = serde_json::from_slice(&text).map_err(|_| "GitHub sent an unexpected answer".to_string())?;
 
     let current = parse_version(current).ok_or("this build has no valid version")?;
-    let newest = api.assets.iter().filter_map(|a| setup_version(&a.name).or(portable_version(&a.name))).max();
+    // A release for the other system only is no update for this one.
+    let ours = |name: &str| match kind {
+        Kind::Mac => mac_version(name),
+        _ => setup_version(name).or(portable_version(name)),
+    };
+    let newest = api.assets.iter().filter_map(|a| ours(&a.name)).max();
     let Some(v) = newest.filter(|v| *v > current) else { return Ok(None) };
     let version = format!("{}.{}.{}", v.0, v.1, v.2);
 
     let of_kind = |a: &&ApiAsset| match kind {
         Kind::Installed => setup_version(&a.name) == Some(v),
         Kind::Portable => portable_version(&a.name) == Some(v),
+        Kind::Mac => mac_version(&a.name) == Some(v),
         Kind::Loose => false,
     };
     let package = match (api.assets.iter().find(of_kind), kind) {
@@ -295,7 +315,7 @@ fn clear_downloads(dir: &Path, keep: impl Fn(Version) -> bool) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let whole = name.strip_suffix(".part").unwrap_or(&name);
-        if let Some(v) = setup_version(whole).or(portable_version(whole)) {
+        if let Some(v) = any_version(whole) {
             if name != whole || !keep(v) {
                 let _ = fs::remove_file(e.path());
             }
@@ -312,7 +332,7 @@ pub fn clean_up(dir: &Path, current: &str) -> bool {
     clear_downloads(dir, |v| v > cur);
     fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let n = e.file_name().to_string_lossy().into_owned();
-        setup_version(&n).or(portable_version(&n)).is_some()
+        any_version(&n).is_some()
     })
 }
 
@@ -390,6 +410,57 @@ pub fn swap_portable(zip: &Path, exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The `Refboard.app` a program inside it belongs to.
+pub fn bundle_of(exe: &Path) -> Result<PathBuf, String> {
+    if exe.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return Err("move Refboard to the Applications folder first, then open it from there".into());
+    }
+    exe.ancestors()
+        .nth(3)
+        .filter(|b| b.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "this copy is not an app, get the new version from the release page".into())
+}
+
+/// Replace `bundle` with the app in `zip`. A running program may be moved and deleted on a Mac; the
+/// old app is put back if anything goes wrong. Everything happens beside it, so on the same disk.
+pub fn swap_bundle(zip: &Path, bundle: &Path) -> Result<(), String> {
+    let work = with_suffix(bundle, ".update");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir(&work).map_err(|e| format!("could not replace the app: {e}"))?;
+    let result = swap_bundle_in(&work, zip, bundle);
+    let _ = fs::remove_dir_all(&work);
+    result
+}
+
+fn swap_bundle_in(work: &Path, zip: &Path, bundle: &Path) -> Result<(), String> {
+    let ok = |c: &mut std::process::Command| c.status().is_ok_and(|s| s.success());
+    if !ok(std::process::Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(work)) {
+        return Err("the update archive is damaged".into());
+    }
+    let (new, old) = (work.join("Refboard.app"), work.join("old.app"));
+    let sound = new.join("Contents/MacOS/refboard-native").is_file()
+        && ok(std::process::Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&new));
+    if !sound {
+        return Err("the update archive has no valid app in it".into());
+    }
+    let fail = |e: std::io::Error| format!("could not replace the app: {e}");
+    fs::rename(bundle, &old).map_err(fail)?;
+    fs::rename(&new, bundle).map_err(|e| {
+        let _ = fs::rename(&old, bundle);
+        fail(e)
+    })
+}
+
+/// Start the program or app that took this one's place.
+pub fn relaunch(path: &Path) {
+    let _ = if path.is_dir() {
+        std::process::Command::new("/usr/bin/open").arg("-n").arg(path).spawn()
+    } else {
+        std::process::Command::new(path).spawn()
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +518,45 @@ mod tests {
         assert_eq!((r.version.as_str(), r.notes.as_str()), ("3.10.0", "Notes\nhere"));
         assert_eq!(r.package.unwrap().name, "Refboard-Setup-3.10.0.exe");
         assert_eq!(check_with(vec![asset("evil.exe", None), setup("9.9.9-rc1")], Kind::Installed), Ok(None));
+    }
+
+    #[test]
+    fn each_system_only_sees_its_own_files() {
+        let mac = |v: &str| asset(&format!("Refboard-Mac-{v}.zip"), Some(format!("sha256:{}", sha(FILE))));
+        assert_eq!(check_with(vec![mac("9.0.0")], Kind::Installed), Ok(None));
+        assert_eq!(check_with(vec![setup("9.0.0")], Kind::Mac), Ok(None));
+        let r = check_with(vec![setup("9.0.0"), mac("8.0.0")], Kind::Mac).unwrap().unwrap();
+        assert_eq!((r.version.as_str(), r.package.unwrap().name.as_str()), ("8.0.0", "Refboard-Mac-8.0.0.zip"));
+        assert_eq!(bundle_of(Path::new("/Applications/Refboard.app/Contents/MacOS/refboard-native")), Ok("/Applications/Refboard.app".into()));
+        assert!(bundle_of(Path::new("/code/target/release/refboard-native")).is_err());
+        assert!(bundle_of(Path::new("/private/var/x/AppTranslocation/1/d/Refboard.app/Contents/MacOS/refboard-native")).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_is_swapped_whole_or_not_at_all() {
+        let run = |c: &str, a: &[&std::ffi::OsStr]| assert!(std::process::Command::new(c).args(a).status().unwrap().success());
+        let make = |at: &Path, mark: &str| {
+            fs::create_dir_all(at.join("Contents/MacOS")).unwrap();
+            fs::copy("/bin/ls", at.join("Contents/MacOS/refboard-native")).unwrap();
+            let plist = format!(
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>refboard-native</string>\
+                 <key>CFBundleIdentifier</key><string>test.{mark}</string></dict></plist>"
+            );
+            fs::write(at.join("Contents/Info.plist"), plist).unwrap();
+            run("/usr/bin/codesign", &["--force".as_ref(), "--sign".as_ref(), "-".as_ref(), at.as_os_str()]);
+        };
+        let d = dir();
+        let (app, new, z) = (d.join("Refboard.app"), d.join("new/Refboard.app"), d.join("u.zip"));
+        make(&app, "old");
+        make(&new, "new");
+        let mark = |m: &str| fs::read_to_string(app.join("Contents/Info.plist")).unwrap().contains(m);
+        fs::write(&z, "not a zip").unwrap();
+        assert!(swap_bundle(&z, &app).is_err() && mark("test.old"));
+        run("/usr/bin/ditto", &["-c".as_ref(), "-k".as_ref(), "--keepParent".as_ref(), new.as_os_str(), z.as_os_str()]);
+        swap_bundle(&z, &app).unwrap();
+        assert!(mark("test.new") && !with_suffix(&app, ".update").exists());
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

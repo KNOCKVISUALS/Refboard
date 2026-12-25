@@ -119,10 +119,10 @@ impl RefboardApp {
             ui.spacing_mut().item_spacing.x = 6.0;
             let can_u = !self.undo_stack.is_empty();
             let can_r = !self.redo_stack.is_empty();
-            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text("Ctrl+Z").clicked() {
+            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text(on_mac("Ctrl+Z", "Cmd+Z")).clicked() {
                 self.undo();
             }
-            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text("Ctrl+Y").clicked() {
+            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text(on_mac("Ctrl+Y", "Cmd+Y")).clicked() {
                 self.redo();
             }
         });

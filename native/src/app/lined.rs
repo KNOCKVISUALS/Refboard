@@ -52,8 +52,8 @@ pub(super) fn padding(ctx: &egui::Context, item: &BoardItem) -> [f32; 4] {
     [PAD_LEFT * k, PAD_RIGHT * k, (FIRST_BASELINE - ascent) * k, PAD_BOTTOM * k]
 }
 
-/// The handwriting font: what browsers on Windows use for CSS `cursive`. It is read from Windows
-/// the first time a lined note is on screen; until then, and without it, the normal font is used.
+/// The handwriting font: Comic Sans, which browsers on Windows use for CSS `cursive` and Macs have
+/// too. It is read from the system the first time a lined note is on screen; until then, and without it, the normal font is used.
 pub(super) fn family(ctx: &egui::Context) -> FontFamily {
     let hand = FontFamily::Name(FAMILY.into());
     if has_family(ctx, &hand) {
@@ -76,7 +76,7 @@ pub(super) fn load_font(ctx: &egui::Context) {
         return;
     }
     let font = FONT.get_or_init(|| {
-        let bytes = ["comic.ttf", "segoepr.ttf", "Inkfree.ttf"].iter().find_map(|n| crate::fonts::system_font(n))?;
+        let bytes = ["comic.ttf", "segoepr.ttf", "Inkfree.ttf", "Supplemental/Comic Sans MS.ttf", "Supplemental/Bradley Hand Bold.ttf"].iter().find_map(|n| crate::fonts::system_font(n))?;
         Some(Arc::new(egui::FontData::from_static(bytes)))
     });
     let Some(font) = font else { return };

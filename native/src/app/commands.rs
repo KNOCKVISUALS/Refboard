@@ -29,14 +29,19 @@ impl Chord {
     /// "Ctrl+Shift+A"
     fn label(self) -> String {
         let key = match self.0 {
-            Key::Delete => "Del",
+            Key::Delete => on_mac("Del", "Delete"),
             Key::Escape => "Esc",
             Key::Minus => "-",
             k => k.symbol_or_name(),
         };
-        let ctrl = if self.1 & CTRL != 0 { "Ctrl+" } else { "" };
+        // Cmd+Tab belongs to macOS, so switching boards stays on Ctrl there.
+        let ctrl = match self.0 {
+            _ if self.1 & CTRL == 0 => "",
+            Key::Tab => "Ctrl+",
+            _ => on_mac("Ctrl+", "Cmd+"),
+        };
         let shift = if self.1 & SHIFT != 0 { "Shift+" } else { "" };
-        let alt = if self.1 & ALT != 0 { "Alt+" } else { "" };
+        let alt = if self.1 & ALT != 0 { on_mac("Alt+", "Option+") } else { "" };
         format!("{ctrl}{alt}{shift}{key}")
     }
 }
@@ -170,12 +175,12 @@ pub(super) const ACTIONS: &[Action] = &[
 const MOUSE: &[(&str, &str)] = &[
     ("Pan", "Space+drag"),
     ("Pan", "Middle drag"),
-    ("Zoom", "Ctrl+wheel"),
+    ("Zoom", on_mac("Ctrl+wheel", "Cmd+wheel")),
     ("View an image, edit text", "Double-click"),
-    ("Move without snapping", "Alt+drag"),
+    ("Move without snapping", on_mac("Alt+drag", "Option+drag")),
     ("Move a little", "Arrow keys"),
     ("Move ten times as far", "Shift+Arrow keys"),
-    ("Pick one from a group", "Ctrl+Click"),
+    ("Pick one from a group", on_mac("Ctrl+Click", "Cmd+Click")),
     ("Pick a shape tool", "Right-click"),
 ];
 

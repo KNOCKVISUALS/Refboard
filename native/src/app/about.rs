@@ -50,7 +50,7 @@ impl RefboardApp {
         ui.label(egui::RichText::new(brand::TAGLINE).font(crate::fonts::strong(14.0)).color(th().text));
         ui.add_space(2.0);
         ui.label(
-            egui::RichText::new("Reference and moodboard canvas for Windows.")
+            egui::RichText::new(on_mac("Reference and moodboard canvas for Windows.", "Reference and moodboard canvas for Mac."))
                 .size(12.0)
                 .color(th().text_sec),
         );

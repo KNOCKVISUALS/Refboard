@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Refboard
-description: Reference and moodboard canvas for Windows. The images are the colour; the interface is a neutral grey room around them.
+description: Reference and moodboard canvas for Windows and Mac. The images are the colour; the interface is a neutral grey room around them.
 colors:
   primary: "#F2B233"
   on-primary: "#1F1A0E"
@@ -49,7 +49,7 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 
 ## Typography
 
-- Interface: Segoe UI. Titles: Segoe UI Semibold through `crate::fonts::strong(size)`. It is the platform's own voice, and this is a Windows tool.
+- Interface: Segoe UI. Titles: Segoe UI Semibold through `crate::fonts::strong(size)`. It is the platform's own voice, and this is a Windows tool. On a Mac: Helvetica Neue and its Medium.
 - Board text: `crate::fonts::board(size)`. Never change it; saved boards would reflow.
 - Handwriting appears only on lined paper, because that is what the paper is for.
 - Monospace is for values whose digits line up or change in place: HEX codes, frame rate. Nothing else.

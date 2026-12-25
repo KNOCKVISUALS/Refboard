@@ -1,13 +1,28 @@
-//! Win32 window integration: true OS-level opacity, click-through, and the global hotkey that
-//! brings the window back from click-through.
+//! Window integration: true OS-level opacity, click-through, and the global hotkey that brings the
+//! window back from click-through. The macOS half is in `mac.rs`.
 
 /// Global hotkeys tried in order; the first one no other program owns is used.
 /// Only registered while click-through is active.
+#[cfg(not(target_os = "macos"))]
 pub const RELEASE_KEYS: &[(u32, &str)] = &[
     (0x77, "Ctrl+Shift+F8"),
     (0x78, "Ctrl+Shift+F9"),
     (0x7A, "Ctrl+Shift+F11"),
 ];
+#[cfg(target_os = "macos")]
+pub const RELEASE_KEYS: &[(u32, &str)] = &[
+    (0x64, "Cmd+Shift+F8"),
+    (0x65, "Cmd+Shift+F9"),
+    (0x67, "Cmd+Shift+F11"),
+];
+
+/// Radius Windows 11 rounds top-level windows with, and the one we round them with on a Mac.
+pub const WINDOW_RADIUS: u8 = if cfg!(target_os = "macos") { 10 } else { 8 };
+
+/// Wording that differs between the two: key names, mostly.
+pub const fn on_mac(windows: &'static str, mac: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { windows }
+}
 
 #[cfg(target_os = "windows")]
 mod imp {
@@ -196,7 +211,10 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+use crate::mac as imp;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 mod imp {
     pub fn clipboard_seq() -> u32 {
         0
@@ -231,6 +249,7 @@ pub use imp::{animations_enabled, clipboard_seq, set_rounded_corners, set_window
 /// window flag (pin, maximize), which would silently drop opacity and click-through.
 pub use imp::sync_window_style;
 
+/// The window's handle, or on a Mac the address of its view. 0 where there is none.
 pub fn extract_hwnd(frame: &eframe::Frame) -> isize {
     #[cfg(target_os = "windows")]
     {
@@ -238,6 +257,15 @@ pub fn extract_hwnd(frame: &eframe::Frame) -> isize {
         if let Ok(wh) = frame.window_handle() {
             if let RawWindowHandle::Win32(h) = wh.as_raw() {
                 return h.hwnd.get();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(wh) = frame.window_handle() {
+            if let RawWindowHandle::AppKit(h) = wh.as_raw() {
+                return h.ns_view.as_ptr() as isize;
             }
         }
     }
