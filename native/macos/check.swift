@@ -76,7 +76,7 @@ guard let first = window() else {
     print("FAILED   the app has no window")
     exit(1)
 }
-check("the app opens a window", true, first.frame)
+check("the app opens a window", true, "\(first.frame) on \(NSScreen.main!.frame.size)")
 run("/usr/bin/open", ["-a", app.path, board("Warm start")])
 sleep(3)
 run("/usr/sbin/screencapture", ["-x", shots + "/screen.png"])
@@ -99,16 +99,26 @@ if CGPreflightPostEventAccess() {
     var g = window()!.frame
     check("dragging the right edge resizes", abs(f.width - g.width - 120) < 12 && f.minX == g.minX, g)
     f = g
-    drag(CGPoint(x: f.maxX - 2, y: f.maxY - 2), CGVector(dx: -60, dy: -60))
+    drag(CGPoint(x: f.midX, y: f.minY + 1), CGVector(dx: 0, dy: 200))
     g = window()!.frame
-    check("dragging a corner resizes both ways", f.width - g.width > 40 && f.height - g.height > 40, g)
+    check("dragging the top edge resizes", abs(f.height - g.height - 200) < 12 && abs(f.maxY - g.maxY) < 2, g)
     // The free part of the top bar lies between the board's name and the buttons on the right.
     f = g
     for part in [0.36, 0.42, 0.48, 0.54] where window()!.frame.origin == f.origin {
-        drag(CGPoint(x: f.minX + f.width * part, y: f.minY + 18), CGVector(dx: 50, dy: 40))
+        drag(CGPoint(x: f.minX + f.width * part, y: f.minY + 18), CGVector(dx: 80, dy: -90))
     }
     g = window()!.frame
-    check("dragging the top bar moves the window", g.origin != f.origin && g.size == f.size, g)
+    check("dragging the top bar moves the window", abs(g.minX - f.minX - 80) < 15 && abs(g.minY - f.minY + 90) < 15 && g.size == f.size, g)
+    // The outermost pixels of a rounded corner are see-through, so not every spot has to work.
+    var worked: [CGFloat] = []
+    for inset in [1, 3, 5, 7] as [CGFloat] {
+        f = window()!.frame
+        drag(CGPoint(x: f.maxX - inset, y: f.maxY - inset), CGVector(dx: -40, dy: -40))
+        g = window()!.frame
+        if f.width - g.width > 25 && f.height - g.height > 25 { worked.append(inset) }
+        print("         corner, \(inset) in:", f.size, "to", g.size)
+    }
+    check("dragging a corner resizes both ways", !worked.isEmpty, worked)
     run("/usr/sbin/screencapture", ["-x", shots + "/moved.png"])
 } else {
     print("skipped  mouse checks: this machine does not let programs move the pointer")

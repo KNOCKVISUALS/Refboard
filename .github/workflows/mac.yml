@@ -13,18 +13,21 @@ jobs:
   test:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cargo test --locked
         working-directory: native
 
   app:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: native/macos/bundle.sh
       - name: Use it
-        run: swift native/macos/check.swift dist-installer/Refboard.app shots
+        run: |
+          # The Dock would cover the bottom of the window on this small screen.
+          defaults write com.apple.dock autohide -bool true && killall Dock
+          swift native/macos/check.swift dist-installer/Refboard.app shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
