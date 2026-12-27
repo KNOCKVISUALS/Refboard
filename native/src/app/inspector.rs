@@ -109,7 +109,7 @@ impl RefboardApp {
         field_label(ui, "Arrange");
         ui.add_space(3.0);
         self.arrange_buttons(ui);
-        self.gap_slider(ui);
+        self.respace_slider(ui);
         ui.add_space(8.0);
         inspector_sep(ui);
         section_title(ui, "History");
@@ -145,7 +145,7 @@ impl RefboardApp {
     pub(super) fn draw_multi_inspector(&mut self, ui: &mut egui::Ui) {
         field_label(ui, "Arrange");
         self.arrange_buttons(ui);
-        self.gap_slider(ui);
+        self.respace_slider(ui);
         ui.add_space(6.0);
         if self.active_board().items.iter().any(|i| i.r#type == "image" && self.selected.contains(&i.id)) {
             field_label(ui, "Images");

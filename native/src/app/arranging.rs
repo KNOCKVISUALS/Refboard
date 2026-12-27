@@ -101,17 +101,20 @@ fn clear_spot(block: Rect, obstacles: &[Rect], gap: f32) -> Pos2 {
 impl RefboardApp {
     /// The one-click button in the top bar, and Ctrl+P.
     pub(super) fn auto_arrange(&mut self) {
-        self.arrange_with(None);
+        self.last_layout = None;
+        self.arrange_with(None, false);
     }
 
     pub(super) fn arrange_items(&mut self, layout: Layout) {
-        self.arrange_with(Some(layout));
+        self.last_layout = Some(layout);
+        self.arrange_with(Some(layout), false);
     }
 
     /// Arrange the selection, the contents of the one selected section, or otherwise every loose
     /// item on the board. Groups move as one piece, connectors follow what they are attached to;
-    /// sections and locked items stay put. `None` picks the best layout by itself.
-    fn arrange_with(&mut self, layout: Option<Layout>) {
+    /// sections and locked items stay put. `None` picks the best layout by itself; `respace` makes it
+    /// do so even when the block already looks tidy, so that a smaller spacing is applied too.
+    fn arrange_with(&mut self, layout: Option<Layout>, respace: bool) {
         let items = &self.active_board().items;
         let frozen: HashSet<&str> =
             items.iter().filter(|i| i.locked).filter_map(|i| i.group_id.as_deref()).collect();
@@ -172,7 +175,7 @@ impl RefboardApp {
             Some(l) => Some(arrange::arrange(&boxes, l, gap, aspect)),
             None => {
                 let at: Vec<(f32, f32)> = units.iter().map(|u| (u.bounds.left(), u.bounds.top())).collect();
-                arrange::smart(&boxes, &at, gap, aspect)
+                arrange::smart(&boxes, if respace { &[] } else { &at }, gap, aspect)
             }
         };
         // Already tidy: keep the layout, but it may still have to move clear of something.
@@ -322,14 +325,30 @@ impl RefboardApp {
         hit
     }
 
-    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) {
+    /// The spacing in the details panel: letting go of the slider lays the items out again, the way
+    /// they were last arranged.
+    pub(super) fn respace_slider(&mut self, ui: &mut egui::Ui) {
+        if self.gap_slider(ui) {
+            self.arrange_with(self.last_layout, true);
+        }
+    }
+
+    /// Returns true once a new spacing is settled: the slider let go, or a typed value entered.
+    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) -> bool {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Spacing").size(11.0).color(th().text_sec));
             ui.spacing_mut().slider_width = 90.0;
-            if ui.add(egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0)).changed() {
+            let slider = egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0);
+            let r = ui.add(slider);
+            if r.changed() {
+                self.gap_changed = true;
                 self.schedule_save();
             }
-        });
+            // A number still being typed is not settled: "4" on the way to "40".
+            let typing = ui.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
+            !r.dragged() && !typing && std::mem::take(&mut self.gap_changed)
+        })
+        .inner
     }
 }
 
