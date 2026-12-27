@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: native/macos/bundle.sh
+      - name: Install the package
+        run: |
+          sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
+          codesign --verify --deep --strict /Applications/Refboard.app
+          owner=$(stat -f %Su /Applications/Refboard.app)
+          echo "owned by $owner"
+          test "$owner" = "$(stat -f %Su /dev/console)"
       - name: Use it
         run: |
           # The Dock would cover the bottom of the window on this small screen.
@@ -33,6 +40,7 @@ jobs:
         with:
           name: Refboard-Mac
           path: |
+            dist-installer/*.pkg
             dist-installer/*.dmg
             dist-installer/*.zip
       - uses: actions/upload-artifact@v4
