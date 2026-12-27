@@ -1,0 +1,100 @@
+# MAP
+
+Refboard: a reference and moodboard canvas for Windows and Mac, in Rust (egui + OpenGL).
+All code is one crate in `native/`.
+
+## Run and check
+
+From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
+
+- Windows installer: `native/installer.iss` (Inno Setup 6), after the release build.
+- Mac app: `native/macos/bundle.sh` on a Mac, or the "Mac app" GitHub workflow.
+- Release steps: see `README.md`.
+
+## Root
+
+| Path | What it is |
+| --- | --- |
+| `README.md` | Features, shortcuts, build and release |
+| `DESIGN.md` | Design rules; read before changing how anything looks, moves or reads |
+| `.github/workflows/mac.yml` | Tests, builds and drives the app on macOS |
+| `dist-installer/`, `test-build/` | Build outputs, not in git |
+
+## `native/`
+
+| Path | What it is |
+| --- | --- |
+| `Cargo.toml` | Dependencies and version (`installer.iss` has its own `AppVersion`) |
+| `build.rs` | Windows exe icon and version info |
+| `installer.iss` | Windows installer and update |
+| `macos/bundle.sh`, `macos/Info.plist` | Mac `.app`, `.dmg` and `.zip` |
+| `macos/check.swift` | Uses the finished Mac app and takes screenshots |
+| `assets/` | App icons, installer art, `icons.txt` (icon paths) |
+| `THIRD-PARTY-NOTICES.txt` | Licences |
+
+## `native/src/`
+
+Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and the `app/` modules.
+
+### Data and files
+
+| File | What it is |
+| --- | --- |
+| `model.rs` | Boards, items, settings |
+| `storage.rs` | Data folder, loading and saving |
+| `refb.rs` | `.refb` board file (ZIP) |
+| `picture.rs` | Draws a board or image to a picture without the GPU |
+| `updater.rs` | Finds, verifies and installs GitHub releases (no UI) |
+
+### Pure logic
+
+| File | What it is |
+| --- | --- |
+| `arrange.rs` | Packing algorithms |
+| `crop.rs` | Crop and flip geometry |
+| `palette.rs` | Palette extraction from images |
+| `tiers.rs` | Which texture resolution to use |
+| `vector.rs` | Icon path data to polylines |
+
+### Look and platform
+
+| File | What it is |
+| --- | --- |
+| `theme.rs` | Colour themes, read through `th()` |
+| `fonts.rs` | Interface and board fonts |
+| `icons.rs` | Interface icons |
+| `brand.rs` | Mark, wordmark, their colours, icon and installer art |
+| `gl_gray.rs` | GPU grayscale |
+| `mem.rs` | Image shrinking and memory release |
+| `win32.rs`, `mac.rs` | Window integration per platform |
+| `design_rules.rs` | Test for the checkable parts of `DESIGN.md` |
+
+## `native/src/app/`
+
+| File | What it is |
+| --- | --- |
+| `canvas.rs` | Painting items and pointer input |
+| `commands.rs` | Every action, its keys and place; command palette and shortcuts sheet |
+| `shell.rs` | Top bar, tool rail, context bar, bottom HUDs |
+| `inspector.rs` | Right-hand panel |
+| `overlays.rs` | Popups, dialogs, focus view, toasts |
+| `widgets.rs` | Shared widgets, menus, motion, radius and shadow values |
+| `picker.rs` | Colour picker |
+| `appearance.rs` | Themes in Settings, window shape |
+| `about.rs` | About section |
+| `flow.rs` | Welcome, starting layouts, empty boards, drop feedback, toast undo |
+| `launch.rs` | Start-up animation |
+| `boards.rs` | Board overview; create, copy, delete |
+| `arranging.rs` | Auto-arrange and its buttons |
+| `groups.rs` | Groups and arrow-key nudge |
+| `clip.rs` | Copy, cut, paste, duplicate |
+| `extras.rs` | Crop, flip, value check, eyedropper, click-through, `.refb` |
+| `text.rs` | Text and sticky notes |
+| `lined.rs` | Lined paper note style |
+| `peel.rs` | Note peel effect |
+| `rounding.rs` | Rounded corners |
+| `motion.rs` | Canvas animation and the Motion setting |
+| `shot.rs` | Save a board as a picture |
+| `streaming.rs` | Loads visible textures, frees the rest |
+| `updates.rs` | Update check and its Settings section |
+| `tests.rs`, `share_tests.rs` | Drive the app with synthetic input, no window |

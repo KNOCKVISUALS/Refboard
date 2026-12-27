@@ -1494,3 +1494,31 @@ fn a_note_beside_a_large_one_matches_it() {
     let b = last(&r);
     assert_eq!((b.w, b.h, b.font_size, b.scale, b.x), (a.w, a.h, a.font_size, a.scale, a.x + a.w + 96.0));
 }
+
+#[test]
+fn dragging_spacing_in_details_moves_the_items() {
+    let mut r = Rig::new();
+    let a = r.asset(40, 30);
+    let ids: Vec<String> = (0..3).map(|i| r.image(&a, i as f32 * 130.0 - 190.0, 0.0, 120.0, 90.0)).collect();
+    r.app.inspector_open = true;
+    r.app.arrange_items(Layout::Rows);
+    // Between the two nearest items, whether they ended up side by side or one above the other.
+    let gap = |r: &Rig| {
+        let rects: Vec<Rect> = ids.iter().map(|id| r.item(id)).map(|i| Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h))).collect();
+        let apart = |a: Rect, b: Rect| (b.left() - a.right()).max(a.left() - b.right()).max(b.top() - a.bottom()).max(a.top() - b.bottom());
+        (0..3).map(|i| apart(rects[i], rects[(i + 1) % 3])).fold(f32::INFINITY, f32::min)
+    };
+    for selected in [Vec::new(), ids.clone()] {
+        r.app.selected = selected;
+        r.wait("the panel", |_| true);
+        r.frame(vec![]);
+        let (at, size) = drawn(&mut r, "Spacing")[0];
+        let start = at + vec2(size.x + 20.0, size.y * 0.5);
+        let (before, undo) = (r.app.state.settings.arrange_gap, r.app.undo_stack.len());
+        r.drag(start, start + vec2(if before < 40.0 { 60.0 } else { -10.0 }, 0.0));
+        let now = r.app.state.settings.arrange_gap;
+        assert_ne!(now, before, "the slider moved");
+        assert!((gap(&r) - now).abs() < 0.6, "gap {} should be {now}", gap(&r));
+        assert_eq!(r.app.undo_stack.len(), undo + 1, "one drag is one undo step");
+    }
+}

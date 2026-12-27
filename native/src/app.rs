@@ -264,6 +264,9 @@ pub struct RefboardApp {
     interaction: Option<Interaction>,
     snap_guides: Vec<(bool, f32)>, // (is_vertical, world_pos)
     glide: Option<arranging::Glide>,
+    /// The arrange button used last (`None` for Auto-arrange), for when the spacing changes.
+    last_layout: Option<crate::arrange::Layout>,
+    gap_changed: bool,
     stage: motion::Stage,
     peels: peel::Peels,
     clip: Option<clip::Clip>,
@@ -388,6 +391,8 @@ impl RefboardApp {
             interaction: None,
             snap_guides: Vec::new(),
             glide: None,
+            last_layout: None,
+            gap_changed: false,
             stage: motion::Stage::default(),
             peels: peel::Peels::default(),
             clip: None,
