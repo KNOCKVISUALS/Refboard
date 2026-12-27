@@ -64,9 +64,10 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 native/macos/bundle.sh
 ```
 
-This makes `Refboard.app` for Apple silicon and Intel (macOS 11 or later), `Refboard-Mac-x.y.z.dmg` to install from and
+This makes `Refboard.app` for Apple silicon and Intel (macOS 11 or later), `Refboard-Mac-x.y.z.pkg` (the installer),
+`Refboard-Mac-x.y.z.dmg` to drag from and
 `Refboard-Mac-x.y.z.zip` for the in-app updater, all in `dist-installer`. The "Mac app" workflow on GitHub does the same and
-keeps both files with the run.
+keeps all three files with the run.
 
 The app is not notarized by Apple, so the first start is blocked: open it once, then choose **Open Anyway** in
 System Settings > Privacy & Security.
@@ -76,4 +77,4 @@ System Settings > Privacy & Security.
 The app checks this repository's GitHub releases once a day (Settings > Updates). To ship version `x.y.z`:
 
  1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
- 2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.dmg` and `Refboard-Mac-x.y.z.zip` attached.
+ 2. Publish a normal release, marked latest, with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg` and `Refboard-Mac-x.y.z.zip` attached.

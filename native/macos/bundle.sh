@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Refboard.app for Apple silicon and Intel, and the .dmg and .zip that carry it.
+# Builds Refboard.app for Apple silicon and Intel, and the .pkg, .dmg and .zip that carry it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -38,4 +38,19 @@ ln -s /Applications "$work/dmg/Applications"
 hdiutil create -quiet -ov -volname Refboard -srcfolder "$work/dmg" -format UDZO "$out/Refboard-Mac-$version.dmg"
 rm -f "$out/Refboard-Mac-$version.zip"
 ditto -c -k --keepParent "$app" "$out/Refboard-Mac-$version.zip"
+# The installer puts the app in /Applications. Not relocatable, or it would update whatever other
+# copy it finds instead; owned by the person at the Mac, or the in-app updater could not replace it.
+mkdir -p "$work/root" "$work/scripts"
+ditto "$app" "$work/root/Refboard.app"
+pkgbuild --analyze --root "$work/root" "$work/component.plist" >/dev/null
+plutil -replace 0.BundleIsRelocatable -bool NO "$work/component.plist"
+cat > "$work/scripts/postinstall" <<'SH'
+#!/bin/sh
+user=$(stat -f %Su /dev/console)
+[ "$user" = root ] || chown -R "$user" "$2/Refboard.app"
+SH
+chmod +x "$work/scripts/postinstall"
+pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
+  --identifier com.refboard.desktop --version "$version" --install-location /Applications \
+  "$out/Refboard-Mac-$version.pkg"
 ls -lh "$out"
