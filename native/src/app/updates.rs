@@ -1,9 +1,8 @@
-//! In-app updates: background check, download and install, and its Settings section.
-
 use super::*;
 use crate::updater::{self, Kind, Package, Release};
 use std::sync::Mutex;
 
+// let the app open in peace first
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]
@@ -11,7 +10,6 @@ enum Status {
     Idle,
     Checking,
     UpToDate,
-    /// Found, but not downloading: automatic updates are off, or this copy can't update itself.
     Available(Release),
     Downloading(Release, u64),
     Ready(Release, Package, PathBuf),
@@ -23,10 +21,8 @@ pub(super) struct Updates {
     dir: PathBuf,
     status: Arc<Mutex<Status>>,
     started: Instant,
-    /// Looked at the disk once after start.
     primed: bool,
     dismissed: bool,
-    /// Portable copy: start the replaced program once this one has saved and closed.
     relaunch: Option<PathBuf>,
 }
 
@@ -57,7 +53,6 @@ impl Updates {
         matches!(self.status(), Status::Checking | Status::Downloading(..))
     }
 
-    /// Check, and with `fetch_it` also download. `quiet` swallows failures.
     fn check(&self, ctx: &egui::Context, fetch_it: bool, quiet: bool) {
         if self.busy() {
             return;
@@ -98,10 +93,9 @@ impl Updates {
         });
     }
 
-    /// After the final save, as the very last thing this process does.
     pub(super) fn on_exit(&mut self) {
         if let Some(exe) = self.relaunch.take() {
-            let _ = std::process::Command::new(exe).spawn();
+            updater::relaunch(&exe);
         }
     }
 }
@@ -124,7 +118,6 @@ fn fetch(r: Release, dir: &std::path::Path, quiet: bool, put: impl Fn(Status)) {
 }
 
 impl RefboardApp {
-    /// Once per frame: starts the daily background check when it is due.
     pub(super) fn tick_updates(&mut self, ctx: &egui::Context) {
         if cfg!(test) || self.updates.primed {
             return;
@@ -141,7 +134,6 @@ impl RefboardApp {
         }
     }
 
-    /// Save, hand over to the installer (or swap the portable program) and close.
     fn restart_and_update(&mut self, ctx: &egui::Context) {
         let Status::Ready(_, package, path) = self.updates.status() else { return };
         if self.import_active {
@@ -150,7 +142,7 @@ impl RefboardApp {
         }
         self.commit_crop();
         self.sync_vp_to_board();
-        if let Err(e) = storage::save_state(&self.state) {
+        if let Err(e) = self.save_now() {
             self.show_toast(format!("Not updating, because saving failed: {e}"), true);
             return;
         }
@@ -164,14 +156,19 @@ impl RefboardApp {
                     self.updates.relaunch = Some(exe);
                     Ok(())
                 }),
+                Kind::Mac => std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                    let app = updater::bundle_of(&exe)?;
+                    updater::swap_bundle(&path, &app)?;
+                    self.updates.relaunch = Some(app);
+                    Ok(())
+                }),
                 Kind::Loose => Err("this copy can't update itself".into()),
             }
         };
         match result {
             Ok(()) => {
-                // Saved once more on exit, so an older queued save can't have the last word.
                 self.save_dirty_at = Some(Instant::now());
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.exit(ctx);
             }
             Err(e) => {
                 let msg = format!("Update failed: {e}");
@@ -181,7 +178,6 @@ impl RefboardApp {
         }
     }
 
-    /// Small card offering the restart once an update is downloaded.
     pub(super) fn draw_update_card(&mut self, ctx: &egui::Context) {
         let Status::Ready(r, ..) = self.updates.status() else { return };
         if self.updates.dismissed || self.modal.is_some() || self.lightbox.is_some() || self.click_through.is_some() {
@@ -212,11 +208,9 @@ impl RefboardApp {
         }
     }
 
-    /// Update controls, drawn inside the Settings dialog.
     pub(super) fn update_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let small = |s: &str, c: Color32| egui::RichText::new(s).size(11.0).color(c);
-        ui.label(egui::RichText::new("UPDATES").size(10.0).strong().color(th().text_muted));
         ui.label(format!("Refboard {}", updater::CURRENT));
         if ui
             .checkbox(&mut self.state.settings.auto_update, "Update automatically")

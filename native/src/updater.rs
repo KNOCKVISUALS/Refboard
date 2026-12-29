@@ -1,9 +1,3 @@
-//! Finding, downloading, verifying and installing new versions from GitHub Releases. No UI here.
-//!
-//! The version comes from the asset name (`Refboard-Setup-<version>.exe`), not from the release
-//! tag. Nothing about the user is sent: the only requests are the public release lookup and the
-//! download itself.
-
 use serde::Deserialize;
 use std::fs;
 use std::io::{Read, Write};
@@ -20,19 +14,19 @@ const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
 const DAY_SECS: u64 = 24 * 60 * 60;
 const STAMP: &str = "last-check";
 
-/// How this copy was put on the computer, which decides how it can be updated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Set up by the installer (its uninstaller sits beside the program).
     Installed,
-    /// `portable.txt` beside the program.
     Portable,
-    /// A loose exe: we can only point at the release page.
     Loose,
+    Mac,
 }
 
 impl Kind {
     pub fn detect() -> Self {
+        if cfg!(target_os = "macos") {
+            return Kind::Mac;
+        }
         std::env::current_exe().ok().and_then(|e| e.parent().map(Self::of_dir)).unwrap_or(Kind::Loose)
     }
 
@@ -49,7 +43,6 @@ impl Kind {
 
 pub type Version = (u64, u64, u64);
 
-/// Plain `x.y.z` only; pre-releases and anything else are ignored.
 pub fn parse_version(s: &str) -> Option<Version> {
     let mut parts = s.split('.').map(|p| {
         if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) { None } else { p.parse::<u64>().ok() }
@@ -66,6 +59,14 @@ fn portable_version(name: &str) -> Option<Version> {
     parse_version(name.strip_prefix("Refboard-Portable-")?.strip_suffix(".zip")?)
 }
 
+fn mac_version(name: &str) -> Option<Version> {
+    parse_version(name.strip_prefix("Refboard-Mac-")?.strip_suffix(".zip")?)
+}
+
+fn any_version(name: &str) -> Option<Version> {
+    setup_version(name).or(portable_version(name)).or(mac_version(name))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Package {
     pub name: String,
@@ -78,7 +79,6 @@ pub struct Package {
 pub struct Release {
     pub version: String,
     pub notes: String,
-    /// The file this copy can update from, or why there is none.
     pub package: Result<Package, String>,
 }
 
@@ -114,7 +114,6 @@ pub enum FetchError {
     Other(String),
 }
 
-/// Opens a URL for reading. Production uses [`https_get`]; tests inject their own.
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<Box<dyn Read>, FetchError>;
 
 fn host_allowed(url: &str) -> bool {
@@ -126,7 +125,6 @@ fn host_allowed(url: &str) -> bool {
         })
 }
 
-/// HTTPS to GitHub only; every redirect hop is checked too.
 pub fn https_get(url: &str) -> Result<Box<dyn Read>, FetchError> {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
@@ -157,7 +155,6 @@ pub fn https_get(url: &str) -> Result<Box<dyn Read>, FetchError> {
     Err(FetchError::Other("too many redirects".into()))
 }
 
-/// `Ok(None)` = already up to date, or nothing has been published yet.
 pub fn check(fetch: Fetch, current: &str, kind: Kind) -> Result<Option<Release>, String> {
     let body = match fetch(LATEST_API) {
         Ok(b) => b,
@@ -169,13 +166,18 @@ pub fn check(fetch: Fetch, current: &str, kind: Kind) -> Result<Option<Release>,
     let api: ApiRelease = serde_json::from_slice(&text).map_err(|_| "GitHub sent an unexpected answer".to_string())?;
 
     let current = parse_version(current).ok_or("this build has no valid version")?;
-    let newest = api.assets.iter().filter_map(|a| setup_version(&a.name).or(portable_version(&a.name))).max();
+    let ours = |name: &str| match kind {
+        Kind::Mac => mac_version(name),
+        _ => setup_version(name).or(portable_version(name)),
+    };
+    let newest = api.assets.iter().filter_map(|a| ours(&a.name)).max();
     let Some(v) = newest.filter(|v| *v > current) else { return Ok(None) };
     let version = format!("{}.{}.{}", v.0, v.1, v.2);
 
     let of_kind = |a: &&ApiAsset| match kind {
         Kind::Installed => setup_version(&a.name) == Some(v),
         Kind::Portable => portable_version(&a.name) == Some(v),
+        Kind::Mac => mac_version(&a.name) == Some(v),
         Kind::Loose => false,
     };
     let package = match (api.assets.iter().find(of_kind), kind) {
@@ -218,8 +220,6 @@ fn excerpt(body: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/* ---------------- download ---------------- */
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -236,12 +236,11 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// True when `path` is exactly the published file. Checked again right before it is used.
+// hash has to match or we dont run it
 pub fn verified(path: &Path, p: &Package) -> bool {
     file_sha256(path).is_ok_and(|h| h == p.sha256)
 }
 
-/// Download into `dir`. The final name only ever exists for a complete, verified file.
 pub fn download(fetch: Fetch, p: &Package, dir: &Path, mut progress: impl FnMut(u64)) -> Result<PathBuf, String> {
     let io = |e: std::io::Error| format!("could not write the download: {e}");
     fs::create_dir_all(dir).map_err(io)?;
@@ -257,7 +256,6 @@ pub fn download(fetch: Fetch, p: &Package, dir: &Path, mut progress: impl FnMut(
             FetchError::NotFound => "the download is no longer there".to_string(),
             FetchError::Other(e) => e,
         })?;
-        // One byte more than expected is enough to notice an oversized file.
         let mut body = body.take(p.size + 1);
         let mut file = fs::File::create(&part).map_err(io)?;
         let mut sum = ring::digest::Context::new(&ring::digest::SHA256);
@@ -290,12 +288,11 @@ pub fn download(fetch: Fetch, p: &Package, dir: &Path, mut progress: impl FnMut(
     result
 }
 
-/// Only removes files with our own names. Ones still in use go next time.
 fn clear_downloads(dir: &Path, keep: impl Fn(Version) -> bool) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let whole = name.strip_suffix(".part").unwrap_or(&name);
-        if let Some(v) = setup_version(whole).or(portable_version(whole)) {
+        if let Some(v) = any_version(whole) {
             if name != whole || !keep(v) {
                 let _ = fs::remove_file(e.path());
             }
@@ -303,7 +300,6 @@ fn clear_downloads(dir: &Path, keep: impl Fn(Version) -> bool) {
     }
 }
 
-/// Startup housekeeping. Returns true when a finished newer download is waiting.
 pub fn clean_up(dir: &Path, current: &str) -> bool {
     if let Ok(exe) = std::env::current_exe() {
         let _ = fs::remove_file(with_suffix(&exe, ".old"));
@@ -312,7 +308,7 @@ pub fn clean_up(dir: &Path, current: &str) -> bool {
     clear_downloads(dir, |v| v > cur);
     fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let n = e.file_name().to_string_lossy().into_owned();
-        setup_version(&n).or(portable_version(&n)).is_some()
+        any_version(&n).is_some()
     })
 }
 
@@ -320,7 +316,6 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// True when the last check is over a day ago (or lies in the future after a clock change).
 pub fn due(dir: &Path) -> bool {
     let last = fs::read_to_string(dir.join(STAMP)).ok().and_then(|s| s.trim().parse::<u64>().ok());
     last.is_none_or(|t| now_secs().checked_sub(t).is_none_or(|age| age >= DAY_SECS))
@@ -331,9 +326,6 @@ pub fn mark_checked(dir: &Path) {
     let _ = fs::write(dir.join(STAMP), now_secs().to_string());
 }
 
-/* ---------------- install ---------------- */
-
-/// Shows only a progress window, waits for the app to close, then starts the new version.
 pub const INSTALLER_ARGS: [&str; 4] = ["/SILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"];
 
 pub fn run_installer(setup: &Path) -> Result<(), String> {
@@ -350,8 +342,6 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     s.into()
 }
 
-/// Replace a portable program with the one in `zip`. Windows lets a running program be renamed,
-/// so the old one steps aside as `*.old`; it is put back if anything goes wrong.
 pub fn swap_portable(zip: &Path, exe: &Path) -> Result<(), String> {
     let bad = |_| "the update archive is damaged".to_string();
     let mut z = zip::ZipArchive::new(fs::File::open(zip).map_err(|e| e.to_string())?).map_err(bad)?;
@@ -388,6 +378,53 @@ pub fn swap_portable(zip: &Path, exe: &Path) -> Result<(), String> {
         return Err(fail(e));
     }
     Ok(())
+}
+
+pub fn bundle_of(exe: &Path) -> Result<PathBuf, String> {
+    if exe.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return Err("move Refboard to the Applications folder first, then open it from there".into());
+    }
+    exe.ancestors()
+        .nth(3)
+        .filter(|b| b.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "this copy is not an app, get the new version from the release page".into())
+}
+
+pub fn swap_bundle(zip: &Path, bundle: &Path) -> Result<(), String> {
+    let work = with_suffix(bundle, ".update");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir(&work).map_err(|e| format!("could not replace the app: {e}"))?;
+    let result = swap_bundle_in(&work, zip, bundle);
+    let _ = fs::remove_dir_all(&work);
+    result
+}
+
+fn swap_bundle_in(work: &Path, zip: &Path, bundle: &Path) -> Result<(), String> {
+    let ok = |c: &mut std::process::Command| c.status().is_ok_and(|s| s.success());
+    if !ok(std::process::Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(work)) {
+        return Err("the update archive is damaged".into());
+    }
+    let (new, old) = (work.join("Refboard.app"), work.join("old.app"));
+    let sound = new.join("Contents/MacOS/refboard-native").is_file()
+        && ok(std::process::Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&new));
+    if !sound {
+        return Err("the update archive has no valid app in it".into());
+    }
+    let fail = |e: std::io::Error| format!("could not replace the app: {e}");
+    fs::rename(bundle, &old).map_err(fail)?;
+    fs::rename(&new, bundle).map_err(|e| {
+        let _ = fs::rename(&old, bundle);
+        fail(e)
+    })
+}
+
+pub fn relaunch(path: &Path) {
+    let _ = if path.is_dir() {
+        std::process::Command::new("/usr/bin/open").arg("-n").arg(path).spawn()
+    } else {
+        std::process::Command::new(path).spawn()
+    };
 }
 
 #[cfg(test)]
@@ -450,6 +487,45 @@ mod tests {
     }
 
     #[test]
+    fn each_system_only_sees_its_own_files() {
+        let mac = |v: &str| asset(&format!("Refboard-Mac-{v}.zip"), Some(format!("sha256:{}", sha(FILE))));
+        assert_eq!(check_with(vec![mac("9.0.0")], Kind::Installed), Ok(None));
+        assert_eq!(check_with(vec![setup("9.0.0")], Kind::Mac), Ok(None));
+        let r = check_with(vec![setup("9.0.0"), mac("8.0.0")], Kind::Mac).unwrap().unwrap();
+        assert_eq!((r.version.as_str(), r.package.unwrap().name.as_str()), ("8.0.0", "Refboard-Mac-8.0.0.zip"));
+        assert_eq!(bundle_of(Path::new("/Applications/Refboard.app/Contents/MacOS/refboard-native")), Ok("/Applications/Refboard.app".into()));
+        assert!(bundle_of(Path::new("/code/target/release/refboard-native")).is_err());
+        assert!(bundle_of(Path::new("/private/var/x/AppTranslocation/1/d/Refboard.app/Contents/MacOS/refboard-native")).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_is_swapped_whole_or_not_at_all() {
+        let run = |c: &str, a: &[&std::ffi::OsStr]| assert!(std::process::Command::new(c).args(a).status().unwrap().success());
+        let make = |at: &Path, mark: &str| {
+            fs::create_dir_all(at.join("Contents/MacOS")).unwrap();
+            fs::copy("/bin/ls", at.join("Contents/MacOS/refboard-native")).unwrap();
+            let plist = format!(
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>refboard-native</string>\
+                 <key>CFBundleIdentifier</key><string>test.{mark}</string></dict></plist>"
+            );
+            fs::write(at.join("Contents/Info.plist"), plist).unwrap();
+            run("/usr/bin/codesign", &["--force".as_ref(), "--sign".as_ref(), "-".as_ref(), at.as_os_str()]);
+        };
+        let d = dir();
+        let (app, new, z) = (d.join("Refboard.app"), d.join("new/Refboard.app"), d.join("u.zip"));
+        make(&app, "old");
+        make(&new, "new");
+        let mark = |m: &str| fs::read_to_string(app.join("Contents/Info.plist")).unwrap().contains(m);
+        fs::write(&z, "not a zip").unwrap();
+        assert!(swap_bundle(&z, &app).is_err() && mark("test.old"));
+        run("/usr/bin/ditto", &["-c".as_ref(), "-k".as_ref(), "--keepParent".as_ref(), new.as_os_str(), z.as_os_str()]);
+        swap_bundle(&z, &app).unwrap();
+        assert!(mark("test.new") && !with_suffix(&app, ".update").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn unusable_releases_are_explained_not_installed() {
         let pkg = |a, k| check_with(a, k).unwrap().unwrap().package;
         assert!(pkg(vec![setup("4.0.0")], Kind::Portable).is_err(), "missing portable asset");
@@ -499,7 +575,6 @@ mod tests {
         let f = download(&body(FILE), &p, &d, |n| seen = n).unwrap();
         assert_eq!((seen, fs::read(&f).unwrap()), (FILE.len() as u64, FILE.to_vec()));
         assert!(!d.join("Refboard-Setup-3.5.0.exe").exists() && d.join("unrelated.txt").exists());
-        // A verified file is reused; a tampered one is not.
         assert!(download(&|_| panic!("no request expected"), &p, &d, |_| {}).is_ok());
         fs::write(&f, "MZ tampered").unwrap();
         assert!(!verified(&f, &p));
@@ -544,7 +619,6 @@ mod tests {
         assert!(swap_portable(&z, &exe).is_err());
 
         zip_with(&z, "Refboard-Portable/refboard-native.exe", b"MZ new");
-        // `app.exe.old` can't be cleared, so the old program can't step aside: nothing may change.
         let blocker = d.join("app.exe.old");
         fs::create_dir(&blocker).unwrap();
         fs::write(blocker.join("x"), "").unwrap();
@@ -592,14 +666,12 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
 
-    /// End-to-end aid: starts the setup named by `TWIN_SETUP` exactly as the app would.
     #[test]
     #[ignore]
     fn run_twin_setup() {
         run_installer(Path::new(&std::env::var("TWIN_SETUP").unwrap())).unwrap();
     }
 
-    /// Talks to GitHub: `cargo test live_release -- --ignored`
     #[test]
     #[ignore]
     fn live_release() {

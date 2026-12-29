@@ -1,22 +1,17 @@
-//! The launch moment: the mark puts itself together over the first frames while the board loads
-//! underneath. It never takes input, and any click, key or scroll ends it at once.
-
 use super::*;
 use crate::brand;
 
-/// Seconds: assembling, then clearing away. After an interruption only a quick fade is left.
 const BUILD: f32 = 0.58;
 const CLEAR: f32 = 0.27;
+// short exit when you click during the intro
 const CUT: f32 = 0.10;
 
 pub(super) struct Launch {
     t: f32,
-    /// Set when the user is already busy: seconds left of the quick fade, and where it started.
     cut: Option<(f32, f32)>,
 }
 
 impl Launch {
-    /// Opacity of the cover.
     fn cover(&self) -> f32 {
         match self.cut {
             Some((left, from)) => from * (left / CUT).max(0.0),
@@ -26,7 +21,6 @@ impl Launch {
 }
 
 impl RefboardApp {
-    /// Called once, when the app was opened by itself rather than with files.
     pub fn play_launch(&mut self) {
         if self.state.settings.motion != "off" {
             self.launch = Some(Launch { t: 0.0, cut: None });
@@ -52,7 +46,6 @@ impl RefboardApp {
             self.launch = None;
             return;
         }
-        // The top bar stays reachable, and visibly so.
         let mut area = ctx.screen_rect();
         if self.topbar_visible {
             area.min.y += TOPBAR_H;
@@ -66,11 +59,9 @@ impl RefboardApp {
         let leave = (1.0 - cover) * 0.06;
         let c = area.center() - vec2(0.0, side * 0.28);
         let mut art = p.clone();
-        // The mark goes first, so it never hangs over the board as a ghost.
         let art_a = (cover * 2.0 - 1.0).max(0.0);
         art.set_opacity(art_a);
         brand::mark(&art, Rect::from_center_size(c, Vec2::splat(side * (1.0 + leave))), t);
-        // The name rises into place under the finished mark.
         let name = egui::emath::easing::cubic_out(((t - 0.45) / 0.45).clamp(0.0, 1.0));
         if name > 0.0 {
             let size = side * 0.36;

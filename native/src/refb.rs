@@ -1,9 +1,3 @@
-//! `.refb` — a single board plus the original files of every image on it, in one shareable file.
-//!
-//! The container is an uncompressed ZIP (`board.json` + `assets/*`): images are already compressed,
-//! and a stored ZIP can be opened with any archive tool if Refboard is ever unavailable.
-//! Deflated entries are accepted when reading, so a board that was unzipped and re-zipped still opens.
-
 use crate::model::{now_ms, uid, AppState, Asset, Board};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -39,7 +33,6 @@ pub fn is_refb(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(EXT))
 }
 
-/// Assets the board actually uses.
 pub fn assets_for(state: &AppState, board: &Board) -> Vec<Asset> {
     let used: HashSet<&str> = board.items.iter().filter_map(|i| i.asset_id.as_deref()).collect();
     state.assets.iter().filter(|a| used.contains(a.id.as_str())).cloned().collect()
@@ -50,10 +43,9 @@ fn base_name(name: &str) -> Option<String> {
     (!last.is_empty() && last != "." && last != "..").then(|| last.to_string())
 }
 
-/// Write the board to `dest`. Returns how many image files were missing on disk.
-/// The target is only replaced once the whole archive has been written.
 pub fn export(board: &Board, assets: &[Asset], assets_dir: &Path, dest: &Path) -> Result<usize, String> {
     let mut tmp = dest.as_os_str().to_owned();
+    // write next to it first so a crash cant ruin the old file
     tmp.push(".part");
     let tmp = PathBuf::from(tmp);
     let res = write_archive(board, assets, assets_dir, &tmp)
@@ -111,8 +103,6 @@ pub struct Opened {
     pub missing: usize,
 }
 
-/// Unpack a `.refb` as a brand-new board. Every id is regenerated so opening the same file twice
-/// (or a file made from a board you still have) never collides with existing data.
 pub fn open(path: &Path, assets_dir: &Path) -> Result<Opened, String> {
     let mut written = Vec::new();
     let res = read_archive(path, assets_dir, &mut written);
@@ -126,7 +116,6 @@ pub fn open(path: &Path, assets_dir: &Path) -> Result<Opened, String> {
 
 fn read_archive(path: &Path, assets_dir: &Path, written: &mut Vec<PathBuf>) -> Result<Opened, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
-    // Images barely compress, so an archive that claims to expand enormously is not a real board.
     let mut budget = file.metadata().map(|m| m.len()).unwrap_or(0).saturating_mul(20).saturating_add(64 << 20);
     let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|_| "Not a Refboard board file.".to_string())?;
 
@@ -200,8 +189,6 @@ fn read_archive(path: &Path, assets_dir: &Path, written: &mut Vec<PathBuf>) -> R
 
 type Extracted = (String, u64, (u32, u32));
 
-/// Copy one image out of the archive. The archive never chooses where a file lands: the name on
-/// disk is generated, and only recognised image types that really parse as images are kept.
 fn extract(
     zip: &mut ZipArchive<BufReader<File>>,
     asset: &Asset,
@@ -315,7 +302,6 @@ mod tests {
         let img = o.board.items.iter().find(|i| i.r#type == "image").unwrap();
         assert_eq!(img.asset_id.as_ref(), Some(&a.id));
 
-        // The same board re-zipped with compression by another tool.
         let squeezed = src.join("squeezed.refb");
         {
             let mut from = ZipArchive::new(BufReader::new(File::open(&out).unwrap())).unwrap();
@@ -330,7 +316,6 @@ mod tests {
         }
         assert_eq!(open(&squeezed, &dst).unwrap().missing, 1);
 
-        // Opening again creates an independent copy.
         let o2 = open(&out, &dst).unwrap();
         assert_ne!(o2.assets[0].file_name, o.assets[0].file_name);
     }
@@ -388,7 +373,6 @@ mod tests {
             assert!(open(&p, &d).unwrap_err().contains(want));
         }
 
-        // A truncated copy (interrupted download) must fail cleanly.
         let good = d.join("good.refb");
         export(&board_with(&[]), &[], &d, &good).unwrap();
         let bytes = fs::read(&good).unwrap();

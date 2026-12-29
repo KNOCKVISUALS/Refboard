@@ -1,33 +1,27 @@
-//! Getting started: the welcome, starting layouts, empty boards, drop feedback, and undo on toasts.
-
 use super::*;
 
-/// State of the guided parts of the interface.
 #[derive(Default)]
 pub(super) struct Flow {
     started: bool,
-    /// Last actions picked in the command palette, newest first. Only for this session.
     pub recent: Vec<&'static str>,
     pub toast_undo: Option<ToastUndo>,
     pub previews: boards::Previews,
 }
 
-/// What the Undo button on the current toast brings back.
 pub(super) enum ToastUndo {
-    /// Undo the last step, as long as this many steps are still there.
     Step(usize),
     Board(usize, Box<Board>),
 }
 
-/// How long a toast with a button stays.
 const UNDO_TIME: Duration = Duration::from_millis(7000);
 
-/// "1 item", "3 items"
+const PASTE: &str = on_mac("Ctrl+V", "Cmd+V");
+const FIND: &str = on_mac("Ctrl+K", "Cmd+K");
+const BOARDS: &str = on_mac("Ctrl+B", "Cmd+B");
+
 pub(super) fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
-
-/* ---------------- starting layouts ---------------- */
 
 pub(super) struct StartLayout {
     pub name: &'static str,
@@ -41,7 +35,6 @@ pub(super) const LAYOUTS: &[StartLayout] = &[
     StartLayout { name: "Compare options", about: "Three routes with pros and cons" },
 ];
 
-/// The items of a starting layout, centred on the origin and coloured for the board behind them.
 pub(super) fn layout_items(which: usize, light: bool, ctx: &egui::Context) -> Vec<BoardItem> {
     let ink = if light { "#26262B" } else { "#ECECEF" };
     let soft = if light { "#5B5B66" } else { "#A0A0AA" };
@@ -94,7 +87,7 @@ pub(super) fn layout_items(which: usize, light: bool, ctx: &egui::Context) -> Ve
             {
                 swatch(-584.0 + i as f32 * 122.0, 248.0, n, h);
             }
-            note("yellow", 64.0, 228.0, 256.0, 180.0, "Drop images into a frame, then press Ctrl+P to tidy them.");
+            note("yellow", 64.0, 228.0, 256.0, 180.0, on_mac("Drop images into a frame, then press Ctrl+P to tidy them.", "Drop images into a frame, then press Cmd+P to tidy them."));
             note("blue", 344.0, 228.0, 256.0, 180.0, "Write the three words this has to feel like.");
         }
         1 => {
@@ -151,7 +144,6 @@ pub(super) fn layout_items(which: usize, light: bool, ctx: &egui::Context) -> Ve
     items
 }
 
-/// A small card showing a starting layout. Its frames shuffle into place while hovered.
 pub(super) fn layout_card(ui: &mut egui::Ui, which: usize, size: Vec2, selected: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -166,7 +158,6 @@ pub(super) fn layout_card(ui: &mut egui::Ui, which: usize, size: Vec2, selected:
     p.rect_filled(r, R_MD, lerp_color(th().button, th().button_hover, ht));
     let thumb = Rect::from_min_max(r.min + vec2(6.0, 6.0), pos2(r.right() - 6.0, r.bottom() - 26.0));
     p.rect_filled(thumb, R_SM - 1.0, th().well);
-    // The layout itself, drawn small. It depends only on the theme, so it is kept between frames.
     let light = th().light;
     let items = ui.ctx().data_mut(|d| d.get_temp::<Arc<Vec<BoardItem>>>(Id::new(("layout_items", which, light))));
     let items = items.unwrap_or_else(|| {
@@ -182,7 +173,6 @@ pub(super) fn layout_card(ui: &mut egui::Ui, which: usize, size: Vec2, selected:
     resp.on_hover_text(l.about)
 }
 
-/// Row(s) of layout cards. Returns the one that was clicked.
 pub(super) fn layout_picker(ui: &mut egui::Ui, cols: usize, current: Option<usize>) -> Option<usize> {
     const GAP: f32 = 8.0;
     let w = ((ui.available_width() - GAP * (cols - 1) as f32) / cols as f32).floor();
@@ -200,9 +190,6 @@ pub(super) fn layout_picker(ui: &mut egui::Ui, cols: usize, current: Option<usiz
     hit
 }
 
-/* ---------------- big buttons ---------------- */
-
-/// Button with an icon and its shortcut.
 fn big_btn(ui: &mut egui::Ui, icon: Icon, label: &str, keys: Option<&str>, primary: bool, width: Option<f32>) -> egui::Response {
     let g = ui.painter().layout_no_wrap(label.into(), FontId::proportional(13.0), Color32::PLACEHOLDER);
     let kw = keys.map_or(0.0, |k| keycaps_width(ui.painter(), k) + 12.0);
@@ -236,7 +223,6 @@ fn big_btn(ui: &mut egui::Ui, icon: Icon, label: &str, keys: Option<&str>, prima
     resp
 }
 
-/// Three picture cards, fanned out by `t`. The front one carries a plus.
 fn paint_stack(p: &Painter, c: Pos2, t: f32, note: bool) {
     let spread = 0.62 + 0.38 * t;
     let cols = [Color32::from_rgb(0x5B, 0x8D, 0xB8), Color32::from_rgb(0xD9, 0x7B, 0x5B), th().accent];
@@ -250,16 +236,13 @@ fn paint_stack(p: &Painter, c: Pos2, t: f32, note: bool) {
         if i == 2 {
             p.add(shadow_lg().as_shape(Rect::from_center_size(ctr, size), R_MD));
         }
-        // Stroke in the fill colour rounds the corners a little.
         let paper = if th().light { Color32::WHITE } else { Color32::from_rgb(0xF1, 0xEF, 0xEA) };
-        // A darker rim, or white cards vanish on a white board.
         let rim = Stroke::new(7.0_f32, Color32::from_rgb(0xD5, 0xD1, 0xC9));
         p.add(egui::Shape::convex_polygon(quad(card), paper, rim));
         p.add(egui::Shape::convex_polygon(quad(card), paper, Stroke::new(5.0_f32, paper)));
         let pic = Rect::from_min_max(card.min + vec2(2.0, 2.0), card.max - vec2(2.0, 11.0));
         p.add(egui::Shape::convex_polygon(quad(pic), cols[i], Stroke::NONE));
         if i < 2 && !note {
-            // A hill and a sun.
             let (b, w, h) = (pic.bottom(), pic.width(), pic.height());
             let pt = |x: f32, y: f32| turn(vec2(pic.left() + x * w, b - y * h));
             p.add(egui::Shape::convex_polygon(vec![pt(0.0, 0.0), pt(0.38, 0.62), pt(0.8, 0.0)], Color32::from_white_alpha(120), Stroke::NONE));
@@ -279,15 +262,12 @@ fn paint_stack(p: &Painter, c: Pos2, t: f32, note: bool) {
     }
 }
 
-/* ---------------- the flow itself ---------------- */
-
 impl RefboardApp {
-    /// First frame in a real window: greet people who have nothing here yet.
     pub(super) fn start_flow(&mut self) {
         if std::mem::replace(&mut self.flow.started, true) || self.state.settings.welcomed {
             return;
         }
-        // Opened with a board file: that is what they came for.
+        // opened with a file, so skip the hello screen
         if std::env::args_os().len() > 1 {
             return;
         }
@@ -295,9 +275,8 @@ impl RefboardApp {
             self.state.settings.welcomed = true;
             return;
         }
-        // Someone new should not have to discover a hidden toolbar.
         self.state.settings.pin_topbar = true;
-        self.launch = None; // The welcome assembles the mark itself.
+        self.launch = None;
         self.open_welcome();
     }
 
@@ -310,7 +289,6 @@ impl RefboardApp {
         self.modal = Some(Modal::Welcome { seen: self.content_mark() });
     }
 
-    /// Returns false when the welcome is over.
     pub(super) fn draw_welcome(&mut self, ctx: &egui::Context, seen: (usize, usize)) -> bool {
         let sr = ctx.screen_rect();
         let wide = sr.width() >= 700.0;
@@ -324,7 +302,7 @@ impl RefboardApp {
             if build < 1.0 {
                 ui.ctx().request_repaint();
             }
-            egui::ScrollArea::vertical().max_height((sr.height() - 60.0).max(80.0)).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height((sr.height() - if wide { 80.0 } else { 60.0 }).max(80.0)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let logo = if wide { 52.0 } else { 40.0 };
                 let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), logo), Sense::hover());
@@ -343,13 +321,12 @@ impl RefboardApp {
                     if big_btn(ui, Icon::Canvas, "Import images…", None, true, Some(w)).clicked() {
                         app.open_file_picker(c);
                     }
-                    if big_btn(ui, Icon::Copy, "Paste", Some("Ctrl+V"), false, Some(w)).clicked() {
+                    if big_btn(ui, Icon::Copy, "Paste", Some(PASTE), false, Some(w)).clicked() {
                         app.paste_clipboard(c);
                     }
                     if big_btn(ui, Icon::Folder, "Open a .refb board…", None, false, Some(w)).clicked() {
                         app.open_board_dialog();
                     }
-                    // As tall as the layouts beside it.
                     let (r, _) = ui.allocate_exact_size(vec2(w, if wide { 122.0 } else { 34.0 }), Sense::hover());
                     let t = ease(ui.ctx(), Id::new("welcome_drop"), hovering, T_STATE);
                     ui.painter().rect_filled(r, R_MD, th().accent.gamma_multiply(0.2 * t));
@@ -387,13 +364,12 @@ impl RefboardApp {
                 let skip = Rect::from_min_max(pos2(foot.right() - 128.0, foot.top()), foot.max);
                 let mut b = ui.new_child(egui::UiBuilder::new().max_rect(skip));
                 done |= ui_pill_btn(&mut b, "Start empty", 128.0, false, true).on_hover_text("Close this and use a blank board (Esc)").clicked();
-                let kw = keycaps_width(ui.painter(), "Ctrl+K");
+                let kw = keycaps_width(ui.painter(), FIND);
                 let room = skip.left() - foot.left() - kw - 18.0;
-                keycaps(ui.painter(), pos2(foot.left() + kw, foot.center().y), "Ctrl+K", 1.0);
+                keycaps(ui.painter(), pos2(foot.left() + kw, foot.center().y), FIND, 1.0);
                 paint_text_truncated(ui.painter(), pos2(foot.left() + kw + 8.0, foot.center().y), Align2::LEFT_CENTER, if wide { "finds everything, this screen included" } else { "finds everything" }, FontId::proportional(12.0), th().text_sec, room);
             });
         });
-        // Dropped, pasted or opened something: straight on to the board.
         if dismissed || done || self.content_mark() != seen || self.import_active {
             self.state.settings.welcomed = true;
             self.schedule_save();
@@ -402,7 +378,6 @@ impl RefboardApp {
         true
     }
 
-    /// Fill this board with a starting layout, or a new one if this one is in use.
     pub(super) fn start_layout(&mut self, which: usize) {
         if !self.active_board().items.is_empty() {
             self.create_board(LAYOUTS[which].name.into(), 0, Some(which));
@@ -422,10 +397,8 @@ impl RefboardApp {
         self.toast_undo_step(format!("{} layout added", LAYOUTS[which].name));
     }
 
-    /// Shown while the board has nothing on it.
     pub(super) fn draw_empty_state(&mut self, ctx: &egui::Context, light: bool) {
         let mood = self.workspace == Workspace::Moodboard;
-        // A tool in hand is about to be used right here, so stay out of its way.
         let placing = !matches!(self.tool, Tool::Select | Tool::Pan);
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let busy = matches!(self.modal, Some(Modal::Welcome { .. })) || self.import_active;
@@ -489,7 +462,6 @@ impl RefboardApp {
                     }
                     ui.add_space(10.0);
                 }
-                // Buttons are centred with their widths from the last frame.
                 let row_id = Id::new(("empty_row", mood, narrow));
                 let row_w = ui.ctx().data(|d| d.get_temp::<f32>(row_id)).unwrap_or(w);
                 ui.horizontal(|ui| {
@@ -498,7 +470,7 @@ impl RefboardApp {
                     if big_btn(ui, Icon::Canvas, "Import images…", None, !mood, None).clicked() {
                         self.open_file_picker(c);
                     }
-                    let k = (!narrow).then_some("Ctrl+V");
+                    let k = (!narrow).then_some(PASTE);
                     if big_btn(ui, Icon::Copy, "Paste", k, false, None).clicked() {
                         self.paste_clipboard(c);
                     }
@@ -517,7 +489,7 @@ impl RefboardApp {
                 ui.add_space(20.0);
                 let (r, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
                 let hints: &[(&str, &str)] =
-                    if narrow { &[("Ctrl+K", "find anything")] } else { &[("Ctrl+K", "find anything"), ("?", "shortcuts"), ("Ctrl+B", "all boards")] };
+                    if narrow { &[(FIND, "find anything")] } else { &[(FIND, "find anything"), ("?", "shortcuts"), (BOARDS, "all boards")] };
                 paint_hints(ui.painter(), r.center(), hints, sub);
             });
         let h = resp.response.rect.height();
@@ -533,7 +505,6 @@ impl RefboardApp {
         }
     }
 
-    /// Files are being held over the window.
     pub(super) fn draw_drop_target(&self, ctx: &egui::Context) {
         let (n, boards) = ctx.input(|i| {
             let f = &i.raw.hovered_files;
@@ -548,7 +519,6 @@ impl RefboardApp {
         p.rect_filled(self.canvas_rect, 0.0, Color32::from_black_alpha((90.0 * t) as u8));
         p.rect_filled(r, R_LG, th().accent.gamma_multiply(0.14 * t));
         p.rect_stroke(r, R_LG, Stroke::new(2.0_f32, th().accent_bright.gamma_multiply(t)), StrokeKind::Inside);
-        // The count is gone by the time the overlay fades out.
         let title = match (n, boards) {
             (0, _) => "Adding…".to_string(),
             (n, b) if b == n => format!("Drop to open {}", count(n, "board")),
@@ -567,9 +537,6 @@ impl RefboardApp {
         p.galley(pos2(card.center().x - s.size().x * 0.5, card.bottom() - 32.0), s, th().text_sec);
     }
 
-    /* ---------------- toasts with undo ---------------- */
-
-    /// A toast whose Undo button takes back the step just made.
     pub(super) fn toast_undo_step(&mut self, msg: impl Into<String>) {
         let u = ToastUndo::Step(self.undo_stack.len());
         self.toast_with(msg, u);
@@ -583,7 +550,6 @@ impl RefboardApp {
         self.flow.toast_undo = Some(u);
     }
 
-    /// Whether the toast on screen can still take something back.
     pub(super) fn toast_can_undo(&self) -> bool {
         match &self.flow.toast_undo {
             Some(ToastUndo::Step(n)) => self.undo_stack.len() == *n,
@@ -610,7 +576,6 @@ impl RefboardApp {
         }
     }
 
-    /// Delete the selection and offer it back.
     pub(super) fn delete_with_undo(&mut self) {
         let n = self.delete_selected();
         if n > 0 {
@@ -619,7 +584,6 @@ impl RefboardApp {
     }
 }
 
-/// Anything beyond the boards a fresh copy comes with?
 fn has_content(s: &AppState) -> bool {
     let fresh = crate::model::default_state();
     let plain = |i: &BoardItem| BoardItem { id: String::new(), ..i.clone() };
@@ -629,7 +593,6 @@ fn has_content(s: &AppState) -> bool {
         })
 }
 
-/// Shortcut hints in a row: key, then what it does.
 fn paint_hints(p: &Painter, c: Pos2, hints: &[(&str, &str)], col: Color32) {
     const BETWEEN: f32 = 20.0;
     let parts: Vec<_> = hints

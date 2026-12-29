@@ -1,9 +1,5 @@
-//! Gives the Windows executable its icon and version info. A compiled resource (.res) is a plain
-//! list of records that the MSVC linker takes as is, so this needs no resource compiler.
-
 use std::{env, fs, path::Path};
 
-/// Resource ids; `win32.rs` loads the icon by the first one.
 const ICON_GROUP: u16 = 1;
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
@@ -19,7 +15,6 @@ fn main() {
     let mut res = Vec::new();
     record(&mut res, 0, 0, &[]);
 
-    // An .ico is a directory followed by its images; a resource keeps the two apart.
     let ico = fs::read("assets/icon.ico").expect("assets/icon.ico");
     let count = u16::from_le_bytes([ico[4], ico[5]]);
     let mut dir = ico[..6].to_vec();
@@ -51,14 +46,13 @@ fn record(out: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
         out.extend([0xFF, 0xFF]);
         out.extend(id.to_le_bytes());
     }
-    out.extend([0; 6]); // data version, memory flags
+    out.extend([0; 6]);
     out.extend(if kind == 0 { 0 } else { EN_US }.to_le_bytes());
-    out.extend([0; 8]); // version, characteristics
+    out.extend([0; 8]);
     out.extend(data);
     pad(out);
 }
 
-/// One node of the version tree: header, UTF-16 key, value, children.
 fn node(key: &str, value: &[u8], text: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let mut v = vec![0, 0];
     let units = if text { value.len() / 2 } else { value.len() } as u16;
@@ -84,7 +78,6 @@ fn version_info(version: &str) -> Vec<u8> {
     let mut n = version.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0)).chain([0; 4]);
     let (major, minor, patch) = (n.next().unwrap(), n.next().unwrap(), n.next().unwrap());
     let packed = [major << 16 | minor, patch << 16];
-    // VS_FIXEDFILEINFO: signature, struct version, file and product version, flags, Windows app.
     let fixed: Vec<u8> = [0xFEEF_04BD, 0x1_0000, packed[0], packed[1], packed[0], packed[1], 0x3F, 0, 0x4_0004, 1, 0, 0, 0]
         .into_iter()
         .flat_map(u32::to_le_bytes)

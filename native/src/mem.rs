@@ -1,6 +1,3 @@
-//! Memory upkeep: bounded-size image shrinking, one full-size decode at a time, and handing
-//! memory back to Windows once the app settles after loading.
-
 use eframe::egui::{Color32, ColorImage};
 use image::DynamicImage;
 use std::sync::{Mutex, MutexGuard};
@@ -8,15 +5,11 @@ use std::time::{Duration, Instant};
 
 static DECODE: Mutex<()> = Mutex::new(());
 
-/// Hold this while an original is decoded and processed. A 24-megapixel photo needs 70+ MB
-/// uncompressed, so the workers take turns instead of adding up.
+// one big decode at a time, they eat a lot of ram
 pub fn decode_turn() -> MutexGuard<'static, ()> {
     DECODE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Shrink so the longest edge is at most `max_edge`, weighting every source pixel by its exact
-/// coverage. Works row by row: the only full-size buffer is the source itself, where
-/// `image::resize` would add a floating-point copy several times as large.
 pub fn shrink(img: &DynamicImage, max_edge: u32) -> ColorImage {
     let (w, h) = (img.width().max(1), img.height().max(1));
     match img {
@@ -49,7 +42,6 @@ fn shrink_px(w: u32, h: u32, max_edge: u32, px: impl Fn(u32, u32) -> Color32) ->
     let (tw, th) = (side(w), side(h));
     let (sx, sy) = (w as f64 / tw as f64, h as f64 / th as f64);
 
-    // For each source column: its target column and how much of it belongs there rather than next door.
     let split = |i: u32, scale: f64, n: usize| -> (usize, f32) {
         let t = ((i as f64 / scale) as usize).min(n - 1);
         let edge = (t + 1) as f64 * scale;
@@ -96,8 +88,6 @@ fn shrink_px(w: u32, h: u32, max_edge: u32, px: impl Fn(u32, u32) -> Color32) ->
     ColorImage { size: [tw, th], pixels: out }
 }
 
-/// Decides when to hand memory back: once after a burst of loading, when things have gone quiet.
-/// Staying idle or merely using the app never triggers it again.
 pub struct Trimmer {
     armed: bool,
     quiet_since: Instant,
@@ -110,8 +100,6 @@ impl Trimmer {
         Self { armed: true, quiet_since: now }
     }
 
-    /// `loaded`: images were loaded or freed. `busy`: input or background work is going on.
-    /// Returns how long to wait before asking again, or `None` when there is nothing to wait for.
     pub fn tick(&mut self, now: Instant, loaded: bool, busy: bool) -> (bool, Option<Duration>) {
         self.armed |= loaded;
         if loaded || busy {
@@ -129,7 +117,6 @@ impl Trimmer {
     }
 }
 
-/// Release free heap blocks, then let Windows reclaim pages nobody is using.
 #[cfg(all(target_os = "windows", not(test)))]
 pub fn release_unused() {
     #[repr(C)]
@@ -146,7 +133,6 @@ pub fn release_unused() {
     const HEAP_OPTIMIZE_RESOURCES: i32 = 3;
     let info = OptimizeResources { version: 1, flags: 0 };
     unsafe {
-        // Heap 0 = every heap in the process, the graphics driver's included.
         HeapSetInformation(0, HEAP_OPTIMIZE_RESOURCES, &info, std::mem::size_of::<OptimizeResources>());
         if std::env::var_os("REFBOARD_NO_TRIM").is_none() {
             SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
@@ -154,7 +140,17 @@ pub fn release_unused() {
     }
 }
 
-#[cfg(not(all(target_os = "windows", not(test))))]
+#[cfg(all(target_os = "macos", not(test)))]
+pub fn release_unused() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(all(any(target_os = "windows", target_os = "macos"), not(test))))]
 pub fn release_unused() {}
 
 #[cfg(test)]
@@ -175,7 +171,6 @@ mod tests {
             image::Rgb([if (x + y) % 2 == 0 { 255 } else { 0 }; 3])
         }));
         assert!(shrink(&checks, 512).pixels.iter().all(|p| p.r().abs_diff(128) <= 1));
-        // Never enlarges, and very thin images keep their real width.
         assert_eq!(shrink(&flat, 4096).size, [1000, 701]);
         assert_eq!(shrink(&DynamicImage::new_rgb8(3, 4000), 512).size, [3, 512]);
     }

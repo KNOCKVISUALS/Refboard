@@ -1,9 +1,3 @@
-//! GPU desaturation for value checks. Works on the textures and pixels already in VRAM, so
-//! toggling grayscale is instant and costs no extra texture memory.
-//!
-//! Colours are reduced to their relative luminance (Rec. 709, computed in linear light) and
-//! re-encoded to sRGB, so the greys match how light or dark the colour actually is.
-
 use eframe::egui::epaint::{Mesh, Vertex};
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureId};
 use eframe::egui_glow::{CallbackFn, ShaderVersion};
@@ -16,7 +10,6 @@ pub struct GrayPass {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     copy_tex: glow::Texture,
-    /// egui uploads sRGB textures when the driver supports them; those sample as linear values.
     linear_textures: bool,
 }
 
@@ -50,7 +43,7 @@ vec3 to_linear(vec3 c) { return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.
 void main() {
     vec4 t = SAMPLE(u_tex, v_uv);
     float a = mix(t.a, 1.0, u_opaque);
-    vec3 g = mix(t.rgb, to_gamma(t.rgb), u_linear);      // premultiplied, gamma space
+    vec3 g = mix(t.rgb, to_gamma(t.rgb), u_linear);
     vec3 straight = clamp(g / max(a, 0.0001), 0.0, 1.0);
     float y = dot(to_linear(straight), vec3(0.2126, 0.7152, 0.0722));
     float v = to_gamma(vec3(y)).r;
@@ -120,7 +113,6 @@ impl GrayPass {
         }
     }
 
-    /// `v`: triangles, each corner as position, texture coordinate and coverage.
     unsafe fn draw(&self, gl: &glow::Context, tex: glow::Texture, linear: bool, opaque: bool, alpha: f32, v: &[[f32; 5]]) {
         let f = |b: bool| if b { 1.0 } else { 0.0 };
         let bytes: Vec<u8> = v.iter().flatten().flat_map(|x| x.to_ne_bytes()).collect();
@@ -139,7 +131,6 @@ impl GrayPass {
         gl.bind_buffer(glow::ARRAY_BUFFER, None);
     }
 
-    /// Paint a texture quad in grayscale. `view` is the area the callback maps to (the canvas).
     pub fn quad(&self, p: &Painter, view: Rect, tex: TextureId, pts: [Pos2; 4], uvs: [Pos2; 4], alpha: f32) {
         let mut m = Mesh::with_texture(tex);
         m.vertices = (0..4).map(|i| Vertex { pos: pts[i], uv: uvs[i], color: Color32::WHITE }).collect();
@@ -147,7 +138,6 @@ impl GrayPass {
         self.mesh(p, view, m, alpha);
     }
 
-    /// Paint a textured mesh in grayscale. Of the vertex colours only the opacity counts.
     pub fn mesh(&self, p: &Painter, view: Rect, m: Mesh, alpha: f32) {
         let this = *self;
         p.add(egui::PaintCallback {
@@ -165,7 +155,6 @@ impl GrayPass {
         });
     }
 
-    /// Desaturate everything painted so far inside `area`, whatever it is.
     pub fn area(&self, p: &Painter, area: Rect) {
         let this = *self;
         p.add(egui::PaintCallback {
@@ -192,7 +181,6 @@ impl GrayPass {
     }
 }
 
-/// Perceived value of a colour, matching the shader above.
 pub fn value_of(rgb: [u8; 3]) -> f32 {
     let lin = |u: u8| {
         let c = u as f32 / 255.0;

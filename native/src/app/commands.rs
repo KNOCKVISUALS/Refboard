@@ -1,18 +1,12 @@
-//! Every action in one table: its name, its keys and where it belongs. The shortcuts themselves,
-//! tooltips, the command palette and the shortcuts sheet all read it, so they cannot disagree.
-
 use super::*;
 
-/// A key with its modifiers.
 #[derive(Clone, Copy)]
 pub(super) struct Chord(Key, u8);
 
 const PLAIN: u8 = 0;
 const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
-/// Shift makes no difference.
 const ANY_SHIFT: u8 = 4;
-/// Only while the moodboard tools are on screen.
 const MOOD: u8 = 8;
 const ALT: u8 = 16;
 
@@ -26,17 +20,20 @@ impl Chord {
             && (mood || self.1 & MOOD == 0)
     }
 
-    /// "Ctrl+Shift+A"
     fn label(self) -> String {
         let key = match self.0 {
-            Key::Delete => "Del",
+            Key::Delete => on_mac("Del", "Delete"),
             Key::Escape => "Esc",
             Key::Minus => "-",
             k => k.symbol_or_name(),
         };
-        let ctrl = if self.1 & CTRL != 0 { "Ctrl+" } else { "" };
+        let ctrl = match self.0 {
+            _ if self.1 & CTRL == 0 => "",
+            Key::Tab => "Ctrl+",
+            _ => on_mac("Ctrl+", "Cmd+"),
+        };
         let shift = if self.1 & SHIFT != 0 { "Shift+" } else { "" };
-        let alt = if self.1 & ALT != 0 { "Alt+" } else { "" };
+        let alt = if self.1 & ALT != 0 { on_mac("Alt+", "Option+") } else { "" };
         format!("{ctrl}{alt}{shift}{key}")
     }
 }
@@ -47,7 +44,6 @@ pub(super) struct Action {
     pub group: &'static str,
     pub icon: Option<Icon>,
     pub keys: &'static [Chord],
-    /// Other words someone may search for.
     also: &'static str,
 }
 
@@ -78,11 +74,13 @@ pub(super) const ACTIONS: &[Action] = &[
     a("shortcuts", "Keyboard shortcuts", APP, None, &[Chord(Key::Questionmark, ANY_SHIFT), Chord(Key::F1, PLAIN)], "keys help cheat sheet"),
     a("settings", "Settings…", APP, Some(Icon::Settings), &[Chord(Key::Comma, CTRL)], "preferences options"),
     a("about", "About Refboard", APP, None, &[], "version credits licence notices"),
+    a("global_keys", "Shortcuts in any program…", APP, None, &[], "global hotkeys system keys background tray"),
     a("themes", "Change theme…", APP, Some(Icon::Contrast), &[], "appearance colours dark light"),
     a("motion", "Motion: full, subtle or off", APP, None, &[], "animation effects reduce peel"),
     a("updates", "Check for updates…", APP, None, &[], "version"),
     a("backup", "Storage and backup…", APP, Some(Icon::Folder), &[], "library folder json export import"),
     a("welcome", "Welcome screen", APP, None, &[], "start intro tour help"),
+    a("quit", "Quit Refboard", APP, None, &[Chord(Key::Q, CTRL)], "exit close end tray"),
 
     a("boards", "All boards", BOARD, Some(Icon::Grid), &[Chord(Key::B, CTRL)], "overview switch manage"),
     a("new_board", "New board…", BOARD, Some(Icon::Plus), &[Chord(Key::N, CTRL)], "create layout template"),
@@ -92,6 +90,7 @@ pub(super) const ACTIONS: &[Action] = &[
     a("prev_board", "Previous board", BOARD, None, &[Chord(Key::Tab, CTRL | SHIFT)], "switch"),
     a("open", "Open board file…", BOARD, Some(Icon::Folder), &[Chord(Key::O, CTRL)], "refb load import"),
     a("export", "Export board…", BOARD, Some(Icon::Export), &[Chord(Key::E, CTRL)], "refb save share file"),
+    a("save", "Save now", BOARD, None, &[Chord(Key::S, CTRL)], "write store keep"),
     a("picture", "Save as picture…", BOARD, Some(Icon::Canvas), &[Chord(Key::E, CTRL | SHIFT)], "png jpg jpeg image export share"),
     a("delete_board", "Delete board…", BOARD, Some(Icon::Trash), &[], "remove"),
 
@@ -100,16 +99,16 @@ pub(super) const ACTIONS: &[Action] = &[
     a("add_image_url", "Image from the web…", ADD, Some(Icon::Link), &[], "url download"),
     a("add_link", "Website link…", ADD, Some(Icon::Link), &[], "url reference bookmark"),
 
-    a("t_select", "Select", TOOL, Some(Icon::Pointer), &[Chord(Key::V, PLAIN)], "pointer move"),
-    a("t_pan", "Pan", TOOL, Some(Icon::Hand), &[Chord(Key::H, PLAIN)], "hand move canvas"),
-    a("t_text", "Text", TOOL, Some(Icon::Type), &[Chord(Key::T, ANY_SHIFT)], "type write"),
+    a("t_select", "Selection tool", TOOL, Some(Icon::Pointer), &[Chord(Key::V, PLAIN)], "pointer move"),
+    a("t_pan", "Hand tool", TOOL, Some(Icon::Hand), &[Chord(Key::H, PLAIN)], "hand move canvas pan"),
+    a("t_text", "Type tool", TOOL, Some(Icon::Type), &[Chord(Key::T, ANY_SHIFT)], "type write text"),
     a("t_heading", "Heading", TOOL, Some(Icon::Heading), &[], "title text"),
-    a("t_sticky", "Sticky note", TOOL, Some(Icon::Sticky), &[Chord(Key::N, ANY_SHIFT)], "post-it comment"),
-    a("t_swatch", "Colour swatch", TOOL, Some(Icon::Swatch), &[Chord(Key::C, MOOD)], "color"),
-    a("t_section", "Section frame", TOOL, Some(Icon::Section), &[Chord(Key::S, ANY_SHIFT | MOOD)], "group area"),
-    a("t_shape_group", "Line, shape or arrow", TOOL, Some(Icon::Square), &[Chord(Key::U, MOOD)], "draw rectangle circle connector"),
-    a("t_shape_cycle", "Next line, shape or arrow", TOOL, None, &[Chord(Key::U, SHIFT | MOOD)], "draw cycle"),
-    a("eyedropper", "Pick a colour", TOOL, Some(Icon::Eyedropper), &[Chord(Key::E, PLAIN)], "eyedropper color sample hex"),
+    a("t_sticky", "Note tool", TOOL, Some(Icon::Sticky), &[Chord(Key::N, ANY_SHIFT)], "post-it comment sticky"),
+    a("t_swatch", "Swatch tool", TOOL, Some(Icon::Swatch), &[Chord(Key::C, MOOD)], "color colour"),
+    a("t_section", "Frame tool", TOOL, Some(Icon::Section), &[Chord(Key::S, ANY_SHIFT | MOOD)], "group area section"),
+    a("t_shape_group", "Shape tool", TOOL, Some(Icon::Square), &[Chord(Key::U, MOOD)], "draw rectangle circle connector line arrow"),
+    a("t_shape_cycle", "Next shape tool", TOOL, None, &[Chord(Key::U, SHIFT | MOOD)], "draw cycle line arrow"),
+    a("eyedropper", "Eyedropper tool", TOOL, Some(Icon::Eyedropper), &[Chord(Key::E, PLAIN)], "eyedropper color sample hex pick colour"),
 
     a("undo", "Undo", EDIT, Some(Icon::Undo), &[Chord(Key::Z, CTRL)], "back revert"),
     a("redo", "Redo", EDIT, Some(Icon::Redo), &[Chord(Key::Y, CTRL), Chord(Key::Z, CTRL | SHIFT)], "again"),
@@ -118,19 +117,19 @@ pub(super) const ACTIONS: &[Action] = &[
     a("dup", "Duplicate", EDIT, Some(Icon::Copy), &[Chord(Key::D, CTRL | ANY_SHIFT)], "copy clone"),
     a("del", "Delete", EDIT, Some(Icon::Trash), &[Chord(Key::Delete, ANY_SHIFT), Chord(Key::Backspace, ANY_SHIFT)], "remove"),
     a("sel_all", "Select all", EDIT, None, &[Chord(Key::A, CTRL)], ""),
-    a("esc", "Clear selection", EDIT, None, &[Chord(Key::Escape, ANY_SHIFT)], "deselect none cancel"),
+    a("esc", "Deselect", EDIT, None, &[Chord(Key::Escape, ANY_SHIFT)], "deselect none cancel clear selection"),
     a("group", "Group", EDIT, Some(Icon::Group), &[Chord(Key::G, CTRL)], "combine"),
     a("ungroup", "Ungroup", EDIT, Some(Icon::Ungroup), &[Chord(Key::G, CTRL | SHIFT)], "separate"),
     a("lock", "Lock or unlock", EDIT, Some(Icon::Lock), &[Chord(Key::L, CTRL)], "pin freeze"),
     a("front", "Bring to front", EDIT, Some(Icon::BringFront), &[Chord(Key::CloseBracket, PLAIN)], "order above layer"),
     a("back", "Send to back", EDIT, Some(Icon::SendBack), &[Chord(Key::OpenBracket, PLAIN)], "order below layer"),
-    a("rot_cw", "Rotate right", EDIT, Some(Icon::RotateCw), &[Chord(Key::R, PLAIN)], "turn 90 clockwise"),
-    a("rot_ccw", "Rotate left", EDIT, Some(Icon::RotateCcw), &[Chord(Key::R, SHIFT)], "turn 90 counterclockwise"),
+    a("rot_cw", "Rotate 90° clockwise", EDIT, Some(Icon::RotateCw), &[Chord(Key::R, PLAIN)], "turn 90 clockwise right"),
+    a("rot_ccw", "Rotate 90° counterclockwise", EDIT, Some(Icon::RotateCcw), &[Chord(Key::R, SHIFT)], "turn 90 counterclockwise left"),
 
     a("view_image", "View full size", IMG, Some(Icon::Maximize), &[], "focus compare lightbox zoom"),
-    a("crop", "Crop", IMG, Some(Icon::Crop), &[Chord(Key::C, SHIFT)], "trim cut"),
-    a("flip_h", "Flip horizontally", IMG, Some(Icon::FlipH), &[Chord(Key::H, SHIFT)], "mirror"),
-    a("flip_v", "Flip vertically", IMG, Some(Icon::FlipV), &[Chord(Key::V, SHIFT)], "mirror"),
+    a("crop", "Crop tool", IMG, Some(Icon::Crop), &[Chord(Key::C, SHIFT)], "trim cut"),
+    a("flip_h", "Flip horizontal", IMG, Some(Icon::FlipH), &[Chord(Key::H, SHIFT)], "mirror horizontally"),
+    a("flip_v", "Flip vertical", IMG, Some(Icon::FlipV), &[Chord(Key::V, SHIFT)], "mirror vertically"),
     a("gray", "Grayscale", IMG, Some(Icon::Contrast), &[Chord(Key::G, PLAIN)], "black white desaturate value"),
     a("palette_of", "Extract palette", IMG, Some(Icon::Palette), &[], "colours colors swatches"),
 
@@ -139,25 +138,25 @@ pub(super) const ACTIONS: &[Action] = &[
     a("arr_grid", "Arrange in a grid", ARR, Some(Icon::Grid), &[], "tidy"),
     a("arr_rows", "Arrange in rows", ARR, Some(Icon::Rows), &[], "tidy height"),
     a("arr_cols", "Arrange in columns", ARR, Some(Icon::Columns), &[], "tidy width masonry"),
-    a("al_left", "Align left", ARR, Some(Icon::AlignLeft), &[], ""),
-    a("al_center", "Align centre", ARR, Some(Icon::AlignCenterH), &[], "center"),
-    a("al_right", "Align right", ARR, Some(Icon::AlignRight), &[], ""),
-    a("al_top", "Align top", ARR, Some(Icon::AlignTop), &[], ""),
-    a("al_middle", "Align middle", ARR, Some(Icon::AlignCenterV), &[], ""),
-    a("al_bottom", "Align bottom", ARR, Some(Icon::AlignBottom), &[], ""),
-    a("dist_h", "Space evenly across", ARR, Some(Icon::DistH), &[], "distribute horizontal"),
-    a("dist_v", "Space evenly down", ARR, Some(Icon::DistV), &[], "distribute vertical"),
+    a("al_left", "Align left edges", ARR, Some(Icon::AlignLeft), &[], ""),
+    a("al_center", "Align horizontal centres", ARR, Some(Icon::AlignCenterH), &[], "center"),
+    a("al_right", "Align right edges", ARR, Some(Icon::AlignRight), &[], ""),
+    a("al_top", "Align top edges", ARR, Some(Icon::AlignTop), &[], ""),
+    a("al_middle", "Align vertical centres", ARR, Some(Icon::AlignCenterV), &[], "middle"),
+    a("al_bottom", "Align bottom edges", ARR, Some(Icon::AlignBottom), &[], ""),
+    a("dist_h", "Distribute horizontally", ARR, Some(Icon::DistH), &[], "distribute horizontal space evenly across"),
+    a("dist_v", "Distribute vertically", ARR, Some(Icon::DistV), &[], "distribute vertical space evenly down"),
 
-    a("fit_all", "Fit board on screen", VIEW, Some(Icon::Fit), &[Chord(Key::Num0, ALT), Chord(Key::F, PLAIN)], "zoom to fit everything window"),
+    a("fit_all", "Fit on screen", VIEW, Some(Icon::Fit), &[Chord(Key::Num0, ALT), Chord(Key::F, PLAIN)], "zoom to fit everything window board"),
     a("fit_sel", "Zoom to selection", VIEW, Some(Icon::Target), &[Chord(Key::F, SHIFT)], "focus"),
     a("zoom_in", "Zoom in", VIEW, Some(Icon::Plus), &[Chord(Key::Plus, ANY_SHIFT), Chord(Key::Equals, ANY_SHIFT)], ""),
     a("zoom_out", "Zoom out", VIEW, Some(Icon::Minus), &[Chord(Key::Minus, ANY_SHIFT)], ""),
-    a("zoom_100", "Zoom to 100%", VIEW, None, &[Chord(Key::Num0, PLAIN)], "reset actual size"),
-    a("sec_next", "Next section", VIEW, None, &[Chord(Key::Tab, PLAIN)], "jump"),
-    a("sec_prev", "Previous section", VIEW, None, &[Chord(Key::Tab, SHIFT)], "jump"),
+    a("zoom_100", "Actual size", VIEW, None, &[Chord(Key::Num0, PLAIN)], "reset actual size zoom to 100%"),
+    a("sec_next", "Next frame", VIEW, None, &[Chord(Key::Tab, PLAIN)], "jump section"),
+    a("sec_prev", "Previous frame", VIEW, None, &[Chord(Key::Tab, SHIFT)], "jump section"),
     a("ws_ref", "Reference view", VIEW, Some(Icon::Canvas), &[Chord(Key::Num1, ANY_SHIFT)], "workspace canvas images"),
     a("ws_mood", "Moodboard view", VIEW, Some(Icon::Moodboard), &[Chord(Key::Num2, ANY_SHIFT)], "workspace tools"),
-    a("insp", "Inspector", VIEW, Some(Icon::Sidebar), &[Chord(Key::I, ANY_SHIFT)], "side panel details properties"),
+    a("insp", "Properties panel", VIEW, Some(Icon::Sidebar), &[Chord(Key::I, ANY_SHIFT)], "side panel details properties inspector"),
     a("gray_board", "Value check", VIEW, Some(Icon::Contrast), &[Chord(Key::G, SHIFT)], "whole board grayscale black white"),
     a("fps", "Show or hide frame rate", VIEW, None, &[Chord(Key::F, CTRL | SHIFT)], "fps monitor performance speed"),
 
@@ -166,16 +165,15 @@ pub(super) const ACTIONS: &[Action] = &[
     a("pin_topbar", "Keep top bar visible", WIN, Some(Icon::PanelTop), &[], "auto-hide toolbar show"),
 ];
 
-/// Pointer moves worth knowing, for the shortcuts sheet.
 const MOUSE: &[(&str, &str)] = &[
     ("Pan", "Space+drag"),
     ("Pan", "Middle drag"),
-    ("Zoom", "Ctrl+wheel"),
+    ("Zoom", on_mac("Ctrl+wheel", "Cmd+wheel")),
     ("View an image, edit text", "Double-click"),
-    ("Move without snapping", "Alt+drag"),
+    ("Move without snapping", on_mac("Alt+drag", "Option+drag")),
     ("Move a little", "Arrow keys"),
     ("Move ten times as far", "Shift+Arrow keys"),
-    ("Pick one from a group", "Ctrl+Click"),
+    ("Pick one from a group", on_mac("Ctrl+Click", "Cmd+Click")),
     ("Pick a shape tool", "Right-click"),
 ];
 
@@ -183,12 +181,17 @@ pub(super) fn action(id: &str) -> &'static Action {
     ACTIONS.iter().find(|a| a.id == id).unwrap_or(&ACTIONS[0])
 }
 
-/// The first shortcut of an action, or nothing.
+pub(super) fn used_by(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<&'static Action> {
+    let same = |c: &Chord| {
+        c.0 == key && (c.1 & CTRL != 0) == ctrl && (c.1 & ALT != 0) == alt && (c.1 & ANY_SHIFT != 0 || (c.1 & SHIFT != 0) == shift)
+    };
+    ACTIONS.iter().find(|a| a.keys.iter().any(same))
+}
+
 pub(super) fn keys(id: &str) -> Option<String> {
     action(id).keys.first().map(|c| c.label())
 }
 
-/// "Auto-arrange (Ctrl+P)", or `text` in place of the name.
 pub(super) fn tip(id: &str, text: &str) -> String {
     let a = action(id);
     let text = if text.is_empty() { a.name.trim_end_matches('…') } else { text };
@@ -198,26 +201,20 @@ pub(super) fn tip(id: &str, text: &str) -> String {
     }
 }
 
-/// Menu row for an action, with its own icon, name and shortcut.
 pub(super) fn action_row(ui: &mut egui::Ui, width: f32, id: &str) -> egui::Response {
     let a = action(id);
     menu_row(ui, width, a.icon, a.name, keys(id).as_deref(), false, matches!(id, "del" | "delete_board"))
 }
 
-/// Something is being typed, so plain letters are text. A button that merely has keyboard focus
-/// doesn't count.
 pub(super) fn typing(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
 }
 
-/// Actions whose keys were pressed this frame. Copy, cut and paste are recognised elsewhere.
 pub(super) fn pressed(ctx: &egui::Context, mood: bool) -> Vec<&'static str> {
     ctx.input(|i| {
         ACTIONS.iter().filter(|a| !matches!(a.id, "paste" | "copy" | "cut") && a.keys.iter().any(|c| c.pressed(i, mood))).map(|a| a.id).collect()
     })
 }
-
-/* ---------------- command palette ---------------- */
 
 #[derive(Default)]
 pub(super) struct PaletteState {
@@ -239,13 +236,10 @@ struct Hit {
     name: String,
     group: String,
     keys: Option<String>,
-    /// Why it can't be used right now.
     blocked: Option<&'static str>,
     score: i32,
 }
 
-/// How well `query` matches, or `None`. Every word has to appear somewhere; hits in the name, at
-/// its start and at word starts count more. Initials work too ("fv" finds "Flip vertically").
 fn score(query: &str, name: &str, also: &str) -> Option<i32> {
     let name = name.to_lowercase();
     let also = also.to_lowercase();
@@ -271,7 +265,6 @@ fn score(query: &str, name: &str, also: &str) -> Option<i32> {
 const LIST_MAX: usize = 40;
 
 impl RefboardApp {
-    /// Why an action can't do anything right now, in words that say what to do about it.
     pub(super) fn blocked(&self, id: &str) -> Option<&'static str> {
         let items = &self.active_board().items;
         let n = self.selected.len();
@@ -296,6 +289,7 @@ impl RefboardApp {
             a if a.starts_with("arr_") => why(items.is_empty(), "This board is empty"),
             "sec_next" | "sec_prev" => why(!items.iter().any(|i| i.r#type == "section"), "No sections on this board"),
             "next_board" | "prev_board" => why(self.state.boards.len() < 2, "There is only one board"),
+            "global_keys" => why(!cfg!(target_os = "windows"), "Only on Windows"),
             "delete_board" => why(self.state.boards.len() < 2, "The last board can't be deleted"),
             _ => None,
         }
@@ -324,7 +318,6 @@ impl RefboardApp {
         };
         let others = || self.state.boards.iter().filter(|b| b.id != self.state.active_board_id);
         if q.is_empty() {
-            // Recently used, then what suits the moment, then everything else that can be used.
             let mut out: Vec<Hit> = self.flow.recent.iter().map(|id| act(action(id), "Recent", 0)).collect();
             let suggested: &[&str] = if !self.selected.is_empty() {
                 &["dup", "crop", "palette_of", "front", "group", "lock"]
@@ -336,7 +329,7 @@ impl RefboardApp {
             let fresh = |id: &str, out: &[Hit]| !out.iter().any(|h| matches!(&h.target, Target::Act(a) if *a == id));
             for id in suggested {
                 if fresh(id, &out) && self.blocked(id).is_none() {
-                    out.push(act(action(id), "Suggested", 0));
+                    out.push(act(action(id), "", 0));
                 }
             }
             out.extend(others().take(5).map(|b| board(b, 0)));
@@ -402,13 +395,11 @@ impl RefboardApp {
         out
     }
 
-    /// Returns false once the palette is done with.
     pub(super) fn draw_palette(&mut self, ctx: &egui::Context, st: &mut PaletteState) -> bool {
         const ROW: f32 = 34.0;
         let sr = ctx.screen_rect();
         let hits = self.hits(&st.query);
         let last = hits.len().saturating_sub(1);
-        // Taken before the text field sees them, or they would move its cursor.
         let (up, down, enter) = ctx.input_mut(|i| {
             let m = egui::Modifiers::NONE;
             (i.consume_key(m, Key::ArrowUp), i.consume_key(m, Key::ArrowDown), i.consume_key(m, Key::Enter))
@@ -434,7 +425,7 @@ impl RefboardApp {
                 egui::TextEdit::singleline(&mut st.query)
                     .id(Id::new("palette_query"))
                     .frame(false)
-                    .hint_text(egui::RichText::new("Search actions, boards, notes and images").color(th().text_muted))
+                    .hint_text(egui::RichText::new(if bar.width() < 380.0 { "Search everything" } else { "Search actions, boards, notes and images" }).color(th().text_muted))
                     .font(FontId::proportional(15.0))
                     .text_color(th().text)
                     .desired_width(f32::INFINITY),
@@ -459,7 +450,6 @@ impl RefboardApp {
                 let w = ui.available_width();
                 let (list, _) = ui.allocate_exact_size(vec2(w, ROW * hits.len() as f32), Sense::hover());
                 let row = |i: f32| Rect::from_min_size(pos2(list.left(), list.top() + i * ROW), vec2(w, ROW)).shrink2(vec2(2.0, 1.0));
-                // The highlight glides to the current row.
                 let at = if first { st.at as f32 } else { spring(ui.ctx(), Id::new("palette_slide"), st.at as f32) };
                 let p = ui.painter().clone();
                 p.rect_filled(row(at.clamp(0.0, last as f32)), R_SM, th().accent.gamma_multiply(0.24));
@@ -499,7 +489,6 @@ impl RefboardApp {
                 self.flow.recent.retain(|r| *r != id);
                 self.flow.recent.insert(0, id);
                 self.flow.recent.truncate(3);
-                // Tools are drawn with the moodboard's rail, so bring it along.
                 if id.starts_with("t_") && !matches!(id, "t_select" | "t_pan") {
                     self.workspace = Workspace::Moodboard;
                 }
@@ -514,20 +503,17 @@ impl RefboardApp {
         }
     }
 
-    /* ---------------- shortcuts sheet ---------------- */
-
     pub(super) fn draw_shortcuts(&mut self, ctx: &egui::Context) -> bool {
         const COL: f32 = 226.0;
         const GAP: f32 = 30.0;
         let sr = ctx.screen_rect();
         let width = (sr.width() - 20.0).min(COL * 3.0 + GAP * 2.0 + 46.0);
         let mut close = false;
-        let dismissed = self.overlay(ctx, "shortcuts", width, None, true, 18, |_, ui, _| {
+        let dismissed = self.overlay(ctx, "shortcuts", width, None, true, 18, |app, ui, _| {
             close = overlay_title(ui, "Keyboard shortcuts", "Plain letters work whenever you're not typing.");
             let w = ui.available_width() - 8.0;
             let cols = (((w + GAP) / (COL + GAP)).floor() as usize).clamp(1, 3);
             let cw = (w - GAP * (cols - 1) as f32) / cols as f32;
-            // Groups go to whichever column is shortest so far.
             let mut groups: Vec<(&str, Vec<(String, String)>)> = Vec::new();
             for g in [ADD, TOOL, EDIT, IMG, ARR, VIEW, BOARD, WIN, APP] {
                 let rows: Vec<_> = ACTIONS
@@ -538,6 +524,10 @@ impl RefboardApp {
                 if !rows.is_empty() {
                     groups.push((g, rows));
                 }
+            }
+            let anywhere = app.global_key_rows();
+            if !anywhere.is_empty() {
+                groups.push(("In any program", anywhere));
             }
             groups.push(("Mouse", MOUSE.iter().map(|m| (m.0.into(), m.1.into())).collect()));
             const ROW: f32 = 21.5;

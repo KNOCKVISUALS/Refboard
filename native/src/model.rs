@@ -50,7 +50,7 @@ fn default_version() -> u32 {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     #[serde(default = "default_grid")]
-    pub grid_mode: String, // "none" | "dots" | "lines"
+    pub grid_mode: String,
     #[serde(default = "default_true")]
     pub snap_enabled: bool,
     #[serde(default = "default_true")]
@@ -67,15 +67,26 @@ pub struct Settings {
     pub theme: String,
     #[serde(default = "default_true")]
     pub auto_update: bool,
-    /// How much moves: "full" | "subtle" | "off".
     #[serde(default = "default_motion")]
     pub motion: String,
-    /// The welcome has been seen or skipped.
     #[serde(default)]
     pub welcomed: bool,
-    /// Frame rate at the bottom left.
     #[serde(default)]
     pub show_fps: bool,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub tray_told: bool,
+    #[serde(default = "default_true")]
+    pub global_keys: bool,
+    #[serde(default = "default_key_show")]
+    pub key_show: String,
+    #[serde(default = "default_key_paste")]
+    pub key_paste: String,
+    #[serde(default = "default_key_click_through")]
+    pub key_click_through: String,
+    #[serde(default = "default_key_eyedropper")]
+    pub key_eyedropper: String,
 }
 
 impl Default for Settings {
@@ -93,6 +104,13 @@ impl Default for Settings {
             motion: default_motion(),
             welcomed: false,
             show_fps: false,
+            close_to_tray: true,
+            tray_told: false,
+            global_keys: true,
+            key_show: default_key_show(),
+            key_paste: default_key_paste(),
+            key_click_through: default_key_click_through(),
+            key_eyedropper: default_key_eyedropper(),
         }
     }
 }
@@ -112,7 +130,18 @@ fn default_gap() -> f32 {
 fn default_motion() -> String {
     "full".into()
 }
-/// For settings saved before there was a choice; new ones start on the "refboard" theme.
+fn default_key_show() -> String {
+    "Ctrl+Shift+F7".into()
+}
+fn default_key_paste() -> String {
+    "Ctrl+Shift+F6".into()
+}
+fn default_key_click_through() -> String {
+    "Ctrl+Shift+F8".into()
+}
+fn default_key_eyedropper() -> String {
+    "Ctrl+Shift+F9".into()
+}
 fn default_theme() -> String {
     "studio".into()
 }
@@ -213,7 +242,6 @@ pub struct Board {
     pub color: String,
     #[serde(default = "default_bg")]
     pub background: String,
-    /// Value check: show the whole board desaturated.
     #[serde(default)]
     pub grayscale: bool,
     #[serde(default)]
@@ -240,7 +268,7 @@ fn default_bg() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct BoardItem {
     pub id: String,
-    pub r#type: String, // image|section|heading|text|sticky|swatch|palette|link|separator|shape|arrow
+    pub r#type: String,
     #[serde(default)]
     pub x: f32,
     #[serde(default)]
@@ -257,14 +285,12 @@ pub struct BoardItem {
     pub locked: bool,
     #[serde(default)]
     pub group_id: Option<String>,
-    // Image
     #[serde(default)]
     pub asset_id: Option<String>,
     #[serde(default)]
-    pub fit: Option<String>, // "contain" | "cover"
+    pub fit: Option<String>,
     #[serde(default)]
     pub caption: Option<String>,
-    /// Non-destructive crop: [left, top, right, bottom] as fractions of the source image.
     #[serde(default)]
     pub crop: Option<[f32; 4]>,
     #[serde(default)]
@@ -273,7 +299,6 @@ pub struct BoardItem {
     pub flip_v: bool,
     #[serde(default)]
     pub grayscale: bool,
-    // Text / Heading / Sticky / Section / Link
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
@@ -282,8 +307,6 @@ pub struct BoardItem {
     pub label: Option<String>,
     #[serde(default)]
     pub font_size: Option<f32>,
-    /// How much larger than usual a note or swatch was made, so that it read well at the zoom
-    /// it was placed at. Items from before 3.6 have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
     #[serde(default)]
@@ -302,27 +325,22 @@ pub struct BoardItem {
     pub is_heading: bool,
     #[serde(default)]
     pub bullet_list: bool,
-    /// Text box as wide as its longest line; otherwise text wraps at `w`.
     #[serde(default)]
     pub auto_width: bool,
-    /// Height a sticky note returns to when its text gets shorter.
     #[serde(default)]
     pub min_h: Option<f32>,
-    // Sticky
     #[serde(default)]
     pub tone: Option<String>,
     #[serde(default)]
     pub bg: Option<String>,
     #[serde(default)]
     pub fg: Option<String>,
-    // Swatch / Palette
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     pub hex: Option<String>,
     #[serde(default)]
     pub colors: Option<Vec<String>>,
-    // Section / Shape
     #[serde(default)]
     pub border_color: Option<String>,
     #[serde(default)]
@@ -334,10 +352,9 @@ pub struct BoardItem {
     #[serde(default)]
     pub stroke_width: Option<f32>,
     #[serde(default)]
-    pub shape_kind: Option<String>, // "rect" | "circle"
+    pub shape_kind: Option<String>,
     #[serde(default)]
     pub radius: Option<f32>,
-    // Separator / Arrow endpoints normalized [0..1]
     #[serde(default)]
     pub x1: Option<f32>,
     #[serde(default)]
@@ -348,7 +365,6 @@ pub struct BoardItem {
     pub y2: Option<f32>,
     #[serde(default)]
     pub thickness: Option<f32>,
-    // FigJam connector anchors
     #[serde(default)]
     pub start_item_id: Option<String>,
     #[serde(default)]
@@ -358,8 +374,7 @@ pub struct BoardItem {
     #[serde(default)]
     pub end_side: Option<u8>,
     #[serde(default)]
-    pub connector_style: Option<String>, // "elbow" | "curved" | "straight"
-    // Link
+    pub connector_style: Option<String>,
     #[serde(default)]
     pub source_url: Option<String>,
 }
@@ -437,9 +452,9 @@ impl BoardItem {
 #[derive(Clone, Debug)]
 pub struct UndoSnapshot {
     pub board_id: String,
-    /// Shared with neighbouring snapshots wherever an item did not change between them.
     pub items: Vec<Arc<BoardItem>>,
     pub background: String,
+    pub also: Option<Box<UndoSnapshot>>,
 }
 
 impl UndoSnapshot {
@@ -456,7 +471,7 @@ impl UndoSnapshot {
                 _ => Arc::new(i.clone()),
             })
             .collect();
-        Self { board_id: board.id.clone(), items, background: board.background.clone() }
+        Self { board_id: board.id.clone(), items, background: board.background.clone(), also: None }
     }
 
     pub fn into_items(self) -> Vec<BoardItem> {
@@ -538,6 +553,10 @@ pub const BOARD_PRESETS: &[(&str, &str, &str)] = &[
 
 pub fn parse_hex(input: &str) -> Option<Color32> {
     let h = input.trim().trim_start_matches('#');
+    // people paste all kinds of stuff in here
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     if h.len() == 3 {
         let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()?;
         let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()?;
@@ -674,5 +693,18 @@ pub fn default_state() -> AppState {
             },
         ],
         v12_clean: true,
+    }
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::parse_hex;
+
+    #[test]
+    fn odd_colour_codes_are_refused_without_a_crash() {
+        for bad in ["\u{e9}a", "\u{e9}\u{e9}\u{e9}", "+12", "+12345", "", "#", "12345g", "\u{20ac}"] {
+            assert!(parse_hex(bad).is_none(), "{bad}");
+        }
+        assert!(parse_hex("#4E8DF5").is_some() && parse_hex("abc").is_some());
     }
 }

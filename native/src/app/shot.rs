@@ -1,22 +1,15 @@
-//! Saving a board as a picture. The items are painted by the same code as on screen, into a layer
-//! of their own, and what comes out is handed to the worker to draw at full resolution.
-
 use super::extras::rotated_size;
 use super::*;
 use crate::picture::{self, Shot};
 
-/// Output pixels for one board unit, as long as the picture stays within its limits.
 const PX_PER_UNIT: f32 = 2.0;
+// bigger than this and some apps wont open it anymore
 const MAX_SIDE: u32 = 8192;
 const MAX_AREA: u64 = 40_000_000;
-/// Free space around the items, in board units, and never less than this many points: titles
-/// above sections and the bends of connectors keep their size at every zoom.
 const MARGIN: f32 = 24.0;
 const MARGIN_PT: f32 = 28.0;
-/// Height of a folded section in points.
 const FOLDED: f32 = 24.0;
 
-/// Items that show, from back to front. What lies in a folded section is hidden, as on screen.
 fn visible(items: &[BoardItem], order: Vec<usize>, only: Option<&[String]>) -> Vec<BoardItem> {
     let folded: Vec<Rect> =
         items.iter().filter(|i| i.r#type == "section" && i.collapsed).map(extras::item_rect).collect();
@@ -29,7 +22,6 @@ fn visible(items: &[BoardItem], order: Vec<usize>, only: Option<&[String]>) -> V
         .collect()
 }
 
-/// What the items cover, in board units, when drawn at `zoom`.
 fn covered(shown: &[BoardItem], all: &[BoardItem], zoom: f32) -> Rect {
     let mut b = Rect::NOTHING;
     for i in shown {
@@ -49,7 +41,6 @@ fn covered(shown: &[BoardItem], all: &[BoardItem], zoom: f32) -> Rect {
     b
 }
 
-/// Zoom, covered area and picture size in pixels, within the limits.
 fn frame(shown: &[BoardItem], all: &[BoardItem], ppp: f32, max_side: u32, max_area: u64) -> Option<(f32, Rect, [u32; 2])> {
     let mut zoom = PX_PER_UNIT / ppp;
     for _ in 0..200 {
@@ -98,8 +89,6 @@ impl RefboardApp {
         self.ctx.request_repaint();
     }
 
-    /// Takes the picture asked for, a frame later: the handwriting of lined notes that were never
-    /// on screen is only there from the next frame on.
     pub(super) fn tick_picture(&mut self, ctx: &egui::Context) {
         let Some((path, wait)) = self.picture_to.take() else { return };
         if wait > 0 {
@@ -118,8 +107,6 @@ impl RefboardApp {
         }
     }
 
-    /// Everything needed to draw the board, or only the items in `only`, away from the screen.
-    /// `None` when nothing would show.
     pub(super) fn shoot(&mut self, ctx: &egui::Context, only: Option<&[String]>, max_side: u32, max_area: u64) -> Option<Shot> {
         let ppp = ctx.pixels_per_point();
         let mut shown = visible(&self.active_board().items, self.paint_order(), only);
@@ -128,7 +115,7 @@ impl RefboardApp {
         let mut files = Vec::new();
         let mut ids = HashMap::new();
         for i in &mut shown {
-            i.locked = false; // No badge in the picture.
+            i.locked = false;
             let Some(a) = i.asset_id.as_deref().filter(|a| i.r#type == "image" && !ids.contains_key(*a)) else { continue };
             if let Some(asset) = self.asset_by_id(a) {
                 ids.insert(a.to_string(), files.len() as u64);
@@ -136,7 +123,6 @@ impl RefboardApp {
             }
         }
 
-        // Look at the board through the picture's frame, without anything that is only on screen.
         let view = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32) / ppp);
         let vp = Viewport { x: -area.left() * zoom, y: -area.top() * zoom, zoom };
         let was = (
@@ -151,7 +137,6 @@ impl RefboardApp {
         let bg_id = self.active_board().background.clone();
         let light = is_light_bg(&bg_id);
         let layer = LayerId::new(Order::Background, Id::new("picture_layer"));
-        // Not `with_clip_rect`, which would cut the picture off at the size of the window.
         let p = Painter::new(ctx.clone(), layer, view);
         for i in &shown {
             self.paint_item(&p, i, light);
@@ -167,7 +152,6 @@ impl RefboardApp {
                 egui::epaint::Primitive::Callback(_) => None,
             })
             .collect();
-        // Last, so that it has every letter the painting asked for.
         let glyphs = ctx.fonts(|f| f.image());
         let font = egui::ColorImage { size: glyphs.size, pixels: glyphs.srgba_pixels(None).collect() };
         Some(Shot { size, ppp, bg: bg_color(&bg_id), gray: self.active_board().grayscale, parts, font, files })
@@ -179,9 +163,8 @@ mod tests {
     use super::super::tests::Rig;
     use super::*;
 
-    const PAD: f32 = 2.0 * MARGIN_PT; // At one pixel per point both sides are this wide together.
+    const PAD: f32 = 2.0 * MARGIN_PT;
 
-    /// Takes a picture inside a frame, as the app does.
     fn shoot(r: &mut Rig, only: Option<&[String]>, side: u32, area: u64) -> Option<Shot> {
         let ctx = r.ctx.clone();
         let mut out = None;
@@ -215,7 +198,6 @@ mod tests {
         [(w * 2.0 + pad).ceil() as u32, (h * 2.0 + pad).ceil() as u32]
     }
 
-    /// Bounds of everything painted, in points.
     fn painted(s: &Shot) -> Rect {
         s.parts.iter().fold(Rect::NOTHING, |b, (_, m)| b.union(m.calc_bounds()))
     }
@@ -299,7 +281,6 @@ mod tests {
         put(&mut r, "shape", 0.0, 0.0, 100.0, 100.0);
         put(&mut r, "shape", 600.0, 400.0, 100.0, 100.0);
         let ids: Vec<String> = r.app.active_board().items.iter().map(|i| i.id.clone()).collect();
-        // Its own box is somewhere else entirely; the ends hang on the shapes.
         let n = put(&mut r, "arrow", 9000.0, 9000.0, 10.0, 10.0);
         let it = &mut r.app.active_board_mut().items[n];
         (it.start_item_id, it.start_side) = (Some(ids[0].clone()), Some(1));

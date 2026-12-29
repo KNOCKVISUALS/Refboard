@@ -1,16 +1,9 @@
-//! How things move on the canvas: items arriving, leaving, turning and being carried, and the
-//! Motion setting everything animated follows.
-//!
-//! All of it is view-only. The board holds the final state from the first moment, so saving and
-//! undo never see anything in between.
-
 use super::*;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Level {
     Off,
-    /// Short fades; nothing bends or bounces.
     Subtle,
     Full,
 }
@@ -21,31 +14,29 @@ pub(super) fn level() -> Level {
     LEVEL.get()
 }
 
-/// Length of a transition: as given, or no time at all when motion is off.
 pub(super) fn secs(t: f32) -> f32 {
     if level() == Level::Off { 0.0 } else { t }
 }
 
-const ENTER: f32 = 0.36;
+const ENTER: f32 = 0.30;
+const APART: f64 = 0.022;
 const SLIDE: f32 = 0.20;
 const TURN: f32 = 0.32;
 const FLIP: f32 = 0.26;
 const DRAIN: f32 = 0.32;
 const SETTLE: f32 = 0.24;
 const BOARD: f32 = 0.22;
+const PICK: f32 = 0.13;
 const LEAVE: f32 = 0.17;
 const PEEL_OFF: f32 = 0.46;
-/// More items than this change at once without individual animation.
+// past this many items skip the fancy stuff
 const MANY: usize = 80;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Move {
     Enter,
-    /// From this far away, in board units.
     Slide(Vec2),
-    /// From this rotation.
     Turn(f32),
-    /// Across or down, from this rotation.
     Flip(bool, f32),
     Gray(bool),
     Settle,
@@ -75,15 +66,12 @@ struct Exit {
 
 #[derive(Default)]
 pub(super) struct Stage {
-    /// Item -> what it is doing and since when.
     acts: HashMap<String, (Move, f64)>,
     exits: Vec<Exit>,
-    /// Shadow under carried items, 0..1.
     lifted: Vec<(String, f32)>,
-    /// The board just opened, sliding in from this side.
     board: Option<(f32, f64)>,
-    /// Value check being switched on or off.
     value: Option<(bool, f64)>,
+    picked: HashMap<String, (bool, f64)>,
     windows_animates: Option<bool>,
 }
 
@@ -92,12 +80,10 @@ impl Stage {
         *self = Self { windows_animates: self.windows_animates, ..Default::default() };
     }
 
-    /// Drawn away from its real place, so its outline has to wait.
     pub(super) fn moving(&self, id: &str) -> bool {
         self.acts.get(id).is_some_and(|a| a.0.reshapes() || a.0 == Move::Enter)
     }
 
-    /// Something is still on its way off the board.
     pub(super) fn leaving(&self) -> bool {
         !self.exits.is_empty()
     }
@@ -108,7 +94,6 @@ impl Stage {
     }
 }
 
-/// Dying swing around zero: 1 at the start, exactly 0 at the end.
 fn swing(t: f32, total: f32, damp: f32, speed: f32) -> f32 {
     (-damp * t).exp() * (speed * t).cos() * (1.0 - t / total).clamp(0.0, 1.0)
 }
@@ -118,7 +103,6 @@ impl RefboardApp {
         self.ctx.input(|i| i.time)
     }
 
-    /// Follow the Motion setting and Windows' own "Animation effects" switch. Once per frame.
     pub(super) fn tick_motion(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
         if self.stage.windows_animates.is_none() || focused {
@@ -137,7 +121,6 @@ impl RefboardApp {
         LEVEL.set(now);
     }
 
-    /// Full, Subtle, Off and round again.
     pub(super) fn next_motion(&mut self) {
         let (id, name) = match self.state.settings.motion.as_str() {
             "subtle" => ("off", "Motion is off"),
@@ -149,7 +132,6 @@ impl RefboardApp {
         self.show_toast(name, false);
     }
 
-    /// Windows asks for less movement than the setting would give.
     pub(super) fn motion_held_back(&self) -> bool {
         self.stage.windows_animates == Some(false) && self.state.settings.motion == "full"
     }
@@ -163,27 +145,50 @@ impl RefboardApp {
         self.ctx.request_repaint();
     }
 
-    /// New on the board: notes are stuck on, everything else springs into place.
+    fn mark_picked(&mut self, now: f64) {
+        let mut old = std::mem::take(&mut self.stage.picked);
+        if level() == Level::Off {
+            return;
+        }
+        let hovered = self.hovered_id.iter().filter(|h| !self.selected.contains(h)).map(|h| (h, false));
+        let marks = self.selected.iter().take(MANY).map(|s| (s, true)).chain(hovered);
+        self.stage.picked = marks
+            .map(|(id, on)| match old.remove(id) {
+                Some(was) if was.0 == on => (id.clone(), was),
+                _ => (id.clone(), (on, now)),
+            })
+            .collect();
+        if self.stage.picked.values().any(|p| ((now - p.1) as f32) < PICK) {
+            self.ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn picked_for(&self, id: &str) -> f32 {
+        let since = self.stage.picked.get(id).map_or(f64::MIN, |p| p.1);
+        egui::emath::easing::cubic_out(((self.time() - since) as f32 / PICK).clamp(0.0, 1.0))
+    }
+
     pub(super) fn show_arrival(&mut self, ids: &[String]) {
-        for id in ids.iter().take(MANY) {
+        for (n, id) in ids.iter().take(MANY).enumerate() {
             self.stage.exits.retain(|e| &e.item.id != id);
             let note = self.active_board().items.iter().any(|i| &i.id == id && is_sticky(i));
             if note && level() == Level::Full {
                 self.stick_note(id);
             } else {
                 self.act(id, Move::Enter);
+                if let Some(a) = self.stage.acts.get_mut(id).filter(|_| level() == Level::Full) {
+                    a.1 += n.min(12) as f64 * APART;
+                }
             }
         }
     }
 
-    /// Copies slide out from under their originals.
     pub(super) fn show_copies(&mut self, ids: &[String], from: Vec2) {
         for id in ids.iter().take(MANY) {
             self.act(id, Move::Slide(from));
         }
     }
 
-    /// Call before `ids` are taken off the board.
     pub(super) fn show_removal(&mut self, ids: &[String]) {
         let items = &self.active_board().items;
         let gone: Vec<BoardItem> = items.iter().filter(|i| ids.contains(&i.id)).map(|i| detached(i, items)).collect();
@@ -204,7 +209,6 @@ impl RefboardApp {
         self.ctx.request_repaint();
     }
 
-    /// A note got another colour: the old sheet comes off and shows the new one below.
     pub(super) fn show_recolor(&mut self, old: BoardItem) {
         if level() == Level::Full {
             self.leave(vec![old]);
@@ -217,7 +221,6 @@ impl RefboardApp {
         }
     }
 
-    /// `ids` have just been mirrored, which also mirrored their tilt.
     pub(super) fn show_flip(&mut self, ids: &[String], horizontal: bool) {
         for id in ids.iter().take(MANY) {
             if let Some(r) = self.active_board().items.iter().find(|i| &i.id == id).map(|i| i.rotation) {
@@ -239,7 +242,6 @@ impl RefboardApp {
         }
     }
 
-    /// `side` is where the new board lies in the list: after (1) or before (-1) the last one.
     pub(super) fn show_board(&mut self, side: f32) {
         self.stage.clear();
         self.peels.clear();
@@ -248,7 +250,6 @@ impl RefboardApp {
         }
     }
 
-    /// After undo or redo: whatever changed travels from where it was.
     pub(super) fn show_restored(&mut self, redo: bool) {
         if level() == Level::Off {
             return;
@@ -291,7 +292,6 @@ impl RefboardApp {
         self.leave(gone);
     }
 
-    /// `before` have been moved: let them slide there from where they were.
     pub(super) fn finish_moves(&mut self, before: &[BoardItem]) {
         for o in before.iter().take(MANY) {
             let to = self.active_board().items.iter().find(|i| i.id == o.id).map(|i| vec2(o.x - i.x, o.y - i.y));
@@ -307,14 +307,10 @@ impl RefboardApp {
         }
     }
 
-    /* ---------------- painting ---------------- */
-
-    /// Swap in the in-between shapes for painting, on top of what [`Self::glide_begin`] did.
-    /// `glide_end` must get the result back.
     pub(super) fn stage_begin(&mut self, ctx: &egui::Context, real: Option<Vec<BoardItem>>) -> Option<Vec<BoardItem>> {
         let now = self.time();
+        self.mark_picked(now);
         self.stage.acts.retain(|_, (m, since)| ((now - *since) as f32) < m.time());
-        // Whatever the pointer has hold of is shown where it really is.
         let held: Vec<&str> = match &self.interaction {
             Some(Interaction::Drag { moved: true, items, .. }) => items.iter().map(|d| d.id.as_str()).collect(),
             Some(Interaction::Resize { item_id, .. } | Interaction::Rotate { item_id, .. } | Interaction::ConnectorEnd { item_id, .. }) => {
@@ -360,7 +356,6 @@ impl RefboardApp {
         Some(real)
     }
 
-    /// Paint an item with whatever it is going through.
     pub(super) fn paint_staged(&self, p: &Painter, item: &BoardItem, light: bool) {
         if let Some((_, t)) = self.stage.lifted.iter().find(|l| l.0 == item.id) {
             self.paint_lift_shadow(p, item, *t);
@@ -370,13 +365,15 @@ impl RefboardApp {
             return;
         };
         let t = (self.time() - since) as f32;
+        if t < 0.0 {
+            return;
+        }
         match *m {
             Move::Enter if level() == Level::Subtle => {
                 self.paint_scaled(p, item, light, 1.0, (t / 0.16).min(1.0));
             }
-            Move::Enter => self.paint_scaled(p, item, light, 1.0 - 0.2 * swing(t, ENTER, 13.0, 17.0), (t / 0.09).min(1.0)),
+            Move::Enter => self.paint_scaled(p, item, light, 1.0 - 0.07 * (1.0 - (t / ENTER).min(1.0)).powi(4), (t / 0.12).min(1.0)),
             Move::Settle => {
-                // A short press into the board, then back.
                 let k = (t / SETTLE * std::f32::consts::PI).sin() * (1.0 - t / SETTLE);
                 self.paint_scaled(p, item, light, 1.0 - 0.022 * k, 1.0);
             }
@@ -423,7 +420,6 @@ impl RefboardApp {
         }
     }
 
-    /// Items that are already gone from the board, on their way out.
     pub(super) fn paint_exits(&mut self, p: &Painter, light: bool) {
         if self.stage.exits.is_empty() {
             return;
@@ -445,7 +441,6 @@ impl RefboardApp {
         }
     }
 
-    /// Sideways offset and opacity of a board that has just been opened.
     pub(super) fn board_entrance(&mut self, ctx: &egui::Context) -> (f32, f32) {
         let Some((side, since)) = self.stage.board else { return (0.0, 1.0) };
         let t = (self.time() - since) as f32 / BOARD;
@@ -458,7 +453,6 @@ impl RefboardApp {
         (if level() == Level::Full { side * 46.0 * (1.0 - e) } else { 0.0 }, e)
     }
 
-    /// Part of the canvas to show without colour, for the value check.
     pub(super) fn gray_area(&mut self, ctx: &egui::Context) -> Option<Rect> {
         let on = self.active_board().grayscale;
         let r = self.canvas_rect;
@@ -475,13 +469,11 @@ impl RefboardApp {
         on.then_some(r)
     }
 
-    /// The whole-canvas pass covers every image, once it covers the whole canvas.
     pub(super) fn board_all_gray(&self) -> bool {
         self.active_board().grayscale && self.stage.value.is_none()
     }
 }
 
-/// A connector keeps its ends when what it was attached to is gone too.
 fn detached(it: &BoardItem, all: &[BoardItem]) -> BoardItem {
     let mut it = it.clone();
     if it.r#type == "arrow" {
@@ -502,9 +494,8 @@ fn reshape(it: &mut BoardItem, m: Move, t: f32) {
             it.x += d.x * left;
             it.y += d.y * left;
         }
-        Move::Turn(from) => it.rotation += normalize_angle(from - it.rotation) * swing(t, TURN, 11.0, 12.0),
+        Move::Turn(from) => it.rotation += normalize_angle(from - it.rotation) * swing(t, TURN, 10.0, 8.0),
         Move::Flip(h, from) => {
-            // Edge-on half way, where the picture changes over.
             let k = (egui::emath::easing::cubic_in_out((t / FLIP).clamp(0.0, 1.0)) * std::f32::consts::PI).cos();
             if k > 0.0 {
                 it.rotation = from;
@@ -528,12 +519,11 @@ mod tests {
     use super::super::tests::Rig;
     use super::*;
 
-    /// A board with a picture, a note and a swatch, all selected, at this Motion setting.
     fn rig(motion: &str) -> Rig {
         let mut r = Rig::new();
         r.app.state.settings.motion = motion.into();
         r.app.stage.windows_animates = Some(true);
-        r.app.state.settings.pin_topbar = true; // Its hiding is timed on the real clock.
+        r.app.state.settings.pin_topbar = true;
         let mut items = vec![
             BoardItem::new("image", 0.0, 0.0, 200.0, 150.0),
             BoardItem::new("sticky", 240.0, 0.0, 200.0, 200.0),
@@ -576,7 +566,7 @@ mod tests {
                 r.frame_after(0.016, vec![]);
             }
             assert!(still(&r), "{act}");
-            r.app.toast = None; // Toasts run on real time.
+            r.app.toast = None;
             r.frame(vec![]);
             r.frame(vec![]);
             assert!(r.sleep() >= Duration::from_millis(400), "{act} {:?}", r.sleep());
@@ -592,7 +582,6 @@ mod tests {
             r.app.run_actions(&ctx, [act]);
             let after = r.app.active_board().items.clone();
             assert!(before != after, "{act}");
-            // Undo and redo right in the middle of the animation.
             for (step, want) in [("", &after), ("undo", &before), ("redo", &after), ("undo", &before)] {
                 if !step.is_empty() {
                     r.app.run_actions(&ctx, [step]);
@@ -605,7 +594,6 @@ mod tests {
         }
     }
 
-    /// Frame cost on a big board: cargo test --release frame_cost -- --ignored --nocapture
     #[test]
     #[ignore]
     fn frame_cost() {

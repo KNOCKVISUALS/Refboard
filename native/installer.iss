@@ -1,5 +1,5 @@
 #define AppId "8E7C4B2A-3D91-4F6B-9A12-5C3E8D4F1A01"
-#define AppVersion "3.6.0"
+#define AppVersion "3.7.0"
 #define AppExe "refboard-native.exe"
 
 [Setup]
@@ -12,7 +12,6 @@ DefaultGroupName=Refboard
 OutputDir=..\dist-installer
 OutputBaseFilename=Refboard-Setup-{#AppVersion}
 SetupIconFile=assets\icon.ico
-; Drawn from the geometry in src/brand.rs: cargo test --release brand_assets -- --ignored
 WizardImageFile=assets\wizard.png
 WizardSmallImageFile=assets\wizard-small.png
 WizardImageBackColor=#1c1d21
@@ -40,14 +39,12 @@ Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription
 Source: "target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
-; An update leaves the existing shortcuts alone, including ones the user deleted or moved.
 [Icons]
 Name: "{group}\Refboard"; Filename: "{app}\{#AppExe}"; Check: not IsUpdate
 Name: "{autodesktop}\Refboard"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsUpdate
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch Refboard"; Flags: nowait postinstall skipifsilent
-; The in-app updater runs this setup silently and asks for the new version to be started again.
 Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WantsRelaunch
 
 [Code]

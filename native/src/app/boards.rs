@@ -1,15 +1,11 @@
-//! The board overview, and creating, copying and deleting boards.
-
 use super::*;
 use super::flow::{count, layout_picker, ToastUndo};
 use crate::storage::TexJob;
 
-/// Longest edge of a picture in a board preview. 96 px costs at most 37 KB each.
 const MINI_EDGE: u32 = 96;
 const MINI_PER_BOARD: usize = 12;
 const MINI_TOTAL: usize = 96;
 
-/// Tiny pictures for the overview; they are dropped when it closes.
 #[derive(Default)]
 pub(super) struct Previews {
     tex: HashMap<String, TextureHandle>,
@@ -17,7 +13,6 @@ pub(super) struct Previews {
 }
 
 impl Previews {
-    /// Keep a loaded picture if the overview asked for it.
     pub(super) fn take(&mut self, ctx: &egui::Context, asset_id: &str, image: &egui::ColorImage) {
         if self.waiting.remove(asset_id) {
             let img = shrunk(image, MINI_EDGE as usize);
@@ -26,7 +21,6 @@ impl Previews {
     }
 }
 
-/// Averages blocks of pixels, so the longest edge is at most `edge`.
 fn shrunk(src: &egui::ColorImage, edge: usize) -> egui::ColorImage {
     let [w, h] = src.size;
     let k = w.max(h).div_ceil(edge).max(1);
@@ -50,14 +44,12 @@ fn shrunk(src: &egui::ColorImage, edge: usize) -> egui::ColorImage {
     out
 }
 
-/// What to show for a picture in a preview.
 #[derive(Clone)]
 pub(super) enum Mini {
     Tex(egui::TextureId, Vec2),
     Flat(Color32),
 }
 
-/// A board drawn small: real shapes and colours, pictures where there are any.
 pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool, pic: impl Fn(&BoardItem) -> Option<Mini>) {
     let Some(b) = RefboardApp::bounds_of_items(items) else { return };
     let k = (r.width() / b.width().max(1.0)).min(r.height() / b.height().max(1.0)).min(0.5);
@@ -66,7 +58,6 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
     let mut order: Vec<&BoardItem> = items.iter().collect();
     order.sort_by_key(|i| (i.r#type != "section", i.z));
     let faint = |a: u8| if light { Color32::from_black_alpha(a) } else { Color32::from_white_alpha(a) };
-    // Radii of the board, scaled along.
     let round = |i: &BoardItem, usual: f32| i.radius.map_or(usual, |r| r.max(0.0) * k);
     for it in order {
         let q = Rect::from_min_max(at(it.x, it.y), at(it.x + it.w, it.y + it.h));
@@ -76,7 +67,6 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
                 Some(Mini::Tex(id, size)) => {
                     let [l, t, rr, bb] = crate::crop::sane(it.crop);
                     let mut uv = Rect::from_min_max(pos2(l, t), pos2(rr, bb));
-                    // Fit the picture's own shape inside the item, as the board does.
                     let own = vec2(size.x * uv.width(), size.y * uv.height());
                     let s = (q.width() / own.x.max(1.0)).min(q.height() / own.y.max(1.0));
                     let q = if it.fit.as_deref() == Some("cover") { q } else { Rect::from_center_size(q.center(), own * s) };
@@ -115,7 +105,6 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
                 }
             }
             "heading" | "text" => {
-                // Lines of type as bars, about as long as the words are.
                 let fs = base_font(it) * k;
                 let chars = it.text.as_deref().unwrap_or("").chars().count() as f32;
                 let rows = (q.height() / (fs * 1.35).max(1.0)).round().clamp(1.0, 6.0) as usize;
@@ -143,7 +132,6 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
     }
 }
 
-/// "just now", "3 hours ago", "12 days ago"
 fn ago(then: u64, now: u64) -> String {
     let mins = now.saturating_sub(then) / 60_000;
     match mins {
@@ -165,16 +153,15 @@ enum Do {
 }
 
 impl RefboardApp {
-    /// The overview behind Ctrl+B. `renaming` is the board whose name is being typed.
-    /// Returns false when it is done.
     pub(super) fn draw_boards(&mut self, ctx: &egui::Context, renaming: &mut Option<(String, String)>) -> bool {
         const GAP: f32 = 12.0;
         let sr = ctx.screen_rect();
-        let width = (sr.width() - 20.0).min(860.0);
+        // two boards in a huge box look lost
+        let cards = (self.state.boards.len() + 1).clamp(3, 4) as f32;
+        let width = (sr.width() - 20.0).min(cards * 200.0 + 60.0);
         self.request_previews();
         let mut act = None;
         let mut close = false;
-        // Escape while typing a name only leaves the name.
         let was_renaming = renaming.is_some();
         let dismissed = self.overlay(ctx, "boards", width, None, true, 18, |app, ui, _| {
             close = overlay_title(ui, "Boards", &count(app.state.boards.len(), "board"));
@@ -204,9 +191,6 @@ impl RefboardApp {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if ui_pill_btn(ui, "Open board file…", 130.0, false, true).on_hover_text(tip("open", "Open a .refb file as a new board")).clicked() {
                     act = Some(Do::File);
-                }
-                if sr.width() > 560.0 {
-                    ui.label(egui::RichText::new("Click a board to open it.").size(11.5).color(th().text_sec));
                 }
             });
         });
@@ -337,7 +321,6 @@ impl RefboardApp {
         act
     }
 
-    /// Ask for the small pictures the overview still lacks.
     fn request_previews(&mut self) {
         let mut want: Vec<String> = Vec::new();
         for b in self.state.boards.iter().filter(|b| b.id != self.state.active_board_id) {
@@ -363,7 +346,6 @@ impl RefboardApp {
         }
     }
 
-    /// Hand the overview's pictures back once it is closed.
     pub(super) fn drop_previews(&mut self) {
         if !matches!(self.modal, Some(Modal::Boards { .. })) && !self.flow.previews.tex.is_empty() {
             self.flow.previews = Previews::default();
@@ -371,7 +353,6 @@ impl RefboardApp {
         }
     }
 
-    /// Make a board and go to it, optionally filled with a starting layout.
     pub(super) fn create_board(&mut self, name: String, preset: usize, layout: Option<usize>) {
         let (pid, _, col) = BOARD_PRESETS[preset.min(BOARD_PRESETS.len() - 1)];
         let bid = uid("brd");
@@ -423,7 +404,6 @@ impl RefboardApp {
         self.show_toast("Board duplicated. You are on the copy.", false);
     }
 
-    /// An empty board goes at once, one with things on it asks first. Both can be undone.
     pub(super) fn ask_delete_board(&mut self, id: &str) {
         let Some(b) = self.state.boards.iter().find(|b| b.id == id) else { return };
         if b.items.is_empty() {
@@ -448,7 +428,6 @@ impl RefboardApp {
         self.toast_with(format!("Deleted {}", b.name), ToastUndo::Board(at, Box::new(b)));
     }
 
-    /// Next or previous board, around the end.
     pub(super) fn step_board(&mut self, dir: i32) {
         let n = self.state.boards.len();
         let at = self.state.boards.iter().position(|b| b.id == self.state.active_board_id).unwrap_or(0);
@@ -460,7 +439,6 @@ impl RefboardApp {
         }
     }
 
-    /// The body of the New board dialog.
     pub(super) fn new_board_form(ui: &mut egui::Ui, preset: &mut usize, layout: &mut Option<usize>) {
         ui.label(egui::RichText::new("Start with").size(11.5).color(th().text_sec));
         ui.add_space(4.0);

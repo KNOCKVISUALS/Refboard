@@ -1,25 +1,18 @@
-//! Auto-arrange: which items take part, where the block lands, the glide to their new places,
-//! and the arrange buttons.
-
 use super::*;
 use super::motion::{level, Level};
 use super::extras::{item_rect, rotated_size};
 use crate::arrange::{self, BoxIn, Layout};
 
 const GLIDE: f32 = 0.35;
-/// The last item starts this much later than the first.
+// small delay so they dont all move at once
 const GLIDE_STAGGER: f32 = 0.09;
 
-/// View-only animation after an arrange. The board already holds the final positions, so saving
-/// and undo never see anything in between.
 pub(super) struct Glide {
     started: Instant,
     board_id: String,
-    /// Item id -> (old rect, new rect, delay in seconds)
     moves: HashMap<String, (Rect, Rect, f32)>,
 }
 
-/// What is arranged as one piece: a single item, or a whole group.
 struct Unit {
     ids: Vec<String>,
     bounds: Rect,
@@ -50,7 +43,6 @@ fn into_units(items: &[&BoardItem], keep_groups: bool) -> Vec<Unit> {
     units
 }
 
-/// Read notes right after the image they are connected to.
 fn follow_connectors(units: &mut Vec<Unit>, items: &[BoardItem]) {
     let links: Vec<(&str, &str)> = items
         .iter()
@@ -71,7 +63,6 @@ fn follow_connectors(units: &mut Vec<Unit>, items: &[BoardItem]) {
     }
 }
 
-/// Nearest place to `block` that clears every obstacle: where it is, or against one of their sides.
 fn clear_spot(block: Rect, obstacles: &[Rect], gap: f32) -> Pos2 {
     let free = |r: Rect| obstacles.iter().all(|o| !o.expand(gap - 1.0).intersects(r));
     if free(block) {
@@ -99,19 +90,17 @@ fn clear_spot(block: Rect, obstacles: &[Rect], gap: f32) -> Pos2 {
 }
 
 impl RefboardApp {
-    /// The one-click button in the top bar, and Ctrl+P.
     pub(super) fn auto_arrange(&mut self) {
-        self.arrange_with(None);
+        self.last_layout = None;
+        self.arrange_with(None, false);
     }
 
     pub(super) fn arrange_items(&mut self, layout: Layout) {
-        self.arrange_with(Some(layout));
+        self.last_layout = Some(layout);
+        self.arrange_with(Some(layout), false);
     }
 
-    /// Arrange the selection, the contents of the one selected section, or otherwise every loose
-    /// item on the board. Groups move as one piece, connectors follow what they are attached to;
-    /// sections and locked items stay put. `None` picks the best layout by itself.
-    fn arrange_with(&mut self, layout: Option<Layout>) {
+    fn arrange_with(&mut self, layout: Option<Layout>, respace: bool) {
         let items = &self.active_board().items;
         let frozen: HashSet<&str> =
             items.iter().filter(|i| i.locked).filter_map(|i| i.group_id.as_deref()).collect();
@@ -139,7 +128,6 @@ impl RefboardApp {
             .collect();
         let mut units = into_units(&targets, true);
         if units.len() < 2 {
-            // Everything picked is one group: arrange what is in it.
             units = into_units(&targets, false);
         }
         if units.len() < 2 {
@@ -147,7 +135,6 @@ impl RefboardApp {
             return;
         }
 
-        // Reading order, so the sequence you already had survives.
         let centers: Vec<_> =
             units.iter().map(|u| (u.bounds.center().x, u.bounds.center().y, u.bounds.height())).collect();
         let mut slots: Vec<Option<Unit>> = units.into_iter().map(Some).collect();
@@ -172,10 +159,9 @@ impl RefboardApp {
             Some(l) => Some(arrange::arrange(&boxes, l, gap, aspect)),
             None => {
                 let at: Vec<(f32, f32)> = units.iter().map(|u| (u.bounds.left(), u.bounds.top())).collect();
-                arrange::smart(&boxes, &at, gap, aspect)
+                arrange::smart(&boxes, if respace { &[] } else { &at }, gap, aspect)
             }
         };
-        // Already tidy: keep the layout, but it may still have to move clear of something.
         let tidy = placed.is_none();
         let placed = placed.unwrap_or_else(|| {
             let o = bounds.min;
@@ -190,7 +176,6 @@ impl RefboardApp {
 
         let mut origin = if tidy { bounds.min } else { (bounds.center() - size * 0.5).round() };
         const PAD: f32 = 20.0;
-        /// Room for the title inside a section's top edge.
         const HEAD: f32 = 34.0;
         let mut grow = None;
         if let Some(s) = home {
@@ -204,8 +189,6 @@ impl RefboardApp {
                 grow = Some((s.id.clone(), need));
             }
         } else {
-            // Don't land on top of things that are staying where they are. For a selection, things
-            // it already overlapped don't count.
             let obstacles: Vec<Rect> = items
                 .iter()
                 .filter(|i| !matches!(i.r#type.as_str(), "arrow" | "separator"))
@@ -224,7 +207,6 @@ impl RefboardApp {
             return;
         }
 
-        // Item -> (new center, scale)
         let mut moves: HashMap<String, (Pos2, f32)> = HashMap::new();
         let mut rank: HashMap<String, usize> = HashMap::new();
         for (n, (u, p)) in units.iter().zip(&placed).enumerate() {
@@ -240,7 +222,7 @@ impl RefboardApp {
         self.push_undo();
         let mut glide = HashMap::new();
         let now = Instant::now();
-        let shown = self.glide.take(); // Pressed again mid-flight: carry on from what is on screen.
+        let shown = self.glide.take();
         for it in &mut self.active_board_mut().items {
             let Some(&(c, k)) = moves.get(&it.id) else {
                 if let Some((_, r)) = grow.as_ref().filter(|(id, _)| *id == it.id) {
@@ -269,8 +251,6 @@ impl RefboardApp {
         self.show_toast(format!("Arranged {n} items"), false);
     }
 
-    /// Swap in the in-between positions for painting; `glide_end` must get the result back.
-    /// Grabbing something, undoing or switching boards simply shows the real positions again.
     pub(super) fn glide_begin(&mut self, ctx: &egui::Context) -> Option<Vec<BoardItem>> {
         let now = Instant::now();
         let g = self.glide.as_ref()?;
@@ -289,7 +269,7 @@ impl RefboardApp {
             }
         }
         if !any {
-            self.glide = None; // Undone.
+            self.glide = None;
             return None;
         }
         ctx.request_repaint();
@@ -302,7 +282,6 @@ impl RefboardApp {
         }
     }
 
-    /// Row of the four arrange buttons. Returns true when one was used.
     pub(super) fn arrange_buttons(&mut self, ui: &mut egui::Ui) -> bool {
         let mut hit = false;
         ui.horizontal(|ui| {
@@ -322,19 +301,30 @@ impl RefboardApp {
         hit
     }
 
-    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn respace_slider(&mut self, ui: &mut egui::Ui) {
+        if self.gap_slider(ui) {
+            self.arrange_with(self.last_layout, true);
+        }
+    }
+
+    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) -> bool {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Spacing").size(11.0).color(th().text_sec));
-            ui.spacing_mut().slider_width = 90.0;
-            if ui.add(egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0)).changed() {
+            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(60.0);
+            let slider = egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0).fixed_decimals(0);
+            let r = ui.add(slider);
+            if r.changed() {
+                self.gap_changed = true;
                 self.schedule_save();
             }
-        });
+            let typing = ui.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
+            !r.dragged() && !typing && std::mem::take(&mut self.gap_changed)
+        })
+        .inner
     }
 }
 
 impl Glide {
-    /// Where to draw `it`, or `None` if it is not part of this glide or was changed since.
     fn rect_at(&self, it: &BoardItem, now: Instant) -> Option<Rect> {
         let &(from, to, delay) = self.moves.get(&it.id)?;
         if item_rect(it) != to {
@@ -421,7 +411,6 @@ mod tests {
         let apart = item_rect(&r.item(&first)).distance_to_pos(item_rect(&r.item(&note)).center());
         assert!(apart < 900.0, "connected note is {apart} away");
 
-        // Again: nothing moves and no undo step is added.
         let steps = r.app.undo_stack.len();
         for _ in 0..3 {
             r.app.auto_arrange();
@@ -476,7 +465,6 @@ mod tests {
         let s = item_rect(&r.item(&sid));
         assert!(ids.iter().all(|i| s.contains_rect(item_rect(&r.item(i)))));
         assert_eq!(item_rect(&r.item(&other)), o);
-        // One whole group selected: its members get arranged.
         for i in &mut r.app.active_board_mut().items {
             if ids.contains(&i.id) {
                 i.group_id = Some("g".into());
@@ -507,7 +495,6 @@ mod tests {
         r.frame(vec![]);
         assert_eq!(geometry(&r), done);
 
-        // Undo and board switches mid-flight drop it.
         r.app.undo();
         r.frame(vec![]);
         assert!(r.app.glide.is_none());

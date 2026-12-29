@@ -1,13 +1,21 @@
-//! Win32 window integration: true OS-level opacity, click-through, and the global hotkey that
-//! brings the window back from click-through.
-
-/// Global hotkeys tried in order; the first one no other program owns is used.
-/// Only registered while click-through is active.
+#[cfg(not(target_os = "macos"))]
 pub const RELEASE_KEYS: &[(u32, &str)] = &[
     (0x77, "Ctrl+Shift+F8"),
     (0x78, "Ctrl+Shift+F9"),
     (0x7A, "Ctrl+Shift+F11"),
 ];
+#[cfg(target_os = "macos")]
+pub const RELEASE_KEYS: &[(u32, &str)] = &[
+    (0x64, "Cmd+Shift+F8"),
+    (0x65, "Cmd+Shift+F9"),
+    (0x67, "Cmd+Shift+F11"),
+];
+
+pub const WINDOW_RADIUS: u8 = if cfg!(target_os = "macos") { 10 } else { 8 };
+
+pub const fn on_mac(windows: &'static str, mac: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { windows }
+}
 
 #[cfg(target_os = "windows")]
 mod imp {
@@ -60,12 +68,10 @@ mod imp {
         fn GetModuleHandleW(name: *const u16) -> isize;
     }
 
-    /// Goes up whenever any app changes the clipboard.
     pub fn clipboard_seq() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
 
-    /// "Animation effects" in Windows' accessibility settings.
     pub fn animations_enabled() -> bool {
         const GET_CLIENT_AREA_ANIMATION: u32 = 0x1042;
         let mut on = 1;
@@ -86,7 +92,6 @@ mod imp {
         }
     }
 
-    /// Ask Windows 11 to round (or square) the window. False where unsupported (Windows 10).
     pub fn set_rounded_corners(hwnd: isize, round: bool) -> bool {
         const CORNER_PREFERENCE: u32 = 33;
         const BORDER_COLOR: u32 = 34;
@@ -96,14 +101,11 @@ mod imp {
         }
         let pref: u32 = if round { 2 } else { 1 };
         unsafe {
-            // We paint our own themed outline, so the system one would only double it.
             DwmSetWindowAttribute(hwnd, BORDER_COLOR, &COLOR_NONE, 4);
             DwmSetWindowAttribute(hwnd, CORNER_PREFERENCE, &pref, 4) >= 0
         }
     }
 
-    /// Title bar, Alt+Tab and taskbar icons, each at the size drawn for it, from the resources
-    /// that build.rs puts in the executable.
     pub fn set_window_icons(hwnd: isize) {
         const ICON_GROUP: usize = 1;
         const IMAGE_ICON: u32 = 1;
@@ -124,7 +126,6 @@ mod imp {
         }
     }
 
-    /// Returns true when the style word had to be corrected.
     pub fn sync_window_style(hwnd: isize, opacity: f32, click_through: bool) -> bool {
         if hwnd == 0 {
             return false;
@@ -161,7 +162,6 @@ mod imp {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || unsafe {
                 let mut msg = std::mem::zeroed::<Msg>();
-                // Force the thread's message queue into existence before anyone posts to it.
                 PeekMessageW(&mut msg, 0, 0, 0, 0);
                 let found = RELEASE_KEYS
                     .iter()
@@ -196,7 +196,10 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+use crate::mac as imp;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 mod imp {
     pub fn clipboard_seq() -> u32 {
         0
@@ -227,8 +230,6 @@ mod imp {
 }
 
 pub use imp::{animations_enabled, clipboard_seq, set_rounded_corners, set_window_icons, set_window_opacity, ReleaseHotkey};
-/// Re-assert our extended styles. winit rewrites the whole style word whenever it changes a
-/// window flag (pin, maximize), which would silently drop opacity and click-through.
 pub use imp::sync_window_style;
 
 pub fn extract_hwnd(frame: &eframe::Frame) -> isize {
@@ -238,6 +239,15 @@ pub fn extract_hwnd(frame: &eframe::Frame) -> isize {
         if let Ok(wh) = frame.window_handle() {
             if let RawWindowHandle::Win32(h) = wh.as_raw() {
                 return h.hwnd.get();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(wh) = frame.window_handle() {
+            if let RawWindowHandle::AppKit(h) = wh.as_raw() {
+                return h.ns_view.as_ptr() as isize;
             }
         }
     }

@@ -1,5 +1,3 @@
-//! The right-hand inspector panel.
-
 use super::*;
 
 impl RefboardApp {
@@ -16,6 +14,9 @@ impl RefboardApp {
             .constrain(false)
             .show(ctx, |ui| {
                 ui.set_opacity(anim.clamp(0.0, 1.0));
+                if ui.ctx().dragged_id().is_none() && !commands::typing(ui.ctx()) && !ui.input(|i| i.pointer.any_released()) {
+                    self.panel_step = None;
+                }
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 let p = ui.painter().clone();
                 p.rect_filled(rect, 0.0, th().chrome);
@@ -109,7 +110,7 @@ impl RefboardApp {
         field_label(ui, "Arrange");
         ui.add_space(3.0);
         self.arrange_buttons(ui);
-        self.gap_slider(ui);
+        self.respace_slider(ui);
         ui.add_space(8.0);
         inspector_sep(ui);
         section_title(ui, "History");
@@ -119,10 +120,10 @@ impl RefboardApp {
             ui.spacing_mut().item_spacing.x = 6.0;
             let can_u = !self.undo_stack.is_empty();
             let can_r = !self.redo_stack.is_empty();
-            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text("Ctrl+Z").clicked() {
+            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text(on_mac("Ctrl+Z", "Cmd+Z")).clicked() {
                 self.undo();
             }
-            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text("Ctrl+Y").clicked() {
+            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text(on_mac("Ctrl+Y", "Cmd+Y")).clicked() {
                 self.redo();
             }
         });
@@ -145,7 +146,7 @@ impl RefboardApp {
     pub(super) fn draw_multi_inspector(&mut self, ui: &mut egui::Ui) {
         field_label(ui, "Arrange");
         self.arrange_buttons(ui);
-        self.gap_slider(ui);
+        self.respace_slider(ui);
         ui.add_space(6.0);
         if self.active_board().items.iter().any(|i| i.r#type == "image" && self.selected.contains(&i.id)) {
             field_label(ui, "Images");
@@ -211,6 +212,28 @@ impl RefboardApp {
         let Some(item) = self.active_board().items.iter().find(|i| i.id == item_id).cloned() else {
             return;
         };
+        if item.locked {
+            ui.label(egui::RichText::new("Locked. Unlock it to make changes.").size(11.0).color(th().text_sec));
+            ui.add_space(6.0);
+            if let Some(hx) = item.hex.as_deref().filter(|_| item.r#type == "swatch") {
+                if ui_pill_btn(ui, "Copy code", ui.available_width(), false, true).clicked() {
+                    self.copy_text(hx, &format!("Copied {hx}"));
+                }
+                ui.add_space(6.0);
+            }
+            if let Some(u) = item.source_url.as_deref().filter(|_| item.r#type == "link") {
+                if ui_pill_btn(ui, "Open in browser", ui.available_width(), false, true).clicked() {
+                    self.open_link(u);
+                }
+                ui.add_space(6.0);
+            }
+        }
+        ui.add_enabled_ui(!item.locked, |ui| self.item_fields(ui, &item, item_id));
+        inspector_sep(ui);
+        self.item_buttons(ui, Some(item.locked));
+    }
+
+    fn item_fields(&mut self, ui: &mut egui::Ui, item: &BoardItem, item_id: &str) {
         let mut changed_item: Option<BoardItem> = None;
         let mut copy_hex: Option<String> = None;
         let mut extract_for: Option<String> = None;
@@ -240,14 +263,14 @@ impl RefboardApp {
                     let mut adjusted = false;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        adjusted = self.image_edit_buttons(ui, Some(&item));
+                        adjusted = self.image_edit_buttons(ui, Some(item));
                     });
-                    if crate::crop::is_cropped(&item) && ui_pill_btn(ui, "Remove crop", ui.available_width(), false, !item.locked).clicked() {
+                    if crate::crop::is_cropped(item) && ui_pill_btn(ui, "Remove crop", ui.available_width(), false, !item.locked).clicked() {
                         self.reset_crop(&item.id);
                         adjusted = true;
                     }
                     if adjusted {
-                        return; // `item` is a stale copy now; redraw from the updated board.
+                        return;
                     }
                     ui.add_space(6.0);
                     field_label(ui, "Caption");
@@ -395,7 +418,6 @@ impl RefboardApp {
                 changed_item = Some(c);
             }
             ui.add_space(4.0);
-            // Rich text formatting toggles: Bold, Italic, Underline, Strikethrough, Heading, Bullets
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 if ui_icon_btn(ui, Icon::Bold, 13.0, 25.0, item.bold, false, "Bold").clicked() {
@@ -425,7 +447,7 @@ impl RefboardApp {
                     let next_h = !is_h;
                     c.is_heading = next_h;
                     c.r#type = if next_h { "heading" } else { "text" }.into();
-                    c.font_size = Some(text::other_size(&item, next_h));
+                    c.font_size = Some(text::other_size(item, next_h));
                     auto_fit_text_item(&mut c, ui.painter());
                     changed_item = Some(c);
                 }
@@ -512,7 +534,6 @@ impl RefboardApp {
             inspector_sep(ui);
         }
 
-        // Geometry & Rotation
         ui.add_space(4.0);
         section_title(ui, "Position and size");
         ui.add_space(3.0);
@@ -521,7 +542,6 @@ impl RefboardApp {
         let bw = ((ui.available_width() - 6.0) * 0.5).floor();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-            // Numbers sit in the field's own well, without a button around them.
             let w = &mut ui.visuals_mut().widgets;
             w.inactive.weak_bg_fill = Color32::TRANSPARENT;
             w.inactive.bg_stroke = Stroke::NONE;
@@ -534,7 +554,9 @@ impl RefboardApp {
                 geo_changed |= num_box(ui, "W", &mut gw, 20.0..=10000.0, "", bw);
                 geo_changed |= num_box(ui, "H", &mut gh, 12.0..=10000.0, "", bw);
             });
-            geo_changed |= num_box(ui, "Turn", &mut gr, -180.0..=180.0, "°", bw);
+            if item.r#type != "section" {
+                geo_changed |= num_box(ui, "Turn", &mut gr, -180.0..=180.0, "°", bw);
+            }
         });
         if geo_changed {
             let mut c = changed_item.unwrap_or_else(|| item.clone());
@@ -546,7 +568,8 @@ impl RefboardApp {
             changed_item = Some(c);
         }
 
-        if let Some(updated) = changed_item {
+        if let Some(updated) = changed_item.filter(|_| !item.locked) {
+            self.panel_undo(ui.ctx(), item_id);
             if let Some(slot) = self.active_board_mut().items.iter_mut().find(|i| i.id == item_id) {
                 *slot = updated;
                 self.schedule_save();
@@ -564,14 +587,21 @@ impl RefboardApp {
             self.request_shuffle_palette(&aid, pid);
         }
         if let Some(u) = open_url {
-            let _ = open::that(u);
+            self.open_link(&u);
         }
-
-        inspector_sep(ui);
-        self.item_buttons(ui, Some(item.locked));
     }
 
-    /// Duplicate, lock and delete, at the foot of the panel.
+    fn panel_undo(&mut self, ctx: &egui::Context, item_id: &str) {
+        let typing = commands::typing(ctx).then(|| ctx.memory(|m| m.focused())).flatten();
+        let hold = ctx.dragged_id().or(typing).map(|w| (item_id.to_string(), w));
+        let letting_go = ctx.input(|i| i.pointer.any_released()) && self.panel_step.as_ref().is_some_and(|s| s.0 == item_id);
+        if letting_go || (hold.is_some() && hold == self.panel_step) {
+            return;
+        }
+        self.push_undo();
+        self.panel_step = hold;
+    }
+
     fn item_buttons(&mut self, ui: &mut egui::Ui, locked: Option<bool>) {
         let fw = ui.available_width();
         let half = (fw - 6.0) * 0.5;
@@ -611,7 +641,6 @@ fn kind_name(kind: &str) -> &'static str {
     }
 }
 
-/// Text field in the panel's style.
 fn text_box(ui: &mut egui::Ui, value: &mut String, hint: &str, lines: bool) -> egui::Response {
     let e = if lines { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
     ui.add(
@@ -623,14 +652,13 @@ fn text_box(ui: &mut egui::Ui, value: &mut String, hint: &str, lines: bool) -> e
     )
 }
 
-/// A small label with a number to drag or type.
 fn num_box(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, w: f32) -> bool {
     let (r, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     ui.painter().rect_filled(r, R_SM - 1.0, th().well);
     ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(11.0), th().text_sec);
     let x = r.left() + 14.0 + 7.0 * label.chars().count().max(1) as f32;
     let field = Rect::from_min_max(pos2(x, r.top() + 2.0), r.max - vec2(2.0, 2.0));
-    ui.put(field, egui::DragValue::new(v).range(range).speed(1.0).suffix(suffix).max_decimals(0))
+    ui.put(field, egui::DragValue::new(v).range(range).clamp_existing_to_range(false).speed(1.0).suffix(suffix).max_decimals(0))
         .on_hover_text("Drag to change, or click to type")
         .changed()
 }
@@ -643,7 +671,6 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(11.0).color(th().text_sec));
 }
 
-/// Clickable colour chip: grows a little on hover, ringed in the accent when current.
 fn color_chip(ui: &mut egui::Ui, size: Vec2, col: Color32, active: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);

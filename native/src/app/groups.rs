@@ -1,17 +1,11 @@
-//! Groups act as one thing when clicked, and the arrow keys move what is selected.
-
 use super::*;
 
-/// Board units per press, and with Shift.
 const STEP: f32 = 1.0;
-const BIG_STEP: f32 = 10.0;
-/// Screen points the board moves when nothing is selected.
+const BIG_STEP: f32 = 10.0; // with shift held
 const PAN_STEP: f32 = 60.0;
-/// Presses closer together than this are one undo step.
 const SAME_RUN: Duration = Duration::from_millis(800);
 
 impl RefboardApp {
-    /// Grow the selection to every member of the groups in it.
     pub(super) fn whole_groups(&mut self) {
         let items = &self.active_board().items;
         let picked: HashSet<&str> = self.selected.iter().map(String::as_str).collect();
@@ -25,7 +19,6 @@ impl RefboardApp {
         self.selected.extend(more);
     }
 
-    /// Shift+click: add `id` to the selection or take it out, with its whole group unless `one`.
     pub(super) fn toggle_selected(&mut self, id: &str, one: bool) {
         if !self.selected.iter().any(|s| s == id) {
             self.selected.push(id.into());
@@ -41,8 +34,6 @@ impl RefboardApp {
         self.selected.retain(|s| !out.contains(s));
     }
 
-    /// `ids` and what lies inside the sections among them, the way dragging a section takes its
-    /// contents along. Locked sections and locked contents take part only with `locked_too`.
     pub(super) fn with_contents(&self, ids: &[String], locked_too: bool) -> HashSet<String> {
         let mut all: HashSet<String> = ids.iter().cloned().collect();
         let items = &self.active_board().items;
@@ -60,11 +51,9 @@ impl RefboardApp {
         all
     }
 
-    /// Arrow keys: move the selection, or the board when nothing is selected.
     pub(super) fn nudge_keys(&mut self, ctx: &egui::Context) {
         let (by, big, other) = ctx.input(|i| {
             let arrow = |k: &Key| matches!(k, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown);
-            // Anything else that happens in between starts a new undo step.
             let other = i.pointer.any_pressed()
                 || i.events.iter().any(|e| match e {
                     egui::Event::Key { key, pressed, .. } => *pressed && !arrow(key),
@@ -75,7 +64,7 @@ impl RefboardApp {
             if m.ctrl || m.command || m.alt {
                 return (Vec2::ZERO, false, other);
             }
-            let n = |k| i.num_presses(k) as f32; // Counts repeats while a key is held.
+            let n = |k| i.num_presses(k) as f32;
             let by = vec2(n(Key::ArrowRight) - n(Key::ArrowLeft), n(Key::ArrowDown) - n(Key::ArrowUp));
             (by, m.shift, other)
         });
@@ -88,17 +77,15 @@ impl RefboardApp {
         }
         if self.selected.is_empty() {
             let from = self.vp_target.as_ref().unwrap_or(&self.vp);
-            self.vp_target = Some(Viewport { x: from.x - by.x * PAN_STEP, y: from.y - by.y * PAN_STEP, zoom: from.zoom });
-            self.vp_target_speed = 20.0;
+            self.fly_to(Viewport { x: from.x - by.x * PAN_STEP, y: from.y - by.y * PAN_STEP, zoom: from.zoom }, false);
             return;
         }
         let moving = self.with_contents(&self.selected, false);
         if !self.active_board().items.iter().any(|i| moving.contains(&i.id) && !i.locked) {
             return;
         }
-        self.picker = None; // It would stay behind.
+        self.picker = None;
         let now = Instant::now();
-        // An undo fills the redo list, and what follows it is a step of its own.
         let same = self.redo_stack.is_empty()
             && self.nudge.as_ref().is_some_and(|(at, ids)| now.duration_since(*at) < SAME_RUN && *ids == self.selected);
         if !same {
@@ -120,7 +107,6 @@ mod tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton};
 
-    /// Notes at x = 0, 200, 400 and 600, the first two grouped.
     fn board() -> (Rig, Vec<String>) {
         let mut r = Rig::new();
         r.app.state.settings.snap_enabled = false;
@@ -140,7 +126,6 @@ mod tests {
         r.app.world_to_screen(extras::item_rect(&r.item(id)).center())
     }
 
-    /// One frame with keys held down.
     fn held(r: &mut Rig, modifiers: Modifiers, events: Vec<Event>) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
@@ -154,7 +139,6 @@ mod tests {
         let _ = r.ctx.run(input, |ctx| app.ui(ctx));
     }
 
-    /// Press at `from`, release at `to`.
     fn mouse(r: &mut Rig, from: Pos2, to: Pos2, button: PointerButton, modifiers: Modifiers) {
         r.frame(vec![Event::PointerMoved(from)]);
         r.frame(vec![]);
@@ -286,13 +270,11 @@ mod tests {
         assert_eq!((at(&r, 2), at(&r, 3)), ((2.0, -10.0), (200.0, 0.0)));
         assert_eq!(r.app.undo_stack.len(), steps + 1);
 
-        // Nudging straight after an undo is a step of its own.
         r.key(Key::Z, Modifiers::CTRL);
         assert_eq!(at(&r, 2), (0.0, 0.0));
         r.app.selected = vec![id[2].clone(), id[3].clone()];
         r.key(Key::ArrowLeft, Modifiers::NONE);
         assert_eq!((at(&r, 2), r.app.undo_stack.len()), ((-1.0, 0.0), steps + 1));
-        // So is nudging after another action.
         r.key(Key::CloseBracket, Modifiers::NONE);
         r.key(Key::ArrowLeft, Modifiers::NONE);
         assert_eq!(r.app.undo_stack.len(), steps + 3);

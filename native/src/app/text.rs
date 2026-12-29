@@ -1,8 +1,3 @@
-//! Text and sticky-note tools: creating, editing, laying out and painting them.
-//!
-//! Painting and the inline editor share [`text_galley`] and [`place_text`], so text never moves
-//! or changes size when editing starts or ends.
-
 use super::*;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
@@ -12,27 +7,21 @@ const PAD_X: f32 = 6.0;
 const PAD_Y: f32 = 4.0;
 const STICKY_SIDE: f32 = 200.0;
 const STICKY_PAD: f32 = 16.0;
-/// Largest text size of a new note; it shrinks from here to stay inside the paper.
 const STICKY_FONT: f32 = 20.0;
 const STICKY_MIN_FONT: f32 = 10.0;
-/// Notes made before 3.2 have no font size of their own.
+// old notes used this size, dont touch
 const OLD_STICKY_FONT: f32 = 12.5;
-/// Space between a note and the one added beside it.
 const NOTE_GAP: f32 = 24.0;
 const MAX_FONT_PX: f32 = 400.0;
-/// Sizes on screen of new text: easy to read at arm's length, and a heading clearly above it.
 const TEXT_FONT: f32 = 18.0;
 const HEADING_FONT: f32 = 32.0;
-/// A new swatch: enough colour to judge it by, with a label that can be read.
 pub(super) const SWATCH: Vec2 = vec2(144.0, 176.0);
 pub(super) const SWATCH_FONT: f32 = 14.0;
 
-/// Whole sizes, except for tiny ones.
 fn font_step(fs: f32) -> f32 {
     if fs >= 10.0 { fs.round() } else { (fs * 10.0).round() / 10.0 }
 }
 
-/// Text size after switching between text and heading.
 pub(super) fn other_size(item: &BoardItem, heading: bool) -> f32 {
     let k = HEADING_FONT / TEXT_FONT;
     font_step(base_font(item) * if heading { k } else { 1.0 / k })
@@ -42,13 +31,10 @@ fn scale_of(item: &BoardItem) -> f32 {
     item.scale.unwrap_or(1.0)
 }
 
-/// One stretch of inline editing, from the double-click to the click away: a single undo step.
 pub(super) struct EditSession {
     id: String,
     before: UndoSnapshot,
-    /// The item as it was, serialized; tells whether anything changed.
     original: String,
-    /// The item was just made, so the undo step of its creation covers the typing too.
     created: bool,
     first_frame: bool,
 }
@@ -75,7 +61,6 @@ fn label_of(item: &BoardItem) -> Option<&str> {
     item.label.as_deref().filter(|l| !l.trim().is_empty())
 }
 
-/// Left, right, top and bottom padding in board units.
 fn padding(ctx: &egui::Context, item: &BoardItem) -> [f32; 4] {
     if !is_sticky(item) {
         [PAD_X, PAD_X, PAD_Y, PAD_Y]
@@ -107,8 +92,6 @@ pub(super) fn rotate_about(c: Pos2, p: Pos2, rad: f32) -> Pos2 {
     c + vec2(d.x * k - d.y * s, d.x * s + d.y * k)
 }
 
-/// Lay out styled text. Lines are aligned within `box_w`, and the galley starts at x = 0
-/// whatever the alignment, which is what the text editor needs to place its cursor.
 fn text_galley(ctx: &egui::Context, item: &BoardItem, text: &str, fs: f32, box_w: f32, color: Color32) -> Arc<Galley> {
     let line = Stroke::new((fs * 0.07).clamp(1.0, 4.0), color);
     let ruled = lined::is_lined(item);
@@ -142,7 +125,6 @@ fn text_galley(ctx: &egui::Context, item: &BoardItem, text: &str, fs: f32, box_w
             gl.pos += d;
         }
         if let (true, Some(first)) = (ruled, row.glyphs.first()) {
-            // Centre the letters in the ruled line height, as CSS does.
             let up = vec2(0.0, (first.line_height - first.font_height) * 0.5);
             row.visuals.mesh.translate(up);
             row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(up);
@@ -154,13 +136,11 @@ fn text_galley(ctx: &egui::Context, item: &BoardItem, text: &str, fs: f32, box_w
     Arc::new(g)
 }
 
-/// Text size a note uses so that everything fits on `h` units of paper, and the height it needs.
 fn sticky_fit(ctx: &egui::Context, item: &BoardItem, text: &str, h: f32) -> (f32, f32) {
     let [left, right, top, bottom] = padding(ctx, item);
     let max = base_font(item);
     let inner_w = (item.w - left - right).max(8.0);
     if lined::is_lined(item) {
-        // The writing keeps to the rules; the sheet gets longer instead.
         return (max, text_galley(ctx, item, text, max, inner_w, Color32::WHITE).rect.height() + top + bottom);
     }
     let longest = ctx.fonts(|f| {
@@ -181,7 +161,6 @@ fn sticky_fit(ctx: &egui::Context, item: &BoardItem, text: &str, h: f32) -> (f32
     }
 }
 
-/// Where an item's text goes for a given (unrotated) screen rect: origin, box width, font size.
 fn place_text(ctx: &egui::Context, item: &BoardItem, text: &str, rect: Rect, zoom: f32) -> (Pos2, f32, f32) {
     let [left, right, top, _] = padding(ctx, item);
     let fs = if is_sticky(item) { sticky_fit(ctx, item, text, item.h).0 } else { base_font(item) };
@@ -192,7 +171,6 @@ fn place_text(ctx: &egui::Context, item: &BoardItem, text: &str, rect: Rect, zoo
     )
 }
 
-/// Resize an item around the point of its box given as fractions, honouring its rotation.
 fn resize_around(item: &mut BoardItem, w: f32, h: f32, ax: f32, ay: f32) {
     let rad = item.rotation.to_radians();
     let c = pos2(item.x + item.w * 0.5, item.y + item.h * 0.5);
@@ -202,8 +180,6 @@ fn resize_around(item: &mut BoardItem, w: f32, h: f32, ax: f32, ay: f32) {
     (item.x, item.y, item.w, item.h) = (nc.x - w * 0.5, nc.y - h * 0.5, w, h);
 }
 
-/// Make the box match the text: auto-width text gets as wide as its longest line, fixed-width
-/// text only changes height, notes grow once their text cannot shrink any further.
 pub(super) fn fit_text(item: &mut BoardItem, ctx: &egui::Context) {
     let display = format_text_display(item.text.as_deref().unwrap_or(""), item.bullet_list);
     if is_sticky(item) {
@@ -227,8 +203,6 @@ pub(super) fn auto_fit_text_item(item: &mut BoardItem, p: &Painter) {
     fit_text(item, p.ctx());
 }
 
-/// Older versions sized short text to its content without recording it. Such an item keeps
-/// growing with its text; anything that wraps or was stretched keeps its width.
 fn adopt_auto_width(item: &mut BoardItem, ctx: &egui::Context) {
     if !is_textual(item) || item.auto_width {
         return;
@@ -262,8 +236,6 @@ fn strip_bullets(s: &str) -> String {
     s.split('\n').map(|l| l.strip_prefix("• ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
 }
 
-/// Keep bullets in front of the lines while a list is being typed. Deleting into a bullet joins
-/// the line to the one above. `cursor` counts characters; returns the text and the new cursor.
 fn normalize_bullets(s: &str, cursor: usize) -> (String, usize) {
     let (mut out, mut cur, mut start) = (String::new(), cursor as isize, 0usize);
     for (i, line) in s.split('\n').enumerate() {
@@ -334,7 +306,6 @@ fn bold_offset(zoom: f32) -> f32 {
     0.7 * zoom.clamp(0.6, 3.0)
 }
 
-/// Size of a new note in the given colour or style.
 fn note_size(tone: usize) -> Vec2 {
     if STICKY_TONES[tone].0 == lined::TONE { lined::SIZE } else { Vec2::splat(STICKY_SIDE) }
 }
@@ -352,13 +323,10 @@ fn new_note(tone: usize, x: f32, y: f32, w: f32, h: f32, scale: f32) -> BoardIte
 }
 
 impl RefboardApp {
-    /* ---------------- painting ---------------- */
-
     pub(super) fn item_screen_rect(&self, item: &BoardItem) -> Rect {
         Rect::from_min_size(self.world_to_screen(pos2(item.x, item.y)), vec2(item.w, item.h) * self.vp.zoom)
     }
 
-    /// Text, headings and sticky notes.
     pub(super) fn paint_text_item(&self, p: &Painter, item: &BoardItem) {
         if is_sticky(item) {
             if self.paint_peeled(p, item) {
@@ -370,7 +338,6 @@ impl RefboardApp {
         self.paint_writing(p, item);
     }
 
-    /// What a note lying flat casts on the board.
     pub(super) fn paint_note_shadow(&self, p: &Painter, item: &BoardItem) {
         let (rect, rad, zoom) = (self.item_screen_rect(item), item.rotation.to_radians(), self.vp.zoom);
         if lined::is_lined(item) {
@@ -382,7 +349,6 @@ impl RefboardApp {
         }
     }
 
-    /// The bare paper. Its first shape is the whole sheet; peeling relies on that.
     pub(super) fn paint_note_sheet(&self, p: &Painter, item: &BoardItem) {
         let (rect, rad, zoom) = (self.item_screen_rect(item), item.rotation.to_radians(), self.vp.zoom);
         let bg = parse_hex(item.bg.as_deref().unwrap_or("#E6DEC8")).unwrap_or(Color32::LIGHT_YELLOW);
@@ -394,7 +360,6 @@ impl RefboardApp {
         }
     }
 
-    /// Everything written on an item, without its background.
     pub(super) fn paint_writing(&self, p: &Painter, item: &BoardItem) {
         let zoom = self.vp.zoom;
         let rect = self.item_screen_rect(item);
@@ -419,20 +384,19 @@ impl RefboardApp {
         }
         let (at, box_w, fs) = place_text(p.ctx(), item, &display, rect, zoom);
         if fs < 1.5 {
-            return; // Smaller than a pixel or two: nothing readable to draw.
+            return;
         }
         let g = text_galley(p.ctx(), item, &display, fs, box_w, color);
         paint_galley(tp, item, g, at, rect.center(), color, zoom);
     }
 
-    /// The note that follows the pointer while the sticky tool is active.
     pub(super) fn paint_note_ghost(&self, p: &Painter, rect: Rect) {
         let bg = parse_hex(STICKY_TONES[self.sticky_tone].2).unwrap_or(Color32::LIGHT_YELLOW);
         let mut gp = p.clone();
         gp.set_opacity(0.65);
         let zoom = self.vp.zoom * self.reading_scale();
         if STICKY_TONES[self.sticky_tone].0 == lined::TONE {
-            lined::load_font(p.ctx()); // Ready by the time the note is placed.
+            lined::load_font(p.ctx());
             lined::paint_shadow(&gp, rect, zoom, 0.0, 0.0);
             lined::paint_sheet(&gp, rect, zoom, 0.0, bg);
         } else {
@@ -444,10 +408,6 @@ impl RefboardApp {
         Rect::from_center_size(pointer, note_size(self.sticky_tone) * self.reading_scale() * self.vp.zoom)
     }
 
-    /* ---------------- creating ---------------- */
-
-    /// How much larger than its usual size something new has to be to look right at this zoom.
-    /// In steps, so that things placed at much the same zoom come out the same size.
     pub(super) fn reading_scale(&self) -> f32 {
         let z = self.vp.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         2.0_f32.powf((-2.0 * z.log2()).round() / 2.0)
@@ -457,7 +417,6 @@ impl RefboardApp {
         if is_light_bg(&self.active_board().background) { "#1E1E1E" } else { "#ECECEF" }
     }
 
-    /// Drop pasted text onto the board as a note.
     pub(super) fn add_note_with_text(&mut self, text: String, center: (f32, f32)) {
         let k = self.reading_scale();
         let s = note_size(self.sticky_tone) * k;
@@ -480,13 +439,13 @@ impl RefboardApp {
                 let s = SWATCH * k;
                 let mut i = BoardItem::new("swatch", (pt.x - s.x * 0.5).round(), (pt.y - s.y * 0.5).round(), s.x.round(), s.y.round());
                 i.scale = Some(k);
-                i.name = Some("Primary Accent".into());
+                i.name = Some("New colour".into());
                 i.hex = Some("#3892BA".into());
                 i
             }
             Tool::Section => {
                 let mut i = BoardItem::new("section", pt.x - 200.0, pt.y - 140.0, 400.0, 280.0);
-                i.title = Some("New Section".into());
+                i.title = Some("New section".into());
                 i.border_color = Some("#454552".into());
                 i
             }
@@ -524,7 +483,6 @@ impl RefboardApp {
         self.place_new(ctx, tool, item);
     }
 
-    /// Empty text whose first line is centred on the pointer; `width` makes it wrap.
     fn new_text(&self, ctx: &egui::Context, tool: Tool, pt: Pos2, width: Option<f32>) -> BoardItem {
         let heading = tool == Tool::Heading;
         let mut i = BoardItem::new(if heading { "heading" } else { "text" }, pt.x - PAD_X, pt.y, width.unwrap_or(0.0), 0.0);
@@ -592,7 +550,6 @@ impl RefboardApp {
                 } else {
                     i.color = Some("#3892BA".into());
                     i.connector_style = Some("elbow".into());
-                    // Snap start & end to nearest object edge midpoints (FigJam connectors!)
                     let items = &self.active_board().items;
                     let max_d = 32.0 / self.vp.zoom;
                     if let Some((sid, sside, sp)) = nearest_connector_anchor(items, start, max_d, None) {
@@ -634,7 +591,7 @@ impl RefboardApp {
                 match tool {
                     Tool::Section => {
                         let mut s = BoardItem::new("section", x, y, w, h);
-                        s.title = Some("New Section".into());
+                        s.title = Some("New section".into());
                         s.border_color = Some("#454552".into());
                         s
                     }
@@ -650,7 +607,7 @@ impl RefboardApp {
                     Tool::Swatch => {
                         let mut s = BoardItem::new("swatch", x, y, w.max(96.0 * k), h.max(112.0 * k));
                         s.scale = Some(k);
-                        s.name = Some("Primary Accent".into());
+                        s.name = Some("New colour".into());
                         s.hex = Some("#3892BA".into());
                         s
                     }
@@ -661,7 +618,6 @@ impl RefboardApp {
         self.place_new(ctx, tool, item);
     }
 
-    /// A note joined to `target` by a connector.
     pub(super) fn quick_spawn_connected(&mut self, target: &BoardItem, side: u8) {
         let ctx = &self.ctx.clone();
         let (ap, norm) = item_anchor_world(target, side);
@@ -681,12 +637,11 @@ impl RefboardApp {
 
         self.add_item(note, false);
         self.add_item(arrow, false);
-        self.undo_stack.pop(); // One undo removes both.
+        self.undo_stack.pop();
         self.selected = vec![note_id.clone()];
         self.begin_edit(ctx, &note_id, true);
     }
 
-    /// Add a note of the same size and colour next to `from`, and start typing in it.
     pub(super) fn add_adjacent_note(&mut self, ctx: &egui::Context, from: &BoardItem, side: u8) {
         let dir = [vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0)][side as usize % 4];
         let base_h = from.min_h.unwrap_or(from.h);
@@ -710,7 +665,7 @@ impl RefboardApp {
         size = r.size();
         let mut note = new_note(self.sticky_tone, r.left(), r.top(), size.x, size.y, scale_of(from));
         if from.scale.is_some() {
-            note.font_size = from.font_size; // Also when its writing was made larger or smaller.
+            note.font_size = from.font_size;
         }
         note.tone = from.tone.clone();
         note.bg = from.bg.clone();
@@ -721,7 +676,6 @@ impl RefboardApp {
         self.begin_edit(ctx, &id, true);
     }
 
-    /// Screen positions of the four "add a note" buttons around the selected note.
     pub(super) fn note_plus_buttons(&self, pointer: Option<Pos2>) -> Option<(BoardItem, [Pos2; 4])> {
         if self.selected.len() != 1 || self.editing_id.is_some() || self.tool != Tool::Select {
             return None;
@@ -731,7 +685,6 @@ impl RefboardApp {
         if it.rotation.abs() > 0.01 || r.width() < 48.0 || !r.expand(56.0).contains(pointer?) {
             return None;
         }
-        // Outside the ring that starts a rotation.
         let d = 42.0;
         let c = r.center();
         Some((
@@ -739,8 +692,6 @@ impl RefboardApp {
             [pos2(c.x, r.top() - d), pos2(r.right() + d, c.y), pos2(c.x, r.bottom() + d), pos2(r.left() - d, c.y)],
         ))
     }
-
-    /* ---------------- editing ---------------- */
 
     pub(super) fn begin_edit(&mut self, ctx: &egui::Context, id: &str, created: bool) {
         self.finish_edit();
@@ -761,7 +712,6 @@ impl RefboardApp {
         if let Some(slot) = self.active_board_mut().items.iter_mut().find(|i| i.id == id) {
             slot.auto_width = item.auto_width;
         }
-        // Existing text starts selected, so typing replaces it and a click places the cursor.
         let mut st = TextEditState::default();
         let n = self.editing_buf.chars().count();
         st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(if created { n } else { 0 }), CCursor::new(n))));
@@ -775,7 +725,6 @@ impl RefboardApp {
         Id::new(("inline_text", item_id))
     }
 
-    /// Leave the inline editor, keeping what was typed. Text left empty disappears.
     pub(super) fn finish_edit(&mut self) {
         self.editing_id = None;
         self.edit_rect = Rect::NOTHING;
@@ -797,7 +746,6 @@ impl RefboardApp {
             self.active_board_mut().items.remove(pos);
             self.selected.retain(|i| *i != s.id);
             if s.created {
-                // It never really existed, so neither should its undo step.
                 if self.undo_stack.last().is_some_and(|u| u.items.iter().all(|i| i.id != s.id)) {
                     self.undo_stack.pop();
                 }
@@ -818,7 +766,6 @@ impl RefboardApp {
         }
     }
 
-    /// Store the editor's text in the item and refit its box.
     fn sync_edit(&mut self, ctx: &egui::Context, id: &str) {
         let buf = self.editing_buf.clone();
         if let Some(slot) = self.active_board_mut().items.iter_mut().find(|i| i.id == id) {
@@ -833,7 +780,6 @@ impl RefboardApp {
         match (&self.edit, self.editing_id.clone()) {
             (None, None) => return,
             (None, Some(id)) => self.begin_edit(ctx, &id, false),
-            // Something else closed the editor (another tool, a menu command).
             (Some(s), now) if now.as_deref() != Some(s.id.as_str()) => self.finish_edit(),
             _ => {}
         }
@@ -891,7 +837,6 @@ impl RefboardApp {
             return;
         }
 
-        // Editing happens upright; the tilt comes back when the editor closes.
         item.rotation = 0.0;
         let zoom = self.vp.zoom;
         let rect = self.item_screen_rect(&item);
@@ -916,7 +861,6 @@ impl RefboardApp {
             let dx = (box_w - g.rect.width()).min(0.0) * align_factor(&item);
             paint_galley(p, &item, g, at + vec2(dx, 0.0), rect.center(), faint, zoom);
         }
-        // Room for the characters typed this frame, before the box has caught up.
         let w = if item.auto_width { box_w + 6.0 * fs } else { box_w };
         let mut ui = self.editor_ui(ctx, layer, Rect::from_min_size(at, vec2(w, rect.height().max(fs * 2.0))));
         ui.visuals_mut().text_cursor.stroke = Stroke::new((fs * 0.08).clamp(1.5, 4.0), color);
@@ -931,7 +875,6 @@ impl RefboardApp {
             .layouter(&mut layouter)
             .show(&mut ui);
         if item.bold || item.is_heading || item.r#type == "heading" {
-            // Same second pass that makes painted text bold.
             let g = text_galley(ctx, &item, &self.editing_buf, fs, box_w, color);
             p.galley(at + vec2(bold_offset(zoom), 0.0), g, color);
         }
@@ -957,9 +900,6 @@ impl RefboardApp {
         ui
     }
 
-    /* ---------------- styling ---------------- */
-
-    /// Change one text item or note: an undo step of its own, or part of the running edit.
     fn restyle(&mut self, ctx: &egui::Context, id: &str, change: impl FnOnce(&mut BoardItem)) {
         let editing = self.editing_id.as_deref() == Some(id);
         if !editing {
@@ -1018,7 +958,6 @@ impl RefboardApp {
         });
     }
 
-    /// Bold, italic, lists, alignment and size, for text and notes. Works while editing too.
     pub(super) fn text_style_buttons(&mut self, ui: &mut egui::Ui, it: &BoardItem) {
         let is_h = it.is_heading || it.r#type == "heading";
         let align = match it.align.as_deref() {
@@ -1031,11 +970,11 @@ impl RefboardApp {
             ("italic", Icon::Italic, it.italic, "Italic"),
             ("underline", Icon::Underline, it.underline, "Underline"),
             ("strike", Icon::Strikethrough, it.strikethrough, "Strikethrough"),
-            ("heading", Icon::Heading, is_h, "Toggle Heading"),
-            ("bullet", Icon::BulletList, it.bullet_list, "Bulleted List"),
+            ("heading", Icon::Heading, is_h, "Heading"),
+            ("bullet", Icon::BulletList, it.bullet_list, "Bulleted list"),
             ("align", align, false, "Text Alignment (left / center / right)"),
-            ("smaller", Icon::Minus, false, "Smaller Text"),
-            ("larger", Icon::Plus, false, "Larger Text"),
+            ("smaller", Icon::Minus, false, "Smaller text"),
+            ("larger", Icon::Plus, false, "Larger text"),
         ] {
             if prop == "heading" && is_sticky(it) {
                 continue;
@@ -1046,7 +985,6 @@ impl RefboardApp {
         }
     }
 
-    /// The note's colour, opening a palette of all note colours.
     pub(super) fn sticky_color_buttons(&mut self, ui: &mut egui::Ui, item: &BoardItem) {
         let col = |hex: &str| parse_hex(hex).unwrap_or(Color32::LIGHT_YELLOW);
         let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
@@ -1055,7 +993,7 @@ impl RefboardApp {
             lined::paint_chip(ui.painter(), r.center(), 8.0);
         }
         ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.5_f32, th().ink(if resp.hovered() { 160 } else { 70 })));
-        let resp = resp.on_hover_text("Note Colour");
+        let resp = resp.on_hover_text("Note colour");
         let popup = ui.make_persistent_id("sticky_colors");
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));
@@ -1090,7 +1028,7 @@ impl RefboardApp {
 
     pub(super) fn set_sticky_tone(&mut self, ctx: &egui::Context, item_id: &str, tone: usize) {
         let (id, _, bg, fg) = STICKY_TONES[tone];
-        self.sticky_tone = tone; // New notes use the colour picked last.
+        self.sticky_tone = tone;
         let old = self.active_board().items.iter().find(|i| i.id == item_id && i.tone.as_deref() != Some(id)).cloned();
         self.restyle(ctx, item_id, |s| {
             s.tone = Some(id.into());
@@ -1098,7 +1036,6 @@ impl RefboardApp {
             s.fg = Some(fg.into());
             let least = lined::SIZE.x * base_font(s) / STICKY_FONT;
             if id == lined::TONE && s.w < least {
-                // Room for the margin and a few words; no smaller than a new sheet.
                 let h = s.min_h.unwrap_or(s.h);
                 s.min_h = Some(h);
                 resize_around(s, least, h, 0.0, 0.0);
@@ -1117,9 +1054,7 @@ mod tests {
     #[test]
     fn bullets_follow_typing() {
         assert_eq!(normalize_bullets("a", 1), ("• a".into(), 3));
-        // Enter starts a new bullet, and the cursor lands behind it.
         assert_eq!(normalize_bullets("• a\n", 4), ("• a\n• ".into(), 6));
-        // Backspace on the empty bullet (its space is gone) returns to the line above.
         assert_eq!(normalize_bullets("• a\n•", 5), ("• a".into(), 3));
         assert_eq!(normalize_bullets("• a\n•bc\n• d", 5), ("• abc\n• d".into(), 3));
         assert_eq!(strip_bullets("• a\n\n• b"), "a\n\nb");

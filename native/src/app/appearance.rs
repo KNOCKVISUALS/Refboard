@@ -1,14 +1,9 @@
-//! Appearance: applying themes, the theme picker shown in Settings, and the window's shape.
-
 use super::*;
 use crate::theme::{self, Theme, THEMES};
 
 const FADE: f32 = 0.25;
-/// Radius Windows 11 rounds top-level windows with.
-const WINDOW_RADIUS: u8 = 8;
 
 impl RefboardApp {
-    /// Switch to a theme by id; [`Self::tick_theme`] cross-fades to it.
     pub(super) fn set_theme(&mut self, id: &str) {
         let to = theme::by_id(id);
         if self.state.settings.theme != to.id {
@@ -17,7 +12,6 @@ impl RefboardApp {
         }
     }
 
-    /// Follow `settings.theme`, whoever changed it (picker, imported backup), with a short fade.
     pub(super) fn tick_theme(&mut self, ctx: &egui::Context) {
         let target = theme::by_id(&self.state.settings.theme);
         let running = self.theme_fade.map(|f| f.1.id);
@@ -34,7 +28,6 @@ impl RefboardApp {
         ctx.request_repaint();
     }
 
-    /// Theme picker, drawn inside the Settings dialog.
     pub(super) fn appearance_section(&mut self, ui: &mut egui::Ui) {
         self.motion_row(ui);
         ui.add_space(14.0);
@@ -64,7 +57,6 @@ impl RefboardApp {
         ui.add_space(10.0);
     }
 
-    /// How lively the app is.
     fn motion_row(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("Motion").size(11.5).color(th().text_sec));
         ui.add_space(3.0);
@@ -78,13 +70,15 @@ impl RefboardApp {
         let about = match self.state.settings.motion.as_str() {
             "off" => "Nothing moves by itself. Changes appear at once.",
             "subtle" => "Short fades, nothing bends or bounces.",
-            _ if self.motion_held_back() => "Plays as Subtle, because Animation effects are off in Windows.",
+            _ if self.motion_held_back() => on_mac(
+                "Plays as Subtle, because Animation effects are off in Windows.",
+                "Plays as Subtle, because Reduce motion is on in macOS.",
+            ),
             _ => "Notes peel like paper, and items settle where you put them.",
         };
         ui.label(egui::RichText::new(about).size(10.5).color(th().text_muted));
     }
 
-    /// Keep Windows' rounded corners in step with the window state.
     pub(super) fn sync_window_corners(&mut self, reapply: bool) {
         let want = !self.maximized;
         if self.hwnd != 0 && (reapply || self.corners_for != Some(want)) {
@@ -93,15 +87,13 @@ impl RefboardApp {
         }
     }
 
-    /// Corner radius of the window outline: 0 when maximized or on Windows 10.
     pub(super) fn window_radius(&self) -> CornerRadius {
-        CornerRadius::same(if self.window_rounded && !self.maximized { WINDOW_RADIUS } else { 0 })
+        CornerRadius::same(if self.window_rounded && !self.maximized { win32::WINDOW_RADIUS } else { 0 })
     }
 }
 
-/// A miniature Refboard window painted in the theme's own colours, with its name below.
 fn theme_card(ui: &mut egui::Ui, t: &Theme, w: f32, selected: bool) -> egui::Response {
-    let prev_h = (w * 0.56).round();
+    let prev_h = (w * 0.48).round();
     let (r, resp) = ui.allocate_exact_size(vec2(w, prev_h + 20.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, t.name));

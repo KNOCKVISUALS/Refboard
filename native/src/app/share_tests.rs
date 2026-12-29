@@ -1,6 +1,3 @@
-//! Copying, groups, nudging and saving a picture, written from what they should do. Like `tests`,
-//! nothing here touches the system clipboard: under test the app only uses its own copy.
-
 use super::clip::cloned;
 use super::tests::Rig;
 use super::*;
@@ -10,7 +7,6 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1.1
 }
 
-/// A plain opaque box, 100 by 80, as an ordinary board item.
 fn boxed(r: &mut Rig, x: f32, y: f32) -> String {
     colored(r, x, y, "#808080")
 }
@@ -43,7 +39,6 @@ fn select(r: &mut Rig, ids: &[&String]) {
     r.app.selected = ids.iter().map(|s| s.to_string()).collect();
 }
 
-/// What is selected, in a fixed order.
 fn picked(r: &Rig) -> Vec<String> {
     let mut v = r.app.selected.clone();
     v.sort();
@@ -77,15 +72,12 @@ fn click_with(r: &mut Rig, at: Pos2, mods: Modifiers) {
     r.mods = Modifiers::NONE;
 }
 
-/// A rig that moves things exactly as far as it is told.
 fn rig() -> Rig {
     let mut r = Rig::new();
     r.app.state.settings.snap_enabled = false;
     r.app.active_board_mut().items.clear();
     r
 }
-
-/* ---------------- copy, cut and paste ---------------- */
 
 #[test]
 fn the_keys_copy_from_one_board_to_another() {
@@ -166,7 +158,7 @@ fn pasted_items_lie_on_top_in_the_same_order() {
     let a = boxed(&mut r, 0.0, 0.0);
     let b = boxed(&mut r, 10.0, 10.0);
     let top = boxed(&mut r, 20.0, 20.0);
-    change(&mut r, &a, |i| i.z = 50); // `a` lies over `b`, although it was made first.
+    change(&mut r, &a, |i| i.z = 50);
     select(&mut r, &[&a, &b]);
     r.app.copy_selected();
     r.app.paste_own((600.0, 0.0));
@@ -201,9 +193,6 @@ fn cut_takes_items_off_and_undo_brings_them_back() {
     assert_eq!(r.app.active_board().items.len(), 3);
 }
 
-/* ---------------- links, groups and sections in copies ---------------- */
-
-/// Two boxes and a connector from the first to the second.
 fn linked(r: &mut Rig) -> [String; 3] {
     let a = boxed(r, 0.0, 0.0);
     let b = boxed(r, 300.0, 0.0);
@@ -273,7 +262,6 @@ fn copies_of_a_group_are_a_group_of_their_own() {
     }
 }
 
-/// A section, a box inside it, a locked box inside it, and one outside.
 fn framed(r: &mut Rig) -> [String; 4] {
     let s = put(r, BoardItem::new("section", 0.0, 0.0, 400.0, 200.0));
     let inside = boxed(r, 40.0, 60.0);
@@ -316,9 +304,6 @@ fn what_a_section_holds() {
     assert_eq!(r.app.with_contents(&ids(&s), false), set(&[&s]), "a locked section holds on to nothing");
 }
 
-/* ---------------- groups ---------------- */
-
-/// Two grouped boxes, far apart, and a loose one below.
 fn grouped() -> (Rig, [String; 3]) {
     let mut r = rig();
     let a = boxed(&mut r, -350.0, -50.0);
@@ -329,7 +314,6 @@ fn grouped() -> (Rig, [String; 3]) {
     (r, [a, b, c])
 }
 
-/// The middle of an item on screen.
 fn mid(r: &Rig, id: &str) -> Pos2 {
     let i = r.item(id);
     r.at(i.x + i.w * 0.5, i.y + i.h * 0.5)
@@ -393,8 +377,6 @@ fn dragging_one_member_moves_the_group() {
     assert_eq!(at(&r, &c), (-50.0, 200.0));
     assert_eq!(r.app.undo_stack.len(), steps + 1);
 }
-
-/* ---------------- arrow keys ---------------- */
 
 #[test]
 fn arrow_keys_move_the_selection() {
@@ -493,9 +475,6 @@ fn arrow_keys_belong_to_what_is_open() {
     assert_eq!(r.item(&a).x, 0.0, "a control has the keyboard");
 }
 
-/* ---------------- a board as a picture ---------------- */
-
-/// Save the active board and read it back.
 fn saved(r: &mut Rig, name: &str) -> image::RgbImage {
     let path = storage::data_root().join(name);
     let _ = std::fs::remove_file(&path);
@@ -504,7 +483,6 @@ fn saved(r: &mut Rig, name: &str) -> image::RgbImage {
     image::open(&path).unwrap().into_rgb8()
 }
 
-/// The box around every pixel close to `c`: left, top, right and bottom, the last two exclusive.
 fn area(img: &image::RgbImage, c: [u8; 3]) -> Option<[u32; 4]> {
     let mut a: Option<[u32; 4]> = None;
     for (x, y, p) in img.enumerate_pixels() {
@@ -520,7 +498,6 @@ fn about(a: u32, b: u32) -> bool {
     a.abs_diff(b) <= 3
 }
 
-/// An image item whose file is green on the left and blue on the right.
 fn two_tone(r: &mut Rig, x: f32, y: f32) -> String {
     let asset = r.asset(400, 300);
     let file = storage::ensure_dirs().1.join(format!("{asset}.png"));
@@ -536,7 +513,6 @@ fn a_board_is_saved_as_a_picture() {
     let pic = two_tone(&mut r, 300.0, 100.0);
     change(&mut r, &pic, |i| i.flip_h = true);
     select(&mut r, &[&pic]);
-    // What the window happens to show makes no difference.
     r.app.vp = Viewport { x: -9000.0, y: 4000.0, zoom: 0.3 };
     let (vp, items) = (r.app.vp.clone(), r.app.active_board().items.clone());
 
@@ -612,12 +588,10 @@ fn a_picture_can_be_a_jpg_and_survives_missing_files() {
     r.wait("a word about it", |a| a.toast.as_ref().is_some_and(|t| t.1));
 }
 
-/* ---------------- found in review ---------------- */
-
 #[test]
 fn a_member_left_selected_still_moves_with_its_group() {
     let (mut r, [a, b, _]) = grouped();
-    r.app.selected = vec![a.clone()]; // As editing or cropping it leaves things.
+    r.app.selected = vec![a.clone()];
     let before = r.item(&b).x;
     let from = mid(&r, &a);
     r.drag(from, from + vec2(40.0, 0.0));
