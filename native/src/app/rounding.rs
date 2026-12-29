@@ -1,9 +1,5 @@
-//! Rounded corners for images, shapes, swatches and sections. `BoardItem::radius` is in board
-//! units; items that never got one look the way they always did.
-
 use super::*;
 
-/// Points around `r` with corners of `radius`, turned by `rad`, each with its outward direction.
 fn arcs(r: Rect, radius: f32, rad: f32) -> impl Iterator<Item = (Pos2, Vec2)> {
     let radius = radius.clamp(0.0, r.width().min(r.height()).max(0.0) * 0.5);
     let steps = (radius.sqrt() * 2.2).ceil().clamp(1.0, 64.0) as usize;
@@ -20,14 +16,13 @@ fn arcs(r: Rect, radius: f32, rad: f32) -> impl Iterator<Item = (Pos2, Vec2)> {
 
 pub(super) fn outline(r: Rect, radius: f32, rad: f32) -> Vec<Pos2> {
     let mut v: Vec<Pos2> = arcs(r, radius, rad).map(|a| a.0).collect();
-    v.dedup_by(|a, b| a.distance(*b) < 0.01); // Corners meet when a side is all curve.
+    v.dedup_by(|a, b| a.distance(*b) < 0.01);
     if v.len() > 2 && v[0].distance(v[v.len() - 1]) < 0.01 {
         v.pop();
     }
     v
 }
 
-/// The part of a convex outline between two heights.
 fn band(pts: &[Pos2], top: f32, bottom: f32) -> Vec<Pos2> {
     let keep = |pts: &[Pos2], y: f32, below: bool| {
         let inside = |p: Pos2| if below { p.y >= y } else { p.y <= y };
@@ -46,7 +41,6 @@ fn band(pts: &[Pos2], top: f32, bottom: f32) -> Vec<Pos2> {
     keep(&keep(pts, top, true), bottom, false)
 }
 
-/// Fill the part of a rounded box between two heights.
 pub(super) fn fill_band(p: &Painter, r: Rect, radius: f32, top: f32, bottom: f32, color: Color32) {
     let pts = band(&outline(r, radius, 0.0), top, bottom);
     if pts.len() > 2 {
@@ -58,33 +52,70 @@ pub(super) fn fill(p: &Painter, r: Rect, radius: f32, color: Color32) {
     p.add(egui::Shape::convex_polygon(outline(r, radius, 0.0), color, Stroke::NONE));
 }
 
-/// Fill and outline. The fill stops under the line, so its colour does not show around it.
 pub(super) fn filled(p: &Painter, r: Rect, radius: f32, color: Color32, st: Stroke) {
     let half = (st.width * 0.5).min(r.width().min(r.height()) * 0.5).max(0.0);
     fill(p, r.shrink(half), (radius - half).max(0.0), color);
     edge(p, r, radius, st);
 }
 
-/// An outline that stays inside the box.
 pub(super) fn edge(p: &Painter, r: Rect, radius: f32, st: Stroke) {
     let half = st.width * 0.5;
     p.add(egui::Shape::closed_line(outline(r.shrink(half), (radius - half).max(0.0), 0.0), st));
 }
 
-/// How far in from the side a line of text or a badge must start to clear the curve, `up` points
-/// from the nearest edge.
+fn rect_outline(r: Rect, c: CornerRadius) -> Vec<Pos2> {
+    let max = r.width().min(r.height()).max(0.0) * 0.5;
+    let corners = [(r.left_top(), vec2(1.0, 1.0), c.nw, 180.0_f32), (r.right_top(), vec2(-1.0, 1.0), c.ne, 270.0), (r.right_bottom(), vec2(-1.0, -1.0), c.se, 0.0), (r.left_bottom(), vec2(1.0, -1.0), c.sw, 90.0)];
+    let mut v = Vec::new();
+    for (at, inward, radius, from) in corners {
+        let radius = (radius as f32).min(max);
+        let steps = if radius > 0.0 { 6 } else { 0 };
+        for k in 0..=steps {
+            let out = Vec2::angled((from + 90.0 * k as f32 / steps.max(1) as f32).to_radians());
+            v.push(at + (inward + if steps > 0 { out } else { -inward }) * radius);
+        }
+    }
+    v
+}
+
+pub(super) fn turn(shape: &mut egui::Shape, about: Pos2, rad: f32) {
+    use egui::Shape;
+    let spin = |q: &mut Pos2| *q = rotate_about(about, *q, rad);
+    match shape {
+        Shape::Vec(all) => all.iter_mut().for_each(|s| turn(s, about, rad)),
+        Shape::Circle(c) => spin(&mut c.center),
+        Shape::LineSegment { points, .. } => points.iter_mut().for_each(spin),
+        Shape::Path(path) => path.points.iter_mut().for_each(spin),
+        Shape::QuadraticBezier(b) => b.points.iter_mut().for_each(spin),
+        Shape::CubicBezier(b) => b.points.iter_mut().for_each(spin),
+        Shape::Text(t) => {
+            spin(&mut t.pos);
+            t.angle += rad;
+        }
+        Shape::Mesh(m) => std::sync::Arc::make_mut(m).vertices.iter_mut().for_each(|v| spin(&mut v.pos)),
+        Shape::Rect(r) => {
+            let half = match r.stroke_kind {
+                StrokeKind::Inside => r.stroke.width * 0.5,
+                StrokeKind::Middle => 0.0,
+                StrokeKind::Outside => -r.stroke.width * 0.5,
+            };
+            let mut pts = rect_outline(r.rect.shrink(half), r.corner_radius);
+            pts.iter_mut().for_each(spin);
+            *shape = Shape::convex_polygon(pts, r.fill, r.stroke);
+        }
+        Shape::Noop | Shape::Ellipse(_) | Shape::Callback(_) => {}
+    }
+}
+
 pub(super) fn clear_of_curve(radius: f32, up: f32) -> f32 {
     let d = (radius - up).max(0.0);
     radius - (radius * radius - d * d).max(0.0).sqrt()
 }
 
-/// Moves something that sits in a corner clear of the curve, along the diagonal.
 pub(super) fn corner_inset(radius: f32) -> f32 {
     radius * 0.293
 }
 
-/// A picture with rounded corners. `uvs` go around from the top left; the edge fades over
-/// `feather` points, which is what keeps curves and tilted sides smooth.
 pub(super) fn picture(tex: egui::TextureId, r: Rect, radius: f32, rad: f32, uvs: [Pos2; 4], color: Color32, feather: f32) -> Mesh {
     let mut m = Mesh::with_texture(tex);
     let mut add = |pos: Pos2, color: Color32| {
@@ -106,7 +137,6 @@ pub(super) fn picture(tex: egui::TextureId, r: Rect, radius: f32, rad: f32, uvs:
     m
 }
 
-/// Kinds with corners to round.
 fn has_corners(i: &BoardItem) -> bool {
     match i.r#type.as_str() {
         "image" | "swatch" | "section" => true,
@@ -119,7 +149,6 @@ fn largest(i: &BoardItem) -> f32 {
     (i.w.min(i.h) * 0.5).max(0.0)
 }
 
-/// What the item has now, in board units.
 fn current(i: &BoardItem) -> f32 {
     let usual = match i.r#type.as_str() {
         "shape" => 6.0,
@@ -130,12 +159,10 @@ fn current(i: &BoardItem) -> f32 {
 }
 
 impl RefboardApp {
-    /// Corner radius on screen, or `None` for an item that was never given one.
     pub(super) fn corner(&self, item: &BoardItem) -> Option<f32> {
         item.radius.is_some().then(|| current(item) * self.vp.zoom)
     }
 
-    /// Corner radius of everything selected that has corners. Draws nothing when there is none.
     pub(super) fn radius_slider(&mut self, ui: &mut egui::Ui) -> bool {
         let sel = &self.selected;
         let picked = |i: &BoardItem| has_corners(i) && !i.locked && sel.contains(&i.id);
@@ -147,7 +174,7 @@ impl RefboardApp {
         ui.label(egui::RichText::new("Corner radius").size(11.0).color(th().text_sec));
         let changed = ui
             .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0; // Menus have none.
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.spacing_mut().slider_width = (ui.available_width() - 50.0).max(60.0);
                 ui.add(egui::Slider::new(&mut v, 0.0..=max.floor().max(1.0)).integer()).changed()
             })
@@ -172,7 +199,6 @@ impl RefboardApp {
         self.schedule_save();
     }
 
-    /// One drag, or one number typed, is one undo step.
     pub(super) fn end_radius_step(&mut self, ctx: &egui::Context) {
         self.radius_step &= ctx.input(|i| i.pointer.any_down()) || commands::typing(ctx);
     }
@@ -199,7 +225,7 @@ mod tests {
     #[test]
     fn pictures_keep_their_mapping_when_turned() {
         let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0));
-        let uvs = [pos2(1.0, 0.25), pos2(0.0, 0.25), pos2(0.0, 0.75), pos2(1.0, 0.75)]; // Flipped and cropped.
+        let uvs = [pos2(1.0, 0.25), pos2(0.0, 0.25), pos2(0.0, 0.75), pos2(1.0, 0.75)];
         for rad in [0.0, 0.7, 3.0] {
             let m = picture(egui::TextureId::default(), r, 20.0, rad, uvs, Color32::WHITE, 1.0);
             assert!(m.is_valid());
@@ -209,6 +235,53 @@ mod tests {
                 assert!((v.uv.x - (1.0 - at.x / 200.0)).abs() < 1e-3 && (v.uv.y - (0.25 + at.y / 200.0)).abs() < 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn every_kind_of_item_is_drawn_turned() {
+        for kind in ["shape", "swatch", "palette", "link", "separator"] {
+            let mut r = Rig::new();
+            let mut it = BoardItem::new(kind, 0.0, 0.0, 300.0, 100.0);
+            it.rotation = 90.0;
+            (it.x1, it.x2, it.y1, it.y2) = (Some(0.0), Some(1.0), Some(0.5), Some(0.5));
+            it.colors = Some(vec!["#112233".into(), "#445566".into()]);
+            it.title = Some("A title".into());
+            r.app.active_board_mut().items = vec![it.clone()];
+            r.frame(vec![]);
+            let at = r.app.item_screen_rect(&it);
+            let ctx = r.ctx.clone();
+            let mut b = Rect::NOTHING;
+            let _ = ctx.run(Default::default(), |ctx| {
+                let layer = egui::LayerId::new(egui::Order::Debug, Id::new("turned"));
+                r.app.paint_item(&ctx.layer_painter(layer), &it, false);
+                ctx.graphics_mut(|g| {
+                    let list = g.entry(layer);
+                    for i in 0..list.next_idx().0 {
+                        list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                            b = b.union(match &s.shape {
+                                egui::Shape::Text(t) => {
+                                    assert!((t.angle.to_degrees() - 90.0).abs() < 0.01, "{kind}");
+                                    Rect::from_min_size(t.pos, Vec2::ZERO)
+                                }
+                                other => other.visual_bounding_rect(),
+                            })
+                        });
+                    }
+                });
+            });
+            assert!((b.height() - at.width()).abs() < 6.0, "{kind} {b:?} from {at:?}");
+            assert!(b.width() <= at.height() + 6.0, "{kind} {b:?} from {at:?}");
+        }
+    }
+
+    #[test]
+    fn frames_do_not_turn() {
+        let mut r = Rig::new();
+        r.app.active_board_mut().items = vec![BoardItem::new("section", 0.0, 0.0, 300.0, 200.0)];
+        r.app.selected = vec![r.app.active_board().items[0].id.clone()];
+        let steps = r.app.undo_stack.len();
+        r.app.rotate_selected(90.0);
+        assert_eq!((r.app.active_board().items[0].rotation, r.app.undo_stack.len()), (0.0, steps));
     }
 
     #[test]

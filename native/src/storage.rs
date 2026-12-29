@@ -7,9 +7,9 @@ use crate::win32;
 use eframe::egui::ColorImage;
 use image::{DynamicImage, ImageFormat};
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -19,12 +19,6 @@ const TMP_FILE: &str = "refboard-state.tmp.json";
 const BAK_FILE: &str = "refboard-state.bak.json";
 pub const THUMB_EDGE: u32 = 512;
 
-/// Shared data directory matching Tauri v2's `app_data_dir()` (`com.refboard.desktop`)
-/// so all existing boards, images, and thumbnails load seamlessly!
-///
-/// Two overrides keep a copy of the app fully separate from that library:
-/// `REFBOARD_DATA_DIR`, or a `portable.txt` next to the executable (data then lives in
-/// `refboard-data` beside it).
 pub fn data_root() -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(resolve_data_root).clone()
@@ -81,46 +75,64 @@ pub fn ensure_dirs() -> (PathBuf, PathBuf, PathBuf) {
     (base, assets, thumbs)
 }
 
-pub fn load_state() -> (AppState, bool) {
-    let (base, _, _) = ensure_dirs();
-    for (idx, name) in [STATE_FILE, BAK_FILE].iter().enumerate() {
-        let p = base.join(name);
-        if let Ok(text) = fs::read_to_string(&p) {
-            if !text.trim().is_empty() {
-                if let Ok(mut parsed) = serde_json::from_str::<AppState>(&text) {
-                    if !parsed.boards.is_empty() {
-                        if !parsed.boards.iter().any(|b| b.id == parsed.active_board_id) {
-                            parsed.active_board_id = parsed.boards[0].id.clone();
-                        }
-                        return (parsed, idx == 1);
-                    }
-                }
-            }
-        }
-    }
-    (crate::model::default_state(), false)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Loaded {
+    Fine,
+    FromBackup,
+    Damaged,
 }
 
-/// Set once the closing save has been written.
-static CLOSED: Mutex<bool> = Mutex::new(false);
-/// Pictures on their way to a file.
+pub fn load_state() -> (AppState, Loaded) {
+    let (base, _, _) = ensure_dirs();
+    load_state_from(&base)
+}
+
+fn load_state_from(base: &Path) -> (AppState, Loaded) {
+    let mut damaged = false;
+    for name in [STATE_FILE, BAK_FILE] {
+        let p = base.join(name);
+        let text = match fs::read(&p) {
+            Ok(b) => String::from_utf8(b).unwrap_or_default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => String::new(),
+        };
+        let parsed = serde_json::from_str::<AppState>(&text).ok().filter(|s| !s.boards.is_empty());
+        if let Some(mut s) = parsed {
+            if !s.boards.iter().any(|b| b.id == s.active_board_id) {
+                s.active_board_id = s.boards[0].id.clone();
+            }
+            return (s, if name == BAK_FILE { Loaded::FromBackup } else { Loaded::Fine });
+        }
+        damaged = true;
+        let kept = base.join(format!("{}.damaged-{}.json", name.trim_end_matches(".json"), crate::model::now_ms()));
+        // keep the broken file, maybe someone can rescue it
+        let _ = fs::rename(&p, kept);
+    }
+    (crate::model::default_state(), if damaged { Loaded::Damaged } else { Loaded::Fine })
+}
+
+static WRITTEN: Mutex<u64> = Mutex::new(0);
+static TICKETS: AtomicU64 = AtomicU64::new(0);
 static PICTURES: AtomicUsize = AtomicUsize::new(0);
 
-pub fn save_state(state: &AppState) -> Result<(), String> {
-    let closed = CLOSED.lock().unwrap_or_else(|e| e.into_inner());
-    // A save that was still queued when the app closed is older than the closing one.
-    if *closed { Ok(()) } else { write_state(state) }
+pub fn save_ticket() -> u64 {
+    TICKETS.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-/// The save on closing. Nothing overwrites it afterwards.
-pub fn save_last(state: &AppState) -> Result<(), String> {
-    let mut closed = CLOSED.lock().unwrap_or_else(|e| e.into_inner());
-    write_state(state)?;
-    *closed = true;
+pub fn save_state(state: &AppState, ticket: u64) -> Result<(), String> {
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    // an older save can show up late, ignore it
+    if ticket > *written {
+        write_state(state)?;
+        *written = ticket;
+    }
     Ok(())
 }
 
-/// Give a picture that is being saved the time to finish.
+pub fn save_last(state: &AppState) -> Result<(), String> {
+    save_state(state, u64::MAX)
+}
+
 pub fn finish_pictures(limit: std::time::Duration) {
     let end = std::time::Instant::now() + limit;
     while PICTURES.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < end {
@@ -137,12 +149,17 @@ fn write_state(state: &AppState) -> Result<(), String> {
     let tmp = base.join(TMP_FILE);
     let main = base.join(STATE_FILE);
     let bak = base.join(BAK_FILE);
-    fs::write(&tmp, &json).map_err(|e| format!("Temp write failed: {e}"))?;
+    fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(json.as_bytes())?;
+            f.sync_all()
+        })
+        .map_err(|e| format!("The boards could not be written ({e})"))?;
     if main.exists() {
         let _ = fs::copy(&main, &bak);
     }
     fs::rename(&tmp, &main).or_else(|_| {
-        fs::write(&main, &json).map_err(|e| format!("State write failed: {e}"))
+        fs::write(&main, &json).map_err(|e| format!("The boards could not be written ({e})"))
     })?;
     Ok(())
 }
@@ -158,6 +175,44 @@ pub fn clear_thumb_cache() -> usize {
         }
     }
     count
+}
+
+fn fetch_image(url: &str, cancel: &AtomicBool) -> Result<(String, String, Vec<u8>), String> {
+    const MOST: usize = 40 * 1024 * 1024;
+    let resp = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|e| format!("Network error: {e}"))?;
+    let ct = resp.content_type().to_string();
+    if !ct.is_empty() && !ct.starts_with("image/") && !ct.contains("octet-stream") {
+        return Err(format!("Not an image URL ({ct})."));
+    }
+    let (mut bytes, mut part, mut from) = (Vec::new(), vec![0; 64 * 1024], resp.into_reader());
+    while !cancel.load(Ordering::Relaxed) {
+        match from.read(&mut part).map_err(|e| format!("Read error: {e}"))? {
+            0 => break,
+            n => bytes.extend_from_slice(&part[..n]),
+        }
+        if bytes.len() > MOST {
+            return Err("The image is larger than 40 MB".into());
+        }
+    }
+    let name = url.split(['?', '#']).next().and_then(|p| p.rsplit('/').next()).filter(|n| !n.is_empty()).unwrap_or("web-image").to_string();
+    let ext = ext_from_name(&name, Some(&ct));
+    Ok((name, ext, bytes))
+}
+
+fn finish_single(tx: &Sender<WorkerMsg>, res: Result<(Asset, ColorImage), String>, anchor: (f32, f32), batch_id: u64, cancel: &AtomicBool) {
+    let cancelled = cancel.load(Ordering::Relaxed);
+    let (added, last_err) = match res {
+        Ok((asset, image)) if !cancelled => {
+            let _ = tx.send(WorkerMsg::ImportedAsset { asset, image, anchor, index: 0, total: 1, batch_id });
+            (1, String::new())
+        }
+        Ok(_) => (0, String::new()),
+        Err(e) => (0, e),
+    };
+    let _ = tx.send(WorkerMsg::ImportFinished { batch_id, added, skipped: 1 - added, cancelled, last_err });
 }
 
 fn ext_from_name(name: &str, mime: Option<&str>) -> String {
@@ -228,7 +283,6 @@ pub enum WorkerMsg {
         image: Option<image::RgbImage>,
     },
     BoardOpened(Box<refb::Opened>),
-    /// Our picture is on the clipboard, which now has this number.
     ClipboardSet {
         seq: u32,
     },
@@ -236,14 +290,17 @@ pub enum WorkerMsg {
         asset_id: String,
         image: ColorImage,
     },
+    FullImageFailed {
+        asset_id: String,
+    },
     PaletteExtracted {
         asset_id: String,
         target_palette_id: Option<String>,
         colors: Vec<String>,
     },
     ImportProgress {
+        batch_id: u64,
         done: usize,
-        total: usize,
     },
     ImportedAsset {
         asset: Asset,
@@ -266,8 +323,6 @@ pub enum WorkerMsg {
     },
 }
 
-/// Work for the texture pool. Kept apart from [`WorkerCmd`] so imports, saves and board exports
-/// never stall what is on screen.
 pub enum TexJob {
     Texture {
         asset_id: String,
@@ -275,7 +330,6 @@ pub enum TexJob {
         thumb_name: Option<String>,
         tier: u32,
     },
-    /// Original pixels, for the eyedropper.
     Pixels {
         asset_id: String,
         file_name: Option<String>,
@@ -314,6 +368,7 @@ pub enum WorkerCmd {
         note: String,
         anchor: (f32, f32),
         batch_id: u64,
+        cancel: Arc<AtomicBool>,
     },
     ImportBytes {
         name: String,
@@ -321,8 +376,9 @@ pub enum WorkerCmd {
         bytes: Vec<u8>,
         anchor: (f32, f32),
         batch_id: u64,
+        cancel: Arc<AtomicBool>,
     },
-    SaveState(AppState),
+    SaveState(Box<AppState>, u64),
 }
 
 pub struct BgWorker {
@@ -365,12 +421,10 @@ impl BgWorker {
             });
         }
 
-        // Drawing a large picture takes seconds, and saves must not wait for it.
         let (pic_tx, pic_rx) = mpsc::channel::<(picture::Job, picture::To)>();
         let (tx, repaint) = (msg_tx.clone(), ctx.clone());
         thread::spawn(move || {
             let (_, assets_dir, _) = ensure_dirs();
-            // The clipboard's number after our own last write to it.
             let mut own: Option<u32> = None;
             while let Ok((job, to)) = pic_rx.recv() {
                 let msg = match to {
@@ -392,8 +446,8 @@ impl BgWorker {
             let (_, assets_dir, thumbs_dir) = ensure_dirs();
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
-                    WorkerCmd::SaveState(st) => {
-                        if let Err(e) = save_state(&st) {
+                    WorkerCmd::SaveState(st, ticket) => {
+                        if let Err(e) = save_state(&st, ticket) {
                             let _ = msg_tx.send(WorkerMsg::Toast {
                                 msg: format!("Save failed: {e}"),
                                 is_error: true,
@@ -422,23 +476,12 @@ impl BgWorker {
                         asset_id,
                         file_name,
                     } => {
-                        if let Some(ref fn_str) = file_name {
-                            if let Some(clean) = Path::new(fn_str).file_name() {
-                                if let Ok(bytes) = fs::read(assets_dir.join(clean)) {
-                                    let _turn = decode_turn();
-                                    if let Ok(img) = image::load_from_memory(&bytes) {
-                                        drop(bytes);
-                                        // Cap lightbox GPU upload to 2048px so VRAM stays lean on huge 8K photos
-                                        let image = shrink(&img, 2048);
-                                        let _ = msg_tx.send(WorkerMsg::FullImageLoaded {
-                                            asset_id,
-                                            image,
-                                        });
-                                        ctx.request_repaint();
-                                    }
-                                }
-                            }
-                        }
+                        let _turn = decode_turn();
+                        let _ = msg_tx.send(match load_asset(&assets_dir, file_name.as_deref()) {
+                            Some(img) => WorkerMsg::FullImageLoaded { asset_id, image: shrink(&img, 2048) },
+                            None => WorkerMsg::FullImageFailed { asset_id },
+                        });
+                        ctx.request_repaint();
                     }
                     WorkerCmd::ExtractPalette {
                         asset_id,
@@ -446,23 +489,16 @@ impl BgWorker {
                         target_palette_id,
                         seed,
                     } => {
-                        if let Some(ref fn_str) = file_name {
-                            if let Some(clean) = Path::new(fn_str).file_name() {
-                                if let Ok(bytes) = fs::read(assets_dir.join(clean)) {
-                                    let _turn = decode_turn();
-                                    if let Ok(img) = image::load_from_memory(&bytes) {
-                                        drop(bytes);
-                                        let colors = extract_palette_seeded(&img, 5, seed);
-                                        let _ = msg_tx.send(WorkerMsg::PaletteExtracted {
-                                            asset_id,
-                                            target_palette_id,
-                                            colors,
-                                        });
-                                        ctx.request_repaint();
-                                    }
-                                }
-                            }
-                        }
+                        let _turn = decode_turn();
+                        let _ = msg_tx.send(match load_asset(&assets_dir, file_name.as_deref()) {
+                            Some(img) => WorkerMsg::PaletteExtracted {
+                                asset_id,
+                                target_palette_id,
+                                colors: extract_palette_seeded(&img, 5, seed),
+                            },
+                            None => WorkerMsg::Toast { msg: "No colours: the image file is missing or unreadable".into(), is_error: true },
+                        });
+                        ctx.request_repaint();
                     }
                     WorkerCmd::ImportPaths {
                         paths,
@@ -481,7 +517,7 @@ impl BgWorker {
                                 cancelled = true;
                                 break;
                             }
-                            let _ = msg_tx.send(WorkerMsg::ImportProgress { done: idx, total });
+                            let _ = msg_tx.send(WorkerMsg::ImportProgress { batch_id, done: idx });
                             ctx.request_repaint();
 
                             if !path.is_file() {
@@ -537,10 +573,7 @@ impl BgWorker {
                                     last_err = e.to_string();
                                 }
                             }
-                            let _ = msg_tx.send(WorkerMsg::ImportProgress {
-                                done: idx + 1,
-                                total,
-                            });
+                            let _ = msg_tx.send(WorkerMsg::ImportProgress { batch_id, done: idx + 1 });
                             ctx.request_repaint();
                         }
 
@@ -553,123 +586,18 @@ impl BgWorker {
                         });
                         ctx.request_repaint();
                     }
-                    WorkerCmd::ImportUrl {
-                        url,
-                        note,
-                        anchor,
-                        batch_id,
-                    } => {
-                        let _ = msg_tx.send(WorkerMsg::ImportProgress { done: 0, total: 1 });
-                        ctx.request_repaint();
-                        let res = ureq::get(&url)
-                            .timeout(std::time::Duration::from_secs(20))
-                            .call()
-                            .map_err(|e| format!("Network error: {e}"))
-                            .and_then(|resp| {
-                                let ct = resp.content_type().to_string();
-                                if !ct.is_empty()
-                                    && !ct.starts_with("image/")
-                                    && !ct.contains("octet-stream")
-                                {
-                                    return Err(format!("Not an image URL ({ct})."));
-                                }
-                                let mut bytes = Vec::new();
-                                resp.into_reader()
-                                    .take(40 * 1024 * 1024)
-                                    .read_to_end(&mut bytes)
-                                    .map_err(|e| format!("Read error: {e}"))?;
-                                let name = url
-                                    .split('?')
-                                    .next()
-                                    .unwrap_or("web-image")
-                                    .rsplit('/')
-                                    .next()
-                                    .unwrap_or("web-image")
-                                    .to_string();
-                                let ext = ext_from_name(&name, Some(&ct));
-                                ingest_bytes_inner(
-                                    &assets_dir,
-                                    &thumbs_dir,
-                                    &name,
-                                    &ext,
-                                    bytes,
-                                    &url,
-                                    &note,
-                                )
-                            });
-                        match res {
-                            Ok((asset, image)) => {
-                                let _ = msg_tx.send(WorkerMsg::ImportedAsset {
-                                    asset,
-                                    image,
-                                    anchor,
-                                    index: 0,
-                                    total: 1,
-                                    batch_id,
-                                });
-                                let _ = msg_tx.send(WorkerMsg::ImportFinished {
-                                    batch_id,
-                                    added: 1,
-                                    skipped: 0,
-                                    cancelled: false,
-                                    last_err: String::new(),
-                                });
-                            }
-                            Err(e) => {
-                                let _ = msg_tx.send(WorkerMsg::ImportFinished {
-                                    batch_id,
-                                    added: 0,
-                                    skipped: 1,
-                                    cancelled: false,
-                                    last_err: e,
-                                });
-                            }
-                        }
-                        ctx.request_repaint();
+                    WorkerCmd::ImportUrl { url, note, anchor, batch_id, cancel } => {
+                        let (tx, ctx, assets, thumbs) = (msg_tx.clone(), ctx.clone(), assets_dir.clone(), thumbs_dir.clone());
+                        thread::spawn(move || {
+                            let res = fetch_image(&url, &cancel)
+                                .and_then(|(name, ext, bytes)| ingest_bytes_inner(&assets, &thumbs, &name, &ext, bytes, &url, &note));
+                            finish_single(&tx, res, anchor, batch_id, &cancel);
+                            ctx.request_repaint();
+                        });
                     }
-                    WorkerCmd::ImportBytes {
-                        name,
-                        ext,
-                        bytes,
-                        anchor,
-                        batch_id,
-                    } => {
-                        match ingest_bytes_inner(
-                            &assets_dir,
-                            &thumbs_dir,
-                            &name,
-                            &ext,
-                            bytes,
-                            "",
-                            "",
-                        ) {
-                            Ok((asset, image)) => {
-                                let _ = msg_tx.send(WorkerMsg::ImportedAsset {
-                                    asset,
-                                    image,
-                                    anchor,
-                                    index: 0,
-                                    total: 1,
-                                    batch_id,
-                                });
-                                let _ = msg_tx.send(WorkerMsg::ImportFinished {
-                                    batch_id,
-                                    added: 1,
-                                    skipped: 0,
-                                    cancelled: false,
-                                    last_err: String::new(),
-                                });
-                            }
-                            Err(e) => {
-                                let _ = msg_tx.send(WorkerMsg::ImportFinished {
-                                    batch_id,
-                                    added: 0,
-                                    skipped: 1,
-                                    cancelled: false,
-                                    last_err: e,
-                                });
-                            }
-                        }
+                    WorkerCmd::ImportBytes { name, ext, bytes, anchor, batch_id, cancel } => {
+                        let res = ingest_bytes_inner(&assets_dir, &thumbs_dir, &name, &ext, bytes, "", "");
+                        finish_single(&msg_tx, res, anchor, batch_id, &cancel);
                         ctx.request_repaint();
                     }
                 }
@@ -696,7 +624,6 @@ fn save_picture(job: &picture::Job, assets_dir: &Path, path: &Path) -> WorkerMsg
     WorkerMsg::Toast { msg, is_error }
 }
 
-/// Put a picture on the clipboard, unless something newer was copied while it was drawn.
 fn copy_picture(job: &picture::Job, assets_dir: &Path, was: u32, own: &mut Option<u32>) -> Option<WorkerMsg> {
     let failed = |e: String| Some(WorkerMsg::Toast { msg: format!("Could not copy the picture for other apps: {e}"), is_error: true });
     let img = match picture::render(job, assets_dir) {
@@ -737,7 +664,6 @@ fn run_tex_job(job: TexJob, assets_dir: &Path, thumbs_dir: &Path) -> WorkerMsg {
             asset_id,
         },
         TexJob::Texture { asset_id, file_name, thumb_name, tier } => {
-            // Up to 512px the cached thumbnail on disk is enough, so originals stay untouched.
             if tier <= THUMB_EDGE {
                 let thumb = thumb_name
                     .as_deref()
@@ -825,4 +751,25 @@ fn ingest_bytes_inner(
         },
         color_image,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_and_the_backup_opens() {
+        let dir = std::env::temp_dir().join(uid("refboard-load"));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_state_from(&dir).1, Loaded::Fine);
+        fs::write(dir.join(BAK_FILE), serde_json::to_string(&crate::model::default_state()).unwrap()).unwrap();
+        fs::write(dir.join(STATE_FILE), "{\"boards\": [tru").unwrap();
+        assert_eq!(load_state_from(&dir).1, Loaded::FromBackup);
+        assert!(!dir.join(STATE_FILE).exists());
+        let kept = fs::read_dir(&dir).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("damaged")).unwrap();
+        assert_eq!(fs::read_to_string(kept.path()).unwrap(), "{\"boards\": [tru");
+        fs::write(dir.join(BAK_FILE), "nope").unwrap();
+        assert_eq!(load_state_from(&dir).1, Loaded::Damaged);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

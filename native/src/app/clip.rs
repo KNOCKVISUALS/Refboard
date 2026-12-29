@@ -1,30 +1,20 @@
-//! Copy, cut, paste and duplicate for what is on a board.
-//!
-//! The items themselves are kept here. Other apps get a text, a colour code, a link or a picture on
-//! the system clipboard. Windows numbers every change of its clipboard, so pasting can tell whether
-//! something newer came from elsewhere.
-
 use super::extras::{item_rect, rotated_size};
 use super::*;
 use crate::crop;
 use crate::picture;
 
+// pasted copies step aside by this much
 const STEP: f32 = 24.0;
-/// Longest side and most pixels of a picture for other apps.
 const MAX_SIDE: u32 = 4096;
 const MAX_AREA: u64 = 16_000_000;
 
 pub(super) struct Clip {
-    /// From back to front.
     items: Vec<BoardItem>,
-    /// The clipboard's number while it holds these items, or while their picture is on its way.
     seq: u32,
-    /// Where they were pasted last, and how many steps the next paste there is moved.
     last: Option<(f32, f32)>,
     repeats: u32,
 }
 
-/// What other apps get.
 #[derive(Debug, PartialEq)]
 enum Outside {
     Text(String),
@@ -42,7 +32,6 @@ impl RefboardApp {
             return;
         }
         let n = items.len();
-        // Read before anything is drawn: whatever is copied elsewhere from now on is newer.
         self.clip = Some(Clip { items, seq: win32::clipboard_seq(), last: None, repeats: 0 });
         self.show_toast(format!("Copied {}", count(n, "item")), false);
         if !cfg!(test) {
@@ -64,7 +53,6 @@ impl RefboardApp {
         });
     }
 
-    /// Put something other apps understand on the system clipboard.
     fn offer_outside(&mut self) {
         let Some(clip) = &self.clip else { return };
         let was = clip.seq;
@@ -94,26 +82,21 @@ impl RefboardApp {
         self.worker.picture(job, picture::To::Clipboard { was });
     }
 
-    /// Our picture reached the clipboard, which had this number right after. A later copy may have
-    /// moved it on already.
     pub(super) fn clipboard_set(&mut self, seq: u32) {
         if let Some(c) = self.clip.as_mut().filter(|c| newer(seq, c.seq)) {
             c.seq = seq;
         }
     }
 
-    /// Paste what was copied here. False when nothing was, or when the clipboard has something
-    /// newer from elsewhere.
     pub(super) fn paste_own(&mut self, anchor: (f32, f32)) -> bool {
         let now = win32::clipboard_seq();
         let here: HashSet<&str> = self.active_board().items.iter().map(|i| i.id.as_str()).collect();
         let Some(clip) = self.clip.as_ref().filter(|c| cfg!(test) || c.seq == now) else { return false };
         let Some(b) = bounds(&clip.items) else { return false };
         let d = vec2((anchor.0 - b.center().x).round(), (anchor.1 - b.center().y).round());
-        let near = |a: Vec2| a.abs().max_elem() < 2.0; // Rounding can be one off.
+        let near = |a: Vec2| a.abs().max_elem() < 2.0;
         let repeats = match clip.last {
             Some(l) if near(vec2(l.0 - anchor.0, l.1 - anchor.1)) => clip.repeats,
-            // Right on top of the originals nothing would seem to happen.
             _ => (near(d) && clip.items.iter().any(|i| here.contains(i.id.as_str()))) as u32,
         };
         let d = d + Vec2::splat(STEP * repeats as f32);
@@ -146,7 +129,6 @@ impl RefboardApp {
         self.show_copies(&ids, Vec2::splat(-STEP));
     }
 
-    /// Adds items on top of the board in one undo step and selects them.
     fn add_copies(&mut self, new: Vec<BoardItem>) -> Vec<String> {
         self.push_undo();
         let z = self.next_z();
@@ -159,7 +141,6 @@ impl RefboardApp {
     }
 }
 
-/// Clipboard numbers only go up, and wrap around in the end.
 fn newer(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) > 0
 }
@@ -170,7 +151,6 @@ fn outside(items: &[BoardItem]) -> Outside {
         let one = match it.r#type.as_str() {
             "swatch" => filled(&it.hex).map(Outside::Text),
             "link" => filled(&it.source_url).map(Outside::Text),
-            // A turned image has to be drawn to look the same.
             "image" if normalize_angle(it.rotation).abs() < 0.05 => Some(Outside::Image(it.id.clone())),
             _ => None,
         };
@@ -179,7 +159,6 @@ fn outside(items: &[BoardItem]) -> Outside {
         }
     }
     if items.iter().all(|i| is_textual(i) || is_sticky(i)) {
-        // In reading order.
         let mut v: Vec<&BoardItem> = items.iter().collect();
         v.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
         let text: Vec<String> = v.into_iter().filter_map(|i| filled(&i.text)).collect();
@@ -190,8 +169,6 @@ fn outside(items: &[BoardItem]) -> Outside {
     Outside::Picture
 }
 
-/// A connector's box may lie where its ends were before their items moved. This puts it around the
-/// ends as drawn, so an end that later loses its item stays in place.
 pub(super) fn settled(it: &BoardItem, all: &[BoardItem]) -> BoardItem {
     let mut it = it.clone();
     if it.r#type == "arrow" && (it.start_item_id.is_some() || it.end_item_id.is_some()) {
@@ -204,13 +181,10 @@ pub(super) fn settled(it: &BoardItem, all: &[BoardItem]) -> BoardItem {
     it
 }
 
-/// The box around items as they look, turned ones included.
 pub(super) fn bounds(items: &[BoardItem]) -> Option<Rect> {
     items.iter().map(|i| Rect::from_center_size(item_rect(i).center(), rotated_size(i))).reduce(|a, b| a.union(b))
 }
 
-/// Copies with new ids and groups of their own. Connectors between them connect the copies; a
-/// link to something that is not on `board` is dropped.
 pub(super) fn cloned(items: &[BoardItem], board: &[BoardItem]) -> Vec<BoardItem> {
     let ids: HashMap<&str, String> = items.iter().map(|i| (i.id.as_str(), uid("obj"))).collect();
     let mut groups: HashMap<&str, String> = HashMap::new();
@@ -223,8 +197,6 @@ pub(super) fn cloned(items: &[BoardItem], board: &[BoardItem]) -> Vec<BoardItem>
         let mut c = it.clone();
         c.id = ids[it.id.as_str()].clone();
         c.group_id = it.group_id.as_deref().map(|g| groups.entry(g).or_insert_with(|| uid("grp")).clone());
-        // A connector copied without either of its items stands on its own; still tied to them, it
-        // would lie exactly on the original.
         let with = |to: &Option<String>| to.as_deref().is_some_and(|t| ids.contains_key(t));
         let tied = with(&it.start_item_id) || with(&it.end_item_id);
         c.start_item_id = link(&it.start_item_id).filter(|_| tied);
@@ -253,7 +225,7 @@ mod tests {
     }
 
     fn arrow(r: &mut Rig, from: &str, to: &str) -> String {
-        let id = put(r, "arrow", 5000.0, 5000.0); // Its own box is out of date on purpose.
+        let id = put(r, "arrow", 5000.0, 5000.0);
         let a = r.app.active_board_mut().items.last_mut().unwrap();
         (a.start_item_id, a.start_side) = (Some(from.into()), Some(1));
         (a.end_item_id, a.end_side) = (Some(to.into()), Some(3));

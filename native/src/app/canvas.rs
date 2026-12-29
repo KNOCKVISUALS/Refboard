@@ -1,17 +1,17 @@
-//! The canvas: painting items and handling pointer input on them.
-
 use super::*;
 
-/// Text painted straight on the board or on dark caption strips: it follows the board, not the theme.
 pub(super) const ON_DARK: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xEC);
 pub(super) const ON_DARK_SEC: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xAA);
 
 impl RefboardApp {
     pub(super) fn draw_canvas(&mut self, ctx: &egui::Context, top_pad: f32, rail_anim: f32, insp_anim: f32) {
         let sr = ctx.screen_rect();
-        let left = sr.left(); // The tool rail floats over the canvas.
+        let left = sr.left();
         let right = sr.right() - INSPECTOR_W * insp_anim;
-        self.canvas_rect = Rect::from_min_max(pos2(left, sr.top()), pos2(right.max(left + 40.0), sr.bottom()));
+        // minimized windows report no size, fitting the board to that ruins the view
+        if ctx.input(|i| i.viewport().minimized) != Some(true) && sr.is_positive() {
+            self.canvas_rect = Rect::from_min_max(pos2(left, sr.top()), pos2(right.max(left + 40.0), sr.bottom()));
+        }
 
         if !self.vp_initialized {
             self.vp_initialized = true;
@@ -21,7 +21,6 @@ impl RefboardApp {
             }
         }
 
-        // Background + optional grid
         let bg_id = self.active_board().background.clone();
         let bg = bg_color(&bg_id);
         let light = is_light_bg(&bg_id);
@@ -31,7 +30,6 @@ impl RefboardApp {
 
         let grid_mode = self.state.settings.grid_mode.as_str();
         if grid_mode == "dots" || grid_mode == "lines" {
-            // World-anchored adaptive power-of-2 spacing so the grid stays crisp & locked while zooming/panning
             let ppp = ctx.pixels_per_point();
             let look = GridLook::on(ppp, ctx.input(|i| i.viewport().monitor_size).map(|s| s * ppp));
             let mut world_step = 32.0_f32;
@@ -44,7 +42,6 @@ impl RefboardApp {
             let step = world_step * self.vp.zoom;
             let ox = self.vp.x.rem_euclid(step);
             let oy = self.vp.y.rem_euclid(step);
-            // 9% black or white, the same for both patterns. `from_white_alpha` would come out far stronger.
             let gcol = if light { Color32::from_black_alpha(23) } else { Color32::from_rgba_premultiplied(23, 23, 23, 23) };
             let c = self.canvas_rect;
             let along = |from: f32, off: f32, to: f32| (0..).map(move |i| from + off + i as f32 * step).take_while(move |v| *v < to);
@@ -56,7 +53,6 @@ impl RefboardApp {
                     }
                 }
             } else {
-                // On whole pixels, and with nothing painted twice where lines cross.
                 let w = look.line;
                 let mut m = Mesh::default();
                 let xs: Vec<f32> = along(c.left(), ox, c.right()).map(snap).collect();
@@ -85,10 +81,8 @@ impl RefboardApp {
         let real_items = self.glide_begin(ctx);
         let real_items = self.stage_begin(ctx, real_items);
 
-        // Zero-clone index sort (no BoardItem/String copying per frame!)
         let sorted_idx = self.paint_order();
 
-        // Collect collapsed section rects so their contents stay hidden
         let collapsed_sections: Vec<Rect> = self
             .active_board()
             .items
@@ -97,17 +91,16 @@ impl RefboardApp {
             .map(|i| Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h)))
             .collect();
 
-        // Viewport culling: only paint items intersecting the visible canvas (with generous rotation margin)
         let cull_rect = self.canvas_rect.expand(48.0);
         {
             let items = &self.active_board().items;
             for &idx in &sorted_idx {
                 let item = &items[idx];
                 if self.editing_id.as_deref() == Some(item.id.as_str()) {
-                    continue; // Drawn by inline TextEdit below
+                    continue;
                 }
                 if self.crop.as_ref().is_some_and(|c| c.item_id == item.id) {
-                    continue; // Drawn by the crop overlay
+                    continue;
                 }
                 if item.r#type != "section" && !collapsed_sections.is_empty() {
                     let ctr = pos2(item.x + item.w * 0.5, item.y + item.h * 0.5);
@@ -136,7 +129,6 @@ impl RefboardApp {
         self.glide_end(real_items);
         self.vp.x -= dx;
         self.paint_exits(&p, light);
-        // Everything painted from here on (outlines, guides, editors) keeps its colour.
         if let Some(area) = self.gray_area(ctx) {
             if let Some(g) = &self.gray {
                 g.area(&p, area);
@@ -145,9 +137,8 @@ impl RefboardApp {
         self.paint_crop(&p);
 
         self.draw_inline_editor(ctx, &p, layer, light);
-        let sorted_idx = self.paint_order(); // Leaving the editor can remove an empty text.
+        let sorted_idx = self.paint_order();
 
-        // Screen-space hover & selection outlines (always razor-sharp 2px at ANY zoom!)
         let mut custom_rotate_cursor: Option<(Pos2, f32)> = None;
         let ptr_pos = ctx.input(|i| i.pointer.hover_pos());
         let space_held = self.editing_id.is_none() && ctx.input(|i| i.key_down(Key::Space));
@@ -166,11 +157,9 @@ impl RefboardApp {
             && self.popup.is_none()
             && !ctx.is_pointer_over_area();
 
-        // Update canvas pointer interactions
         self.handle_canvas_input(ctx, &sorted_idx, in_canvas, space_held, &mut custom_rotate_cursor);
         let sorted_idx = self.paint_order();
 
-        // Draw snap guides
         for &(is_v, pos) in &self.snap_guides {
             let st = Stroke::new(1.0_f32, self.board_accent());
             if is_v {
@@ -196,7 +185,6 @@ impl RefboardApp {
             }
         }
 
-        // Hover outline
         if self.interaction.is_none() {
             if let Some(hid) = self.hovered_id.as_ref().filter(|_| self.glide.is_none()) {
                 if !self.selected.contains(hid) {
@@ -209,9 +197,7 @@ impl RefboardApp {
             }
         }
 
-        // Selected outlines + handles
         let show_handles = self.selected.len() == 1 && self.editing_id.is_none();
-        // While items are carried the input is a frame ahead of the paint, so an outline would run in front.
         let carrying = matches!(self.interaction, Some(Interaction::Drag { moved: true, .. }));
         for &idx in &sorted_idx {
             let item = &self.active_board().items[idx];
@@ -235,7 +221,6 @@ impl RefboardApp {
             }
         }
 
-        // Draw live preview for moodboard creation tools
         if let Some(Interaction::Draw {
             tool,
             start_world,
@@ -247,7 +232,6 @@ impl RefboardApp {
             self.paint_draw_preview(&p, *tool, *start_world, *cur_world, shift);
         }
 
-        // Marquee box
         if let Some(Interaction::Marquee { start_screen, .. }) = &self.interaction {
             if let Some(cur) = ptr_pos {
                 let r = Rect::from_two_pos(*start_screen, cur);
@@ -256,7 +240,6 @@ impl RefboardApp {
             }
         }
 
-        // Floating angle readout badge during rotation
         if let Some(Interaction::Rotate { item_id, .. }) = &self.interaction {
             if let Some(it) = self.active_board().items.iter().find(|i| &i.id == item_id) {
                 if let Some(cur) = ptr_pos {
@@ -271,12 +254,10 @@ impl RefboardApp {
             }
         }
 
-        // Empty state
         if sorted_idx.is_empty() {
             self.draw_empty_state(ctx, light);
         }
 
-        // Quick-spawn '+' handles on hovered object ONLY when Arrow tool is selected!
         if self.workspace == Workspace::Moodboard && self.tool == Tool::Arrow && self.interaction.is_none() {
             if let Some(ref hid) = self.hovered_id {
                 if let Some(target) = self.active_board().items.iter().find(|i| &i.id == hid && i.r#type != "arrow" && i.r#type != "separator") {
@@ -291,7 +272,6 @@ impl RefboardApp {
             }
         }
 
-        // Selected arrow draggable endpoint handles
         if self.selected.len() == 1 && self.editing_id.is_none() {
             if let Some(it) = self.active_board().items.iter().find(|i| i.id == self.selected[0] && i.r#type == "arrow" && !i.locked) {
                 let (wa, _, wb, _) = arrow_endpoints_world(&self.active_board().items, it);
@@ -302,7 +282,6 @@ impl RefboardApp {
             }
         }
 
-        // Active Hand Tool badge
         if space_held || (self.workspace == Workspace::Moodboard && self.tool == Tool::Pan) {
             let br = Rect::from_min_size(
                 pos2(self.canvas_rect.left() + 12.0 + RAIL_W * rail_anim, self.canvas_rect.top() + 12.0 + top_pad),
@@ -310,10 +289,9 @@ impl RefboardApp {
             );
             p.rect_filled(br, 4.0, th().accent);
             icons::draw(&p, Rect::from_center_size(pos2(br.left() + 15.0, br.center().y), vec2(13.0, 13.0)), Icon::Hand, Color32::WHITE);
-            p.text(pos2(br.left() + 27.0, br.center().y), Align2::LEFT_CENTER, "Hand Tool", FontId::proportional(11.0), Color32::WHITE);
+            p.text(pos2(br.left() + 27.0, br.center().y), Align2::LEFT_CENTER, "Pan", FontId::proportional(11.0), Color32::WHITE);
         }
 
-        // Paint crisp GPU rotate cursor above everything when hovering/dragging rotation zone
         if let Some((cp, ang)) = custom_rotate_cursor {
             let fg = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("rot_cursor_layer")));
             ctx.set_cursor_icon(CursorIcon::None);
@@ -321,7 +299,6 @@ impl RefboardApp {
         }
     }
 
-    /// Item indices from back to front; sections lie below everything else.
     pub(super) fn paint_order(&self) -> Vec<usize> {
         let items = &self.active_board().items;
         let mut idx: Vec<usize> = (0..items.len()).collect();
@@ -329,7 +306,31 @@ impl RefboardApp {
         idx
     }
 
-    pub(super) fn paint_item(&self, p: &Painter, item: &BoardItem, light: bool) -> Option<String> {
+    pub(super) fn paint_item(&self, p: &Painter, item: &BoardItem, light: bool) {
+        // pictures and text turn themselves, everything else gets spun after the fact
+        let spin = item.rotation.abs() > 0.01 && matches!(item.r#type.as_str(), "shape" | "separator" | "swatch" | "palette" | "link");
+        if !spin {
+            return self.paint_flat(p, item, light);
+        }
+        let start = p.ctx().graphics_mut(|g| g.entry(p.layer_id()).next_idx().0);
+        self.paint_flat(p, item, light);
+        let rect = Rect::from_min_size(self.world_to_screen(pos2(item.x, item.y)), vec2(item.w, item.h) * self.vp.zoom);
+        let rad = item.rotation.to_radians();
+        let clip = Rect::from_points(&rotated_rect_corners(rect, rad)).intersect(p.clip_rect());
+        p.ctx().graphics_mut(|g| {
+            let list = g.entry(p.layer_id());
+            for i in start..list.next_idx().0 {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                    if s.clip_rect != p.clip_rect() {
+                        s.clip_rect = clip;
+                    }
+                    rounding::turn(&mut s.shape, rect.center(), rad);
+                });
+            }
+        });
+    }
+
+    fn paint_flat(&self, p: &Painter, item: &BoardItem, light: bool) {
         let tl = self.world_to_screen(pos2(item.x, item.y));
         let sz = vec2(item.w * self.vp.zoom, item.h * self.vp.zoom);
         let rect = Rect::from_min_size(tl, sz);
@@ -341,7 +342,6 @@ impl RefboardApp {
             "image" => {
                 if let Some(ref aid) = item.asset_id {
                     let tex = match &self.picture_ids {
-                        // A picture is being taken: images go by number, odd ones in grayscale.
                         Some(ids) => ids.get(aid).map(|n| egui::TextureId::User(n * 2 + item.grayscale as u64)),
                         None => self.tex(aid).map(|t| t.id()),
                     };
@@ -372,7 +372,6 @@ impl RefboardApp {
                             );
                         }
                     }
-                    // Bottom-right extracted color swatches right on the image!
                     if rot.abs() < 0.01 && sz.x > 88.0 && sz.y > 48.0 {
                         if let Some(asset) = self.asset_by_id(aid) {
                             let at = image_swatch_rects(rect, asset.palette.len(), corner);
@@ -420,10 +419,9 @@ impl RefboardApp {
                     p.rect_filled(draw_r, if set.is_some() { 0.0 } else { 6.0 }, fill);
                     icons::draw_dashed_rect(p, draw_r, 5.0, 4.0, st);
                 }
-                // Small collapse toggle badge on the top-left
                 let mut chev_r = section_collapse_rect(rect);
                 if self.picture_ids.is_some() {
-                    chev_r.max.x = rect.left() - 5.0; // A picture has no button; the title takes its place.
+                    chev_r.max.x = rect.left() - 5.0;
                 } else {
                     p.rect_filled(chev_r, 3.0, Color32::from_rgba_unmultiplied(34, 34, 34, 180));
                     icons::draw(
@@ -455,7 +453,6 @@ impl RefboardApp {
             "swatch" => {
                 let hx = item.hex.as_deref().unwrap_or("#3892BA");
                 let col = parse_hex(hx).unwrap_or(th().accent);
-                // Swatches from before 3.6 keep their smaller labels.
                 let label = item.scale.map_or(1.0, |s| s * SWATCH_FONT / 10.5);
                 let lz = label * self.vp.zoom;
                 let meta_h = (38.0 * lz).min(rect.height() * 0.42);
@@ -551,7 +548,7 @@ impl RefboardApp {
                     &cp,
                     rect.min + vec2(10.0, 28.0),
                     Align2::LEFT_TOP,
-                    item.title.as_deref().unwrap_or("Web Reference"),
+                    item.title.as_deref().unwrap_or("Link"),
                     FontId::proportional(13.0),
                     th().text,
                     max_w,
@@ -639,10 +636,8 @@ impl RefboardApp {
                 th().warning,
             );
         }
-        None
     }
 
-    /// The accent for outlines on the board itself: darker when a bright one would vanish on white.
     pub(super) fn board_accent(&self) -> Color32 {
         let a = th().accent;
         if is_light_bg(&self.active_board().background) && on_color(a) != Color32::WHITE {
@@ -653,6 +648,7 @@ impl RefboardApp {
     }
 
     pub(super) fn paint_sel_box(&self, p: &Painter, item: &BoardItem, selected: bool, handles: bool, light: bool) {
+        let e = self.picked_for(&item.id);
         let pad = 2.0;
         let tl = self.world_to_screen(pos2(item.x, item.y));
         let r = Rect::from_min_size(tl, vec2(item.w * self.vp.zoom, item.h * self.vp.zoom)).expand(pad);
@@ -670,6 +666,7 @@ impl RefboardApp {
         } else {
             self.board_accent()
         };
+        let col = if selected { col.gamma_multiply(0.55 + 0.45 * e) } else { col.gamma_multiply(e) };
         let st = Stroke::new(2.0_f32, col);
         if item.locked && selected {
             for i in 0..4 {
@@ -681,16 +678,13 @@ impl RefboardApp {
 
         if handles {
             let is_line = item.r#type == "separator" || item.r#type == "arrow";
-            // Corners (14px solid circles -> radius 7)
             for c in &corners {
-                p.circle_filled(*c, 7.0, self.board_accent());
+                p.circle_filled(*c, 7.0 * e, self.board_accent());
             }
             if !is_line {
-                // Edge midpoints (11px solid circles -> radius 5.5)
-                // Text only has side handles, which set where it wraps.
                 for i in (0..4).filter(|i| !is_textual(item) || i % 2 == 1) {
                     let mid = corners[i].lerp(corners[(i + 1) % 4], 0.5);
-                    p.circle_filled(mid, 5.5, self.board_accent());
+                    p.circle_filled(mid, 5.5 * e, self.board_accent());
                 }
             }
         }
@@ -724,7 +718,6 @@ impl RefboardApp {
                     p.circle_filled(pt, 4.0, Color32::WHITE);
                     p.circle_stroke(pt, 4.0, Stroke::new(1.5_f32, self.board_accent()));
                 }
-                // Show subtle anchor dots on snapped objects
                 for snap in [snap_a, snap_b].into_iter().flatten() {
                     if let Some(target) = items.iter().find(|x| x.id == snap.0) {
                         for side in 0..4u8 {
@@ -794,7 +787,6 @@ impl RefboardApp {
             });
         let ctrl = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
-        // Zoom (egui 0.31 routes Ctrl+scroll & trackpad pinch into zoom_delta!) / Pan with wheel
         if in_canvas {
             if let Some(p) = ptr_pos {
                 if (zoom_delta - 1.0).abs() > 0.001 {
@@ -811,17 +803,15 @@ impl RefboardApp {
                         self.vp.y += scroll.y;
                     }
                     self.sync_vp_to_board();
-                    self.schedule_save();
+                    self.schedule_view_save();
                 }
             }
         }
 
-        // Crop & eyedropper own the pointer; the normal tools below only see it when they are off.
         let tool_mode = self.tool_mode_active();
         if tool_mode {
             self.tool_mode_input(ctx, sorted_idx, in_canvas, space_held);
         }
-        // Pressing anywhere on the canvas outside the inline editor finishes the edit.
         let over_editor = self.editing_id.is_some() && ptr_pos.is_some_and(|q| self.edit_rect.expand(6.0).contains(q));
         if self.editing_id.is_some() && in_canvas && !over_editor && (primary_pressed || secondary_clicked) {
             self.finish_edit();
@@ -829,7 +819,6 @@ impl RefboardApp {
         let sorted_idx = &self.paint_order()[..];
         let in_canvas = in_canvas && !tool_mode && (!over_editor || middle_pressed);
 
-        // Enter starts typing in the selected text or note.
         if let ([id], None, None, None) = (self.selected.as_slice(), &self.editing_id, &self.interaction, &self.popup) {
             let id = id.clone();
             let typable = self.active_board().items.iter().any(|i| i.id == id && (is_textual(i) || i.r#type == "sticky"));
@@ -840,7 +829,6 @@ impl RefboardApp {
         let plus = self.note_plus_buttons(ptr_pos.filter(|_| in_canvas));
         let over_plus = plus.as_ref().and_then(|(_, at)| at.iter().position(|c| ptr_pos.is_some_and(|q| (q - *c).length() <= 12.0)));
 
-        // Right-click context menu (check bottom-right image swatches first!)
         if in_canvas && secondary_clicked {
             if let Some(pos) = ptr_pos {
                 if let Some(hx) = self.hit_image_swatch(sorted_idx, pos) {
@@ -867,7 +855,6 @@ impl RefboardApp {
             }
         }
 
-        // Double-click image -> Lightbox, text/sticky/section -> inline edit, link -> open
         if in_canvas && double_clicked {
             if let Some(pos) = ptr_pos {
                 if let Some(hit) = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos)).cloned() {
@@ -882,12 +869,12 @@ impl RefboardApp {
                             }
                         }
                         "heading" | "text" | "sticky" | "section" | "arrow" if !hit.locked => {
-                            self.selected = vec![hit.id.clone()]; // Not the rest of its group.
+                            self.selected = vec![hit.id.clone()];
                             self.begin_edit(ctx, &hit.id, false);
                         }
                         "link" => {
                             if let Some(ref u) = hit.source_url {
-                                let _ = open::that(u);
+                                self.open_link(u);
                             }
                         }
                         _ => {}
@@ -896,9 +883,8 @@ impl RefboardApp {
             }
         }
 
-        // Hit-test resize handles / outer rotation ring on single selected unlocked item
         let mut hover_handle: Option<(String, Handle)> = None;
-        let mut hover_rot: Option<(String, f32, f32)> = None; // (id, side_base_angle, item_rot)
+        let mut hover_rot: Option<(String, f32, f32)> = None;
         if self.interaction.is_none() && in_canvas && self.selected.len() == 1 && self.editing_id.is_none() {
             if let Some(pos) = ptr_pos {
                 if let Some(it) = self.active_board().items.iter().find(|i| i.id == self.selected[0]) {
@@ -910,7 +896,7 @@ impl RefboardApp {
                         if over_plus.is_some() {
                         } else if let Some(h) = hit_resize_handle(r, it.rotation, pos, is_line).filter(|h| !text || h.sx_sy().0 != 0.0) {
                             hover_handle = Some((it.id.clone(), h));
-                        } else if !is_line {
+                        } else if !is_line && it.r#type != "section" {
                             if let Some(base_ang) = hit_rotate_zone(r, it.rotation, pos) {
                                 hover_rot = Some((it.id.clone(), base_ang, it.rotation));
                             }
@@ -920,7 +906,6 @@ impl RefboardApp {
             }
         }
 
-        // Cursor feedback when idle
         if self.interaction.is_none() && in_canvas {
             if over_plus.is_some() {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -939,7 +924,6 @@ impl RefboardApp {
             }
         }
 
-        // Hover item tracking
         if self.interaction.is_none() && in_canvas {
             self.hovered_id = ptr_pos
                 .and_then(|pos| hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos)))
@@ -948,7 +932,6 @@ impl RefboardApp {
             self.hovered_id = None;
         }
 
-        // Start interaction
         if in_canvas && (primary_pressed || middle_pressed) {
             self.popup = None;
             if let Some(pos) = ptr_pos {
@@ -959,7 +942,6 @@ impl RefboardApp {
                         orig_vp: (self.vp.x, self.vp.y),
                     });
                 } else if primary_pressed {
-                    // Check quick-spawn '+' buttons ONLY when Arrow tool is selected
                     let mut handled_special = false;
                     if let Some((note, side)) = plus.as_ref().map(|x| &x.0).zip(over_plus) {
                         self.add_adjacent_note(ctx, note, side as u8);
@@ -980,22 +962,18 @@ impl RefboardApp {
                             }
                         }
                     }
-                    // Check selected arrow draggable endpoint handles
                     if !handled_special && self.selected.len() == 1 && self.editing_id.is_none() {
                         if let Some(it) = self.active_board().items.iter().find(|i| i.id == self.selected[0] && i.r#type == "arrow" && !i.locked).cloned() {
                             let (wa, _, wb, _) = arrow_endpoints_world(&self.active_board().items, &it);
                             if (pos - self.world_to_screen(wa)).length() <= 9.0 {
-                                self.push_undo();
-                                self.interaction = Some(Interaction::ConnectorEnd { item_id: it.id, is_start: true });
+                                self.interaction = Some(Interaction::ConnectorEnd { item_id: it.id, is_start: true, from: pos, moved: false });
                                 handled_special = true;
                             } else if (pos - self.world_to_screen(wb)).length() <= 9.0 {
-                                self.push_undo();
-                                self.interaction = Some(Interaction::ConnectorEnd { item_id: it.id, is_start: false });
+                                self.interaction = Some(Interaction::ConnectorEnd { item_id: it.id, is_start: false, from: pos, moved: false });
                                 handled_special = true;
                             }
                         }
                     }
-                    // Check section collapse toggle button
                     if !handled_special {
                         let toggle_sec_id = self.active_board().items.iter().rev().find_map(|it| {
                             if it.r#type != "section" { return None; }
@@ -1016,12 +994,12 @@ impl RefboardApp {
                         }
                     }
                     if handled_special {
-                        // Already handled
                     } else if let Some((id, base_ang, orig_rot)) = hover_rot {
                         if let Some(it) = self.active_board().items.iter().find(|i| i.id == id).cloned() {
                             let c = self.world_to_screen(pos2(it.x + it.w * 0.5, it.y + it.h * 0.5));
-                            self.push_undo();
                             self.interaction = Some(Interaction::Rotate {
+                                from: pos,
+                                moved: false,
                                 item_id: id,
                                 side_base_angle: base_ang,
                                 center_screen: c,
@@ -1031,8 +1009,9 @@ impl RefboardApp {
                         }
                     } else if let Some((id, handle)) = hover_handle {
                         if let Some(it) = self.active_board().items.iter().find(|i| i.id == id).cloned() {
-                            self.push_undo();
                             self.interaction = Some(Interaction::Resize {
+                                from: pos,
+                                moved: false,
                                 handle,
                                 item_id: id,
                                 start_world: self.screen_to_world(pos),
@@ -1056,19 +1035,17 @@ impl RefboardApp {
                         if shift {
                             self.toggle_selected(&hit_id, ctrl);
                         } else if ctrl {
-                            self.selected = vec![hit_id.clone()]; // One member of a group.
+                            self.selected = vec![hit_id.clone()];
                             self.alone = Some(hit_id);
                         } else {
                             if !self.selected.contains(&hit_id) {
                                 self.selected = vec![hit_id.clone()];
                             }
-                            // Editing and cropping also leave one member selected; it still moves with its group.
                             if self.alone.as_ref() != Some(&hit_id) {
                                 self.alone = None;
                                 self.whole_groups();
                             }
                         }
-                        // Dragging a section takes along every unlocked item inside it.
                         let drag_set = self.with_contents(&self.selected, false);
                         let drag_items: Vec<DragItem> = self
                             .active_board()
@@ -1111,10 +1088,23 @@ impl RefboardApp {
             }
         }
 
-        // Update active interaction (ZERO allocations!)
         if let Some(pos) = ptr_pos {
             let mut active = self.interaction.take();
+            if let Some(
+                Interaction::Rotate { from, moved, .. } | Interaction::Resize { from, moved, .. } | Interaction::ConnectorEnd { from, moved, .. },
+            ) = &mut active
+            {
+                if !*moved && *from != pos {
+                    *moved = true;
+                    self.push_undo();
+                }
+            }
             match &mut active {
+                Some(
+                    Interaction::Rotate { moved: false, .. }
+                    | Interaction::Resize { moved: false, .. }
+                    | Interaction::ConnectorEnd { moved: false, .. },
+                ) => {}
                 Some(Interaction::Pan { start_screen, orig_vp }) => {
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
                     self.vp.x = orig_vp.0 + (pos.x - start_screen.x);
@@ -1129,7 +1119,6 @@ impl RefboardApp {
                     let cur = self.screen_to_world(pos);
                     let mut dx = cur.x - start_world.x;
                     let mut dy = cur.y - start_world.y;
-                    // Measured on screen, so a click is a click at every zoom.
                     if !*moved && vec2(dx, dy).length() * self.vp.zoom > 3.0 {
                         *moved = true;
                         self.picker = None;
@@ -1172,6 +1161,7 @@ impl RefboardApp {
                     center_screen,
                     start_angle,
                     orig_rot,
+                    ..
                 }) => {
                     let cur_ang = (pos.y - center_screen.y).atan2(pos.x - center_screen.x);
                     let mut raw = *orig_rot + (cur_ang - *start_angle).to_degrees();
@@ -1200,6 +1190,7 @@ impl RefboardApp {
                     aspect,
                     keep_aspect,
                     orig_font,
+                    ..
                 }) => {
                     let cur = self.screen_to_world(pos);
                     let dx = cur.x - start_world.x;
@@ -1209,7 +1200,6 @@ impl RefboardApp {
                     let ldx = dx * cos + dy * sin;
                     let ldy = -dx * sin + dy * cos;
                     let (sx, sy) = handle.sx_sy();
-                    // Things placed while zoomed in may start out smaller.
                     let (min_w, min_h) = (ow.clamp(1.0, 32.0), oh.clamp(1.0, 24.0));
                     let lock = if *keep_aspect { !shift } else { shift };
 
@@ -1233,9 +1223,8 @@ impl RefboardApp {
                         if it.r#type == "sticky" {
                             (it.w, it.h, it.min_h) = (nw, nh, Some(nh));
                         } else if sy == 0.0 {
-                            (it.w, it.auto_width) = (nw, false); // Sides set where the text wraps.
+                            (it.w, it.auto_width) = (nw, false);
                         } else {
-                            // Corners scale the text itself.
                             let k = ((ow + sx * ldx) / ow).max((oh + sy * ldy) / oh).clamp(2.0 / *orig_font, 400.0 / *orig_font);
                             it.font_size = Some(*orig_font * k);
                             it.w = ow * k;
@@ -1261,7 +1250,7 @@ impl RefboardApp {
                 Some(Interaction::Draw { cur_world, .. }) => {
                     *cur_world = self.screen_to_world(pos);
                 }
-                Some(Interaction::ConnectorEnd { item_id, is_start }) => {
+                Some(Interaction::ConnectorEnd { item_id, is_start, .. }) => {
                     let wp = self.screen_to_world(pos);
                     let max_d = 32.0 / self.vp.zoom;
                     let snap = nearest_connector_anchor(&self.active_board().items, wp, max_d, None);
@@ -1294,7 +1283,6 @@ impl RefboardApp {
             self.interaction = active;
         }
 
-        // Release interaction
         let pan_released = !primary_down && !middle_down && matches!(self.interaction, Some(Interaction::Pan { .. }));
         if pan_released || primary_released || (!primary_down && matches!(self.interaction, Some(Interaction::Drag { .. } | Interaction::Resize { .. } | Interaction::Rotate { .. } | Interaction::Draw { .. } | Interaction::Marquee { .. } | Interaction::ConnectorEnd { .. }))) {
             if let Some(done) = self.interaction.take() {
@@ -1302,7 +1290,7 @@ impl RefboardApp {
                 match done {
                     Interaction::Pan { .. } => {
                         self.sync_vp_to_board();
-                        self.schedule_save();
+                        self.schedule_view_save();
                     }
                     Interaction::Drag { moved, items, .. } if moved => {
                         self.schedule_save();
@@ -1315,12 +1303,14 @@ impl RefboardApp {
                             self.item_clicked(at, ctx.input(again));
                             if !ctrl && self.editing_id.is_none() {
                                 self.alone = None;
-                                self.whole_groups(); // Also after one member was picked with Ctrl.
+                                self.whole_groups();
                             }
                         }
                     }
-                    Interaction::Resize { .. } | Interaction::Rotate { .. } | Interaction::ConnectorEnd { .. } => {
-                        self.schedule_save();
+                    Interaction::Resize { moved, .. } | Interaction::Rotate { moved, .. } | Interaction::ConnectorEnd { moved, .. } => {
+                        if moved {
+                            self.schedule_save();
+                        }
                     }
                     Interaction::Draw {
                         tool,
@@ -1370,28 +1360,20 @@ impl RefboardApp {
     }
 }
 
-/// How heavy the board's pattern is, in points.
 #[derive(Debug, PartialEq)]
 pub(super) struct GridLook {
     pub line: f32,
-    /// Radius of a dot.
     pub dot: f32,
-    /// Distances between lines or dots, compared with a display at its usual scaling.
     pub spread: f32,
 }
 
 impl GridLook {
-    /// The same visual weight on every display. Windows' scaling says how large things should be;
-    /// a large display left at 100% is judged by its pixels instead (1080 on the short side = 1).
     pub fn on(ppp: f32, monitor_px: Option<Vec2>) -> Self {
         let k = monitor_px.map_or(0.0, |s| s.min_elem() / 1080.0).clamp(0.0, 4.0).max(ppp);
-        // Whole pixels, or lines would blur.
         Self { line: (1.33 * k).round().max(1.0) / ppp, dot: 1.25 * k / ppp, spread: k / ppp }
     }
 }
 
-/// Tops of a swatch's name and colour code in the strip from `top` to `bottom`, centred as a block.
-/// The two never overlap: a strip too low for both keeps the name, and one too low for that is empty.
 pub(super) fn swatch_label_tops(top: f32, bottom: f32, name_h: f32, hex_h: f32) -> (Option<f32>, Option<f32>) {
     let room = bottom - top;
     if name_h + hex_h <= room {

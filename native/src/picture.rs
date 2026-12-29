@@ -1,6 +1,3 @@
-//! Pictures of a board, or of one image on it, made without the GPU: the meshes egui would have
-//! drawn are filled in memory at any size, with the original files as textures.
-
 use crate::crop::{self, Region};
 use crate::mem::{decode_turn, shrink};
 use eframe::egui::epaint::Vertex;
@@ -10,24 +7,16 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-/// A board, ready to be filled in.
 pub struct Shot {
-    /// Output pixels.
     pub size: [u32; 2],
-    /// Mesh points times this are output pixels.
     pub ppp: f32,
     pub bg: Color32,
-    /// Show the result in values of grey.
     pub gray: bool,
-    /// Clip rectangle in points and mesh, in paint order.
     pub parts: Vec<(Rect, Mesh)>,
-    /// `TextureId::Managed(0)`.
     pub font: ColorImage,
-    /// `TextureId::User(n * 2 + g)` is `files[n]`, in grey when `g` is 1.
     pub files: Vec<Option<String>>,
 }
 
-/// One image by itself, at its original resolution.
 pub struct Single {
     pub file: Option<String>,
     pub region: Region,
@@ -42,15 +31,12 @@ pub enum Job {
 
 pub enum To {
     File(PathBuf),
-    /// `was`: the clipboard's sequence number when the copy was asked for.
     Clipboard { was: u32 },
 }
 
-/// What stands in for an image whose file can't be read.
 const MISSING: Color32 = Color32::from_rgb(0x22, 0x22, 0x28);
 const MAX_PIXELS: u64 = 100_000_000;
 
-/// The picture, and how many image files could not be read.
 pub fn render(job: &Job, assets_dir: &Path) -> Result<(RgbaImage, usize), String> {
     match job {
         Job::Board(s) => board(s, assets_dir),
@@ -58,12 +44,10 @@ pub fn render(job: &Job, assets_dir: &Path) -> Result<(RgbaImage, usize), String
     }
 }
 
-/// PNG, or JPG when the name says so.
 pub fn save(img: &RgbaImage, path: &Path) -> Result<(), String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let mut out = Cursor::new(Vec::new());
     let done = if matches!(ext.as_str(), "jpg" | "jpeg") {
-        // JPG has no transparency, so what is behind becomes white.
         let mut flat = RgbImage::new(img.width(), img.height());
         for (to, from) in flat.pixels_mut().zip(img.pixels()) {
             let [r, g, b, a] = from.0.map(u32::from);
@@ -74,7 +58,6 @@ pub fn save(img: &RgbaImage, path: &Path) -> Result<(), String> {
         img.write_to(&mut out, ImageFormat::Png)
     };
     done.map_err(|e| format!("Encode failed: {e}"))?;
-    // Beside it first, so there is never half a picture under the real name.
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let written = fs::write(&part, out.into_inner()).and_then(|_| fs::rename(&part, path));
@@ -85,7 +68,6 @@ pub fn save(img: &RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 fn open(assets_dir: &Path, file: Option<&str>) -> Option<DynamicImage> {
-    // Names come from board files, which may be hand-made: never leave the assets folder.
     let clean = Path::new(file?).file_name()?;
     image::load_from_memory(&fs::read(assets_dir.join(clean)).ok()?).ok()
 }
@@ -127,7 +109,6 @@ fn board(s: &Shot, assets_dir: &Path) -> Result<(RgbaImage, usize), String> {
     let mut out = RgbaImage::from_pixel(w, h, image::Rgba([r, g, b, 255]));
     let gray = Gray::new();
     let mut missing = std::collections::HashSet::new();
-    // One original at a time: neighbours in paint order often share it, distant ones rarely do.
     let mut last: Option<(usize, DynamicImage)> = None;
     for (clip, mesh) in &s.parts {
         let Some(area) = Area::of(*clip, s.ppp, w, h) else { continue };
@@ -142,7 +123,7 @@ fn board(s: &Shot, assets_dir: &Path) -> Result<(RgbaImage, usize), String> {
                 let tex = {
                     let _turn = decode_turn();
                     if last.as_ref().is_none_or(|l| l.0 != n) {
-                        drop(last.take()); // Freed before the next one is decoded.
+                        drop(last.take());
                         last = open(assets_dir, s.files.get(n).and_then(|f| f.as_deref())).map(|i| (n, i));
                     }
                     last.as_ref().map(|(_, img)| shrink(img, needed_edge(mesh, s.ppp, img.width(), img.height())))
@@ -173,7 +154,6 @@ fn flat(c: Color32) -> ColorImage {
     ColorImage::new([1, 1], c)
 }
 
-/// `value_of`, quick enough for millions of pixels.
 struct Gray {
     lin: [f32; 256],
     out: Vec<u8>,
@@ -189,7 +169,6 @@ impl Gray {
         });
         let mut g = Self { lin, out: Vec::new() };
         g.out = vec![0; Self::STEPS as usize + 1];
-        // Each grey comes back as itself; between two of them the nearer value wins.
         let mut from = 0;
         for v in 0..=255u8 {
             let to = if v == 255 {
@@ -224,9 +203,6 @@ impl Gray {
     }
 }
 
-/* ---------------- filling ---------------- */
-
-/// The pixels that may be painted: `x0..x1`, `y0..y1`.
 #[derive(Clone, Copy)]
 struct Area {
     x0: i64,
@@ -237,7 +213,6 @@ struct Area {
 
 impl Area {
     fn of(clip: Rect, ppp: f32, w: u32, h: u32) -> Option<Self> {
-        // `as` turns infinities into the ends of the range and NaN into nothing.
         let px = |v: f32, max: u32| ((v * ppp).round() as i64).clamp(0, max as i64);
         let a = Self { x0: px(clip.min.x, w), y0: px(clip.min.y, h), x1: px(clip.max.x, w), y1: px(clip.max.y, h) };
         (a.x0 < a.x1 && a.y0 < a.y1).then_some(a)
@@ -249,16 +224,14 @@ fn corners<'a>(m: &'a Mesh, tri: &[u32]) -> Option<[&'a Vertex; 3]> {
     v.iter().all(|v| v.pos.is_finite() && v.uv.is_finite()).then_some(v)
 }
 
-/// Twice the signed area.
 fn cross(a: Pos2, b: Pos2, c: Pos2) -> f64 {
     let (ax, ay) = (a.x as f64, a.y as f64);
     (b.x as f64 - ax) * (c.y as f64 - ay) - (b.y as f64 - ay) * (c.x as f64 - ax)
 }
 
-/// Longest edge a `w` by `h` image must have so that no pixel of it is skipped or invented.
 fn needed_edge(m: &Mesh, ppp: f32, w: u32, h: u32) -> u32 {
     let edge = w.max(h).max(1);
-    let mut ratio = f64::INFINITY; // Source pixels per output pixel, along a side.
+    let mut ratio = f64::INFINITY;
     for tri in m.indices.chunks_exact(3) {
         let Some([a, b, c]) = corners(m, tri) else { continue };
         let on_screen = cross(a.pos, b.pos, c.pos).abs() * (ppp as f64).powi(2);
@@ -281,15 +254,11 @@ fn fill(out: &mut RgbaImage, area: Area, m: &Mesh, ppp: f32, tex: &ColorImage) {
     }
 }
 
-/// Where the line from `a` to `b` crosses the height `y`. Always worked out from the same end, so
-/// two triangles sharing the edge get the very same number.
 fn crossing(a: [f64; 2], b: [f64; 2], y: f64) -> Option<f64> {
     let (a, b) = if (a[1], a[0]) <= (b[1], b[0]) { (a, b) } else { (b, a) };
     (a[1] <= y && y < b[1]).then(|| a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1])))
 }
 
-/// Fills the pixels whose middle lies inside. One exactly on an edge belongs to the triangle right
-/// of it or below it, so neighbours neither overlap nor leave a gap.
 fn triangle(out: &mut RgbaImage, area: Area, v: [&Vertex; 3], ppp: f32, tex: &ColorImage) {
     let p = v.map(|v| [v.pos.x as f64 * ppp as f64, v.pos.y as f64 * ppp as f64]);
     let det = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
@@ -297,7 +266,6 @@ fn triangle(out: &mut RgbaImage, area: Area, v: [&Vertex; 3], ppp: f32, tex: &Co
         return;
     }
     let [tw, th] = tex.size;
-    // Texture position in its pixels, then colour: all change evenly over the triangle.
     let at = v.map(|v| {
         let c = v.color.to_array().map(|c| c as f64 / 255.0);
         [v.uv.x as f64 * tw as f64 - 0.5, v.uv.y as f64 * th as f64 - 0.5, c[0], c[1], c[2], c[3]]
@@ -367,7 +335,6 @@ fn triangle(out: &mut RgbaImage, area: Area, v: [&Vertex; 3], ppp: f32, tex: &Co
     }
 }
 
-/// Premultiplied colour, 0 to 255, between the four nearest pixels. Beyond the edge it repeats.
 #[inline]
 fn sample(tex: &ColorImage, x: f32, y: f32) -> [f32; 4] {
     let [w, h] = tex.size;
@@ -385,12 +352,11 @@ fn sample(tex: &ColorImage, x: f32, y: f32) -> [f32; 4] {
     })
 }
 
-/// Lay a premultiplied colour over an opaque pixel, on the stored values as the screen does.
 #[inline]
 fn blend(d: &mut [u8], src: [f32; 4]) {
     let keep = 1.0 - src[3] / 255.0;
     for k in 0..3 {
-        d[k] = (src[k] + d[k] as f32 * keep + 0.5) as u8; // `as` stops at 255.
+        d[k] = (src[k] + d[k] as f32 * keep + 0.5) as u8;
     }
 }
 
@@ -445,7 +411,6 @@ mod tests {
 
     #[test]
     fn shared_edges_are_covered_exactly_once() {
-        // Half-transparent fans, turned to every angle: a seam or an overlap would show.
         let half = Color32::from_rgba_premultiplied(100, 0, 0, 128);
         for step in 0..40 {
             let turn = step as f32 * 0.16;
@@ -456,7 +421,6 @@ mod tests {
             for k in 0..n {
                 m.colored_vertex(mid + Vec2::angled(turn + k as f32 / n as f32 * std::f32::consts::TAU) * 40.0, half);
             }
-            // Every other triangle is wound the other way.
             for k in 0..n as u32 {
                 let (a, b) = (1 + k, 1 + (k + 1) % n as u32);
                 if k % 2 == 0 { m.add_triangle(0, a, b) } else { m.add_triangle(b, a, 0) }
@@ -472,7 +436,6 @@ mod tests {
                 }
             }
         }
-        // Edges that run through the middles of pixels.
         let a = boxed(Rect::from_min_max(pos2(2.5, 2.5), pos2(5.5, 8.5)), half);
         let b = boxed(Rect::from_min_max(pos2(5.5, 2.5), pos2(8.5, 8.5)), half);
         let (out, _) = draw(shot(10, 10, vec![(all(), a), (all(), b)]), Path::new(""));
@@ -492,12 +455,10 @@ mod tests {
         assert_eq!(rgb(&out, 1, 1), [20, 40, 60]);
         assert_eq!(rgb(&out, 6, 6), [20, 40, 60]);
 
-        // Zero alpha with colour adds light, as premultiplied blending does.
         let add = Color32::from_rgba_premultiplied(250, 1, 1, 0);
         let (out, _) = draw(shot(2, 2, vec![(all(), boxed(unit(), add))]), Path::new(""));
         assert_eq!(rgb(&out, 0, 0), [255, 41, 61]);
 
-        // Colours change evenly between corners.
         let mut m = Mesh::default();
         for (x, c) in [(0.0, Color32::BLACK), (100.0, Color32::WHITE)] {
             m.colored_vertex(pos2(x, 0.0), c);
@@ -543,7 +504,6 @@ mod tests {
         assert_eq!(rgb(&out, 1, 0), [40 + 16, 20 + 32, 48]);
     }
 
-    /// Four colours, one per quarter, and a file with a hole in it.
     fn files(d: &Path) {
         RgbaImage::from_fn(40, 20, |x, y| {
             image::Rgba(match (x < 20, y < 10) {
@@ -582,7 +542,6 @@ mod tests {
         let (out, missing) = draw(s, &d);
         assert_eq!(missing, 2, "each file counts once");
         assert_eq!([rgb(&out, 5, 5), rgb(&out, 35, 5), rgb(&out, 5, 15)], [[255, 0, 0], [0, 255, 0], [0, 0, 255]]);
-        // One to one: hard edges stay hard.
         assert_eq!([rgb(&out, 19, 5), rgb(&out, 20, 5)], [[255, 0, 0], [0, 255, 0]]);
         assert_eq!([rgb(&out, 45, 5), rgb(&out, 75, 5)], [[0, 255, 0], [255, 0, 0]]);
         let v = value_of([255, 0, 0]);
@@ -591,7 +550,6 @@ mod tests {
         assert_eq!(rgb(&out, 140, 10), [255, 255, 255]);
         assert_eq!(rgb(&out, 165, 5), [20, 40, 60], "a hole shows the board");
         let over = rgb(&out, 195, 5);
-        // egui's own premultiplying, so the result is what the screen shows.
         let c = Color32::from_rgba_unmultiplied(200, 100, 50, 128).to_array();
         for k in 0..3 {
             let want = c[k] as f32 + BG.to_array()[k] as f32 * (1.0 - 128.0 / 255.0);
@@ -606,7 +564,7 @@ mod tests {
         let d = dir("small");
         RgbImage::from_fn(800, 800, |x, y| image::Rgb([if (x + y) % 2 == 0 { 255 } else { 0 }; 3])).save(d.join("c.png")).unwrap();
         let mut s = shot(100, 100, vec![(all(), picture(0, Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), unit()))]);
-        s.files = vec![Some("../../c.png".into())]; // Only the name counts, not the folder.
+        s.files = vec![Some("../../c.png".into())];
         let (out, missing) = draw(s, &d);
         assert_eq!(missing, 0);
         assert!(out.pixels().all(|p| p.0[0].abs_diff(128) <= 2));
@@ -618,7 +576,6 @@ mod tests {
         let r = |w: f32| Rect::from_min_size(Pos2::ZERO, vec2(w, w * 0.5));
         assert_eq!(needed_edge(&picture(0, r(100.0), unit()), 2.0, 4000, 2000), 200);
         assert_eq!(needed_edge(&picture(0, r(9000.0), unit()), 1.0, 4000, 2000), 4000);
-        // Half of the image over the same room needs twice as much of it.
         let half = Rect::from_min_max(Pos2::ZERO, pos2(0.5, 0.5));
         assert_eq!(needed_edge(&picture(0, r(100.0), half), 2.0, 4000, 2000), 400);
         assert_eq!(needed_edge(&Mesh::default(), 1.0, 40, 20), 40);
@@ -652,7 +609,6 @@ mod tests {
         };
         let (i, _) = one("four.png", crop::FULL, (false, false), false).unwrap();
         assert_eq!((i.dimensions(), i.get_pixel(0, 0).0), ((40, 20), [255, 0, 0, 255]));
-        // The crop is in the file's own directions and the flip comes after it.
         let (i, _) = one("four.png", [0.25, 0.0, 1.0, 0.5], (true, false), false).unwrap();
         assert_eq!(i.dimensions(), (30, 10));
         assert_eq!([i.get_pixel(0, 0).0, i.get_pixel(29, 0).0], [[0, 255, 0, 255], [255, 0, 0, 255]]);
@@ -664,7 +620,6 @@ mod tests {
         let (i, _) = one("hole.png", crop::FULL, (false, false), true).unwrap();
         let p = i.get_pixel(9, 0).0;
         assert!(p[0] == p[1] && p[1] == p[2] && p[3] == 128);
-        // A sliver still has a pixel, and damaged numbers mean no crop.
         assert_eq!(one("four.png", [0.997, 0.0, 1.0, 1.0], (false, false), false).unwrap().0.dimensions(), (1, 20));
         assert_eq!(one("four.png", [f32::NAN, 0.0, 1.0, 1.0], (false, false), false).unwrap().0.dimensions(), (40, 20));
         assert!(one("broken.png", crop::FULL, (false, false), false).is_err());
@@ -694,8 +649,6 @@ mod tests {
         let _ = fs::remove_dir_all(d);
     }
 
-    /// The largest board picture, covered twice over with photographs. The limit is loose: tests
-    /// run unoptimised and next to each other.
     #[test]
     fn a_large_board_takes_seconds_not_minutes() {
         let d = dir("large");

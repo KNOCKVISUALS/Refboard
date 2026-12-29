@@ -16,17 +16,17 @@ mod model;
 mod palette;
 mod picture;
 mod refb;
+mod screen_pick;
 mod storage;
 mod theme;
 mod tiers;
+mod tray;
 mod updater;
 mod vector;
 mod win32;
 
 use eframe::egui;
 
-/// On Windows the icon comes from the executable's own resources, drawn for each size, and on a Mac
-/// from the app bundle; the empty one here only keeps eframe from setting its logo.
 fn load_app_icon() -> Option<egui::IconData> {
     if cfg!(any(windows, target_os = "macos")) {
         return Some(egui::IconData::default());
@@ -37,6 +37,13 @@ fn load_app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    // already running, that one takes the files
+    if !tray::claim(&storage::data_root(), &files) {
+        return Ok(());
+    }
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Refboard")
         .with_inner_size([1080.0, 720.0])
@@ -66,9 +73,6 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             let mut app = app::RefboardApp::new(cc);
-            // `refboard-native.exe board.refb`, or a board dropped onto the executable
-            #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-            let mut files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
             #[cfg(target_os = "macos")]
             {
                 let ctx = cc.egui_ctx.clone();

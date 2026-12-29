@@ -1,14 +1,8 @@
-//! Pure auto-arrange / packing algorithms. No UI types, so everything here is unit-testable.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
-    /// Tight skyline packing. Keeps every item's size.
     Pack,
-    /// Uniform cells; images are scaled to fit their cell.
     Grid,
-    /// Justified rows of equal height.
     Rows,
-    /// Masonry columns of equal width.
     Columns,
 }
 
@@ -16,7 +10,6 @@ pub enum Layout {
 pub struct BoxIn {
     pub w: f32,
     pub h: f32,
-    /// Images may be resized by Grid / Rows / Columns; notes, text and swatches never are.
     pub scalable: bool,
 }
 
@@ -27,13 +20,12 @@ pub struct Placed {
     pub scale: f32,
 }
 
-/// Arrange `boxes` with `gap` spacing into a block whose proportions approach `aspect` (w / h).
-/// Result is in input order, with the block's top-left at the origin.
 pub fn arrange(boxes: &[BoxIn], layout: Layout, gap: f32, aspect: f32) -> Vec<Placed> {
     if boxes.is_empty() {
         return Vec::new();
     }
     let gap = gap.max(0.0);
+    // weird window shapes make weird layouts, so keep it sane
     let aspect = if aspect.is_finite() { aspect.clamp(0.4, 3.0) } else { 1.5 };
     let boxes: Vec<BoxIn> = boxes
         .iter()
@@ -77,16 +69,15 @@ fn pack(boxes: &[BoxIn], gap: f32, aspect: f32) -> Vec<Placed> {
     best.map(|b| b.1).unwrap_or_default()
 }
 
-/// Bottom-left skyline packing into a strip of fixed width.
 fn skyline(boxes: &[BoxIn], order: &[usize], gap: f32, strip: f32) -> (Vec<Placed>, f32, f32) {
     const EPS: f32 = 0.01;
-    let mut sky: Vec<(f32, f32, f32)> = vec![(0.0, 0.0, strip)]; // x, y, width
+    let mut sky: Vec<(f32, f32, f32)> = vec![(0.0, 0.0, strip)];
     let mut out = vec![Placed::default(); boxes.len()];
     let (mut max_w, mut max_h) = (1.0_f32, 1.0_f32);
 
     for &i in order {
         let (w, h) = (boxes[i].w + gap, boxes[i].h + gap);
-        let mut best: Option<(f32, f32)> = None; // y, x
+        let mut best: Option<(f32, f32)> = None;
         for s in 0..sky.len() {
             let x = sky[s].0;
             if x + w > strip + EPS {
@@ -103,7 +94,6 @@ fn skyline(boxes: &[BoxIn], order: &[usize], gap: f32, strip: f32) -> (Vec<Place
                 best = Some((y, x));
             }
         }
-        // `strip` is at least as wide as the widest box, so x = 0 always fits.
         let (y, x) = best.unwrap_or((max_h, 0.0));
         out[i] = Placed { x, y, scale: 1.0 };
         max_w = max_w.max(x + w);
@@ -197,19 +187,13 @@ fn columns(boxes: &[BoxIn], gap: f32, aspect: f32) -> Vec<Placed> {
         .collect()
 }
 
-/* ---------------- justified blocks ---------------- */
-
-/// Consecutive items stacked vertically inside a row. Images in a cell share its width.
 struct Cell {
     from: usize,
     to: usize,
     fixed: bool,
-    /// Images: `width = slope * height + base`. Fixed: `base` is the width.
     slope: f32,
     base: f32,
-    /// Width at the preferred size.
     nat_w: f32,
-    /// Fixed cells only.
     h: f32,
 }
 
@@ -221,7 +205,6 @@ struct Spot {
     h: f32,
 }
 
-/// Cost of resizing by `k`: gentle at first, steep past about 1.6x so no single image is sacrificed.
 fn strain(k: f32) -> f32 {
     let l = k.ln().abs();
     l * l + 20.0 * (l - 0.47).max(0.0).powi(2)
@@ -235,7 +218,6 @@ fn cells(nat: &[BoxIn], gap: f32, stack_h: f32) -> Vec<Cell> {
         let mut h = nat[i].h;
         let limit = if nat[i].scalable { stack_h * 1.15 } else { stack_h };
         while j < nat.len() && j - i < 4 && nat[j].scalable == nat[i].scalable && h + gap + nat[j].h <= limit {
-            // Images in one stack end up equally wide, so only stack similar widths.
             let r = nat[j].w / nat[i].w;
             if nat[i].scalable && !(0.55..=1.8).contains(&r) {
                 break;
@@ -257,7 +239,6 @@ fn cells(nat: &[BoxIn], gap: f32, stack_h: f32) -> Vec<Cell> {
     out
 }
 
-/// Height at which this row's images fill `width`, or `None` if that would squash them.
 fn solve_row(row: &[Cell], gap: f32, width: f32) -> Option<f32> {
     let slope: f32 = row.iter().map(|c| c.slope).sum();
     let base: f32 = row.iter().map(|c| c.base).sum::<f32>() + gap * (row.len() - 1) as f32;
@@ -270,12 +251,11 @@ fn solve_row(row: &[Cell], gap: f32, width: f32) -> Option<f32> {
     ok.then_some(h)
 }
 
-/// Rows that all span exactly `width`, broken where holes and resizing are smallest overall.
 fn justify(nat: &[BoxIn], gap: f32, width: f32, stack_h: f32) -> Vec<Spot> {
     let cells = cells(nat, gap, stack_h);
     let total: f32 = nat.iter().map(|b| (b.w + gap) * (b.h + gap)).sum::<f32>().max(1.0);
     let n = cells.len();
-    let mut best = vec![(f32::INFINITY, 0usize); n + 1]; // cost, start of the last row
+    let mut best = vec![(f32::INFINITY, 0usize); n + 1];
     best[0].0 = 0.0;
     for i in 0..n {
         let min_w = |c: &Cell| if c.fixed { c.base } else { c.nat_w * 0.35 };
@@ -339,20 +319,12 @@ fn transposed(b: &[BoxIn]) -> Vec<BoxIn> {
     b.iter().map(|b| BoxIn { w: b.h, h: b.w, scalable: b.scalable }).collect()
 }
 
-/* ---------------- one-click arrange ---------------- */
-
-/// How good a finished layout is. Everything is 0 when perfect.
 #[derive(Clone, Copy, Debug)]
 struct Quality {
-    /// Share of the block's area that is neither item nor gap.
     holes: f32,
-    /// Share of the right and bottom edges no item reaches.
     ragged: f32,
-    /// Difference from the wanted proportions.
     skew: f32,
-    /// How far items stray from their preferred sizes.
     distort: f32,
-    /// How far items stray from their place in the reading order.
     order: f32,
 }
 
@@ -384,7 +356,6 @@ fn judge(spots: &[Spot], nat: &[BoxIn], gap: f32, aspect: f32) -> Quality {
     }
 }
 
-/// Indices of `(center x, center y, height)` boxes, left to right in bands from top to bottom.
 pub fn reading_order(items: &[(f32, f32, f32)]) -> Vec<usize> {
     let half = median(items.iter().map(|i| i.2).collect()).unwrap_or(1.0).max(1.0) * 0.5;
     let mut idx: Vec<usize> = (0..items.len()).collect();
@@ -399,8 +370,6 @@ pub fn reading_order(items: &[(f32, f32, f32)]) -> Vec<usize> {
     idx
 }
 
-/// Preferred sizes: bigger images stay bigger, but extremes are pulled towards the middle.
-/// The images' total area is kept, so arranging never grows or shrinks a board.
 fn preferred(boxes: &[BoxIn]) -> Vec<BoxIn> {
     let side = |b: &BoxIn| (b.w * b.h).sqrt();
     let Some(mid) = median(boxes.iter().filter(|b| b.scalable).map(side).collect()) else {
@@ -422,7 +391,6 @@ fn preferred(boxes: &[BoxIn]) -> Vec<BoxIn> {
         .collect()
 }
 
-/// Is what is on screen already as tidy as what we would produce?
 fn already_tidy(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32, best: &Quality) -> bool {
     let min = at.iter().fold((f32::INFINITY, f32::INFINITY), |m, p| (m.0.min(p.0), m.1.min(p.1)));
     let now: Vec<Spot> =
@@ -432,7 +400,6 @@ fn already_tidy(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32, best:
     if messier && q.cost() > best.cost() + 0.02 {
         return false;
     }
-    // Redo a tidy block only when the window shape changed enough to be worth resizing things.
     if q.skew > best.skew + 0.4 && q.skew * 0.35 > best.cost() + 0.12 {
         return false;
     }
@@ -445,12 +412,8 @@ fn already_tidy(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32, best:
     })
 }
 
-/// One-click arrange. `boxes` come in the order they should be read, `at` is each one's current
-/// top-left. Tries many justified and packed blocks and returns the best, or `None` when the
-/// current layout is already as good.
 pub fn smart(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32) -> Option<Vec<Placed>> {
     let mut placed = smart_once(boxes, at, gap, aspect)?;
-    // Settle now, so that pressing the button again finds nothing left to improve.
     for _ in 0..3 {
         let now: Vec<BoxIn> = boxes
             .iter()
@@ -478,7 +441,6 @@ fn smart_once(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32) -> Opti
     let flipped = transposed(&nat);
     let area: f32 = nat.iter().map(|b| (b.w + gap) * (b.h + gap)).sum();
 
-    // Big boards have so many ways to break rows that a few widths already give a clean fit.
     let widths: &[f32] =
         if boxes.len() > 150 { &[0.94, 1.0, 1.06] } else { &[0.8, 0.88, 0.94, 1.0, 1.06, 1.14, 1.25] };
 
@@ -505,7 +467,6 @@ fn smart_once(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32) -> Opti
             }
         }
     }
-    // Mostly notes and text: nothing can stretch, so tight packing may beat straight rows.
     if nat.iter().any(|b| !b.scalable) {
         let packed = pack(&nat, gap, aspect);
         consider(packed.iter().zip(&nat).map(|(p, b)| Spot { x: p.x, y: p.y, w: b.w, h: b.h }).collect());
@@ -587,7 +548,6 @@ mod tests {
         }
     }
 
-    /// Rough board: items scattered with overlaps. Notes are note-sized.
     fn board(n: usize, seed: u64, notes: bool) -> (Vec<BoxIn>, Vec<(f32, f32)>) {
         let mut s = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
         let mut r = move |lo: f32, hi: f32| {
@@ -636,7 +596,6 @@ mod tests {
                                 assert!(sx.max(sy) >= gap - 0.5, "n={n} seed={seed} {a:?} {c:?}");
                             }
                         }
-                        // Pressing again changes nothing at all.
                         assert!(smart(&nb, &nat_at, gap, 1.6).is_none(), "n={n} seed={seed} notes={notes}");
                         if n >= 5 {
                             let q = judge(&sp, &nat, gap, 1.6);

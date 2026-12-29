@@ -1,10 +1,8 @@
-//! Drives the real app frame by frame with synthetic input: no window, no GPU, and an isolated
-//! data folder (see `storage::resolve_data_root`). None of these touch the system clipboard.
-
 use super::*;
 use crate::arrange::Layout;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
 
+// normal laptop-ish window
 const SCREEN: Vec2 = vec2(1200.0, 800.0);
 
 pub(super) struct Rig {
@@ -13,7 +11,7 @@ pub(super) struct Rig {
     time: f64,
     pub(super) mods: Modifiers,
     screen: Vec2,
-    /// How long the app said it can sleep after the last frame.
+    ppp: f32,
     sleep: Duration,
 }
 
@@ -25,18 +23,24 @@ impl Rig {
         app.state.settings.auto_save = false;
         app.vp = Viewport::default();
         app.launch_peek_until = Instant::now();
-        let mut r = Self { ctx, app, time: 0.0, mods: Modifiers::NONE, screen: SCREEN, sleep: Duration::ZERO };
+        let mut r = Self { ctx, app, time: 0.0, mods: Modifiers::NONE, screen: SCREEN, ppp: 1.0, sleep: Duration::ZERO };
         r.frame(vec![]);
         r
     }
 
     pub(super) fn frame(&mut self, events: Vec<Event>) {
-        self.frame_after(0.4, events); // Long enough that separate clicks never read as double-clicks.
+        self.frame_after(0.4, events);
     }
 
     pub(super) fn frame_after(&mut self, secs: f64, events: Vec<Event>) {
         self.time += secs;
-        let input = RawInput {
+        let out = self.raw(events);
+        self.sleep = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        self.ctx.tessellate(out.shapes, self.ppp);
+    }
+
+    pub(super) fn raw(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
             time: Some(self.time),
             max_texture_side: Some(16384),
@@ -44,10 +48,9 @@ impl Rig {
             events,
             ..Default::default()
         };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.ppp);
         let app = &mut self.app;
-        let out = self.ctx.run(input, |ctx| app.ui(ctx));
-        self.sleep = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-        self.ctx.tessellate(out.shapes, 1.0);
+        self.ctx.run(input, |ctx| app.ui(ctx))
     }
 
     pub(super) fn sleep(&self) -> Duration {
@@ -99,7 +102,6 @@ impl Rig {
         panic!("timed out waiting for {what}");
     }
 
-    /// Register an image file with a distinct colour in every pixel.
     pub(super) fn asset(&mut self, w: u32, h: u32) -> String {
         let (_, assets, _) = storage::ensure_dirs();
         let id = uid("ast");
@@ -186,7 +188,6 @@ fn crop_cancel_and_click_away() {
         assert_eq!(r.item(&id).crop.is_some(), expect);
         assert_eq!(r.app.selected, vec![id.clone()]);
     }
-    // Deleting the image from under the crop tool must not leave it dangling.
     r.key(Key::C, Modifiers::SHIFT);
     r.app.delete_selected();
     r.frame(vec![]);
@@ -218,18 +219,16 @@ fn flip_and_grayscale_shortcuts_do_not_trigger_tools() {
 #[test]
 fn eyedropper_reads_exact_original_pixels() {
     let mut r = Rig::new();
-    // Larger than any proxy in use, so only the original file has these exact values.
     let a = r.asset(1000, 750);
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
     r.key(Key::E, Modifiers::NONE);
-    let p = r.at(-99.9, -49.9); // 100.1/400 of the width, 100.1/300 of the height
+    let p = r.at(-99.9, -49.9);
     r.hover(p);
     r.wait("pixels", |a| a.sampled(0, 0).is_some());
     let px = |x: u32, y: u32| Color32::from_rgb((x % 256) as u8, (y % 256) as u8, (x / 256 * 16 + y / 256) as u8);
     assert_eq!(r.app.sampled(0, 0), Some(px(250, 250)));
     assert_eq!(r.app.sampled(1, -1), Some(px(251, 249)));
 
-    // Flipped and cropped: still the pixel you are looking at.
     {
         let it = r.app.active_board_mut().items.iter_mut().find(|i| i.id == id).unwrap();
         it.flip_h = true;
@@ -318,12 +317,10 @@ fn arranging_inside_a_section_stays_inside_it() {
 fn textures_follow_zoom_and_off_screen_ones_are_freed() {
     let mut r = Rig::new();
     let a0 = r.asset(1600, 1200);
-    // Imports always leave a 512px thumbnail on disk; proxies are made from it.
     let (_, _, thumbs) = storage::ensure_dirs();
     image::RgbImage::new(512, 384).save(thumbs.join(format!("{a0}.jpg"))).unwrap();
     r.app.state.assets[0].thumb_name = Some(format!("{a0}.jpg"));
     let base = r.app.state.assets[0].clone();
-    // 300 distinct assets backed by one file, laid out 20 x 15.
     for i in 0..300 {
         let mut a = base.clone();
         a.id = format!("{a0}_{i}");
@@ -336,7 +333,6 @@ fn textures_follow_zoom_and_off_screen_ones_are_freed() {
     let mb = |a: &RefboardApp| a.textures.values().map(|s| crate::tiers::bytes(s.tex.size())).sum::<usize>() >> 20;
     assert!(mb(&r.app) < 90, "{} MB", mb(&r.app));
 
-    // Zoom right into one image: it sharpens, the rest shrink to the off-screen budget.
     let first = format!("{a0}_0");
     r.app.vp = Viewport { x: 0.0, y: 0.0, zoom: 4.0 };
     r.wait("sharp texture", |a| a.textures.get(&first).is_some_and(|s| s.tier == 2048));
@@ -350,7 +346,6 @@ fn textures_follow_zoom_and_off_screen_ones_are_freed() {
         .sum();
     assert!(off <= crate::tiers::TEXTURE_BUDGET);
 
-    // Pan away: the sharp texture goes after a moment.
     r.app.vp = Viewport { x: -90000.0, y: 0.0, zoom: 4.0 };
     r.frame(vec![]);
     std::thread::sleep(Duration::from_millis(1700));
@@ -406,13 +401,10 @@ fn ctrl_v_is_detected_with_text_and_with_image_only_clipboards() {
     };
     let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
     let v = |pressed, modifiers| Event::Key { key: Key::V, physical_key: None, pressed, repeat: false, modifiers };
-    // Text: one paste, not a second one on release.
     assert!(feed(ctrl, vec![Event::Paste("hi".into())]));
     assert!(!feed(ctrl, vec![v(false, ctrl)]));
-    // Image only: just the release arrives, even if Ctrl was let go first.
     assert!(!feed(ctrl, vec![]));
     assert!(feed(Modifiers::NONE, vec![v(false, Modifiers::NONE)]));
-    // A plain V is the select tool, not a paste.
     std::thread::sleep(Duration::from_millis(720));
     assert!(!feed(Modifiers::NONE, vec![v(true, Modifiers::NONE)]));
     assert!(!feed(Modifiers::NONE, vec![v(false, Modifiers::NONE)]));
@@ -538,7 +530,6 @@ fn tool_rail_floats_over_the_canvas_and_takes_its_own_clicks() {
             }
             y += 8.0;
         }
-        // Six fixed tools plus the shape group, all reachable; nothing lands on the canvas.
         assert_eq!(picked.len(), 7, "{screen:?}: {picked:?}");
         assert_eq!(r.app.active_board().items.len(), n);
     }
@@ -559,7 +550,6 @@ fn auto_arrange_button_works_on_narrow_windows() {
         let btn = r.ctx.read_response(Id::new("top_arrange")).expect("button is shown").rect;
         assert!(btn.left() > 0.0 && btn.right() < w);
         r.click(btn.center());
-        // Undo exists only if the layout ran.
         assert_eq!(r.app.undo_stack.len(), 1, "width {w}");
     }
 }
@@ -580,7 +570,6 @@ fn context_bar_stays_on_screen_and_off_the_rail_when_narrow() {
 }
 
 impl Rig {
-    /// Let animations finish; panics if something keeps asking for frames.
     fn settle(&mut self) {
         for _ in 0..40 {
             self.time += 0.05;
@@ -605,7 +594,7 @@ fn focus_view_buttons_receive_clicks() {
     for screen in [vec2(320.0, 240.0), SCREEN] {
         let mut r = Rig::new();
         r.screen = screen;
-        r.app.state.settings.pin_topbar = true; // The top bar lies underneath and must not steal clicks.
+        r.app.state.settings.pin_topbar = true;
         let a = r.asset(400, 300);
         let one = r.image(&a, -200.0, -150.0, 400.0, 300.0);
         let two = r.image(&a, 300.0, -150.0, 400.0, 300.0);
@@ -626,15 +615,15 @@ fn focus_view_buttons_receive_clicks() {
         r.key(Key::ArrowRight, Modifiers::NONE);
         assert_eq!(id(&r), Some(one.clone()));
 
-        r.click(screen.to_pos2() * 0.5); // On the picture: stays open.
+        r.click(screen.to_pos2() * 0.5);
         assert!(id(&r).is_some());
-        r.click(pos2(screen.x - 30.0, 30.0)); // Close
+        r.click(pos2(screen.x - 30.0, 30.0));
         assert!(id(&r).is_none(), "close button at {screen:?}");
         r.settle();
         assert_eq!(r.app.selected, Vec::<String>::new(), "clicks must not reach the canvas");
 
         open(&mut r);
-        r.click(pos2(4.0, screen.y - 4.0)); // Empty backdrop
+        r.click(pos2(4.0, screen.y - 4.0));
         assert!(id(&r).is_none());
         open(&mut r);
         r.key(Key::Escape, Modifiers::NONE);
@@ -663,14 +652,14 @@ fn dialogs_answer_enter_escape_and_buttons() {
         assert_eq!(r.app.active_board().name, "Fresher", "the name field has focus on opening");
         r.settle();
 
-        for tab in ["appearance", "canvas", "storage", "updates", "about"] {
+        for tab in ["appearance", "canvas", "keys", "storage", "updates", "about"] {
             r.app.modal = Some(Modal::Settings);
             r.app.fx.show_tab(tab);
             r.frame(vec![]);
             r.settle();
             let d = r.app.fx.dialog_rect(Rect::from_min_size(Pos2::ZERO, screen));
             assert!(d.height() > 60.0 && d.height() <= screen.y, "{tab}: {d:?}");
-            r.click(d.right_bottom() - vec2(50.0, 28.0)); // Done
+            r.click(d.right_bottom() - vec2(50.0, 28.0));
             assert!(r.app.modal.is_none(), "{tab} at {screen:?}");
         }
     }
@@ -687,8 +676,6 @@ fn menus_close_with_an_animation_that_ends() {
     r.settle();
 }
 
-/* ---------------- text & sticky notes ---------------- */
-
 fn typed(r: &mut Rig, s: &str) {
     r.frame(vec![Event::Text(s.into())]);
     r.frame(vec![]);
@@ -698,7 +685,6 @@ fn last(r: &Rig) -> BoardItem {
     r.app.active_board().items.last().unwrap().clone()
 }
 
-/// Screen rect of every piece of text drawn this frame that contains `what`.
 fn drawn(r: &mut Rig, what: &str) -> Vec<(Pos2, Vec2)> {
     fn walk(s: &egui::Shape, what: &str, out: &mut Vec<(Pos2, Vec2)>) {
         match s {
@@ -737,7 +723,6 @@ fn text_tool_types_in_place_and_commits() {
     let narrow = r.item(&id).w;
     typed(&mut r, " wider");
     assert!(r.item(&id).w > narrow);
-    // Selecting with the mouse inside the editor must not move the item.
     let (x, p) = (r.item(&id).x, r.app.edit_rect.center());
     r.drag(p, p + vec2(20.0, 0.0));
     assert!(r.app.editing_id.is_some() && r.item(&id).x == x);
@@ -748,7 +733,6 @@ fn text_tool_types_in_place_and_commits() {
     assert_eq!(r.app.undo_stack.len(), undo + 1);
     assert!(r.app.active_board().items.len() == 1 && r.app.tool == Tool::Select);
 
-    // Edit again; click away commits as one more step.
     r.key(Key::Enter, Modifiers::NONE);
     assert!(r.app.editing_id.is_some());
     typed(&mut r, "New");
@@ -783,7 +767,6 @@ fn empty_text_disappears_but_empty_notes_stay() {
     let n = last(&r);
     assert_eq!((n.text.as_deref(), n.w, n.h, n.label), (Some("note"), 200.0, 200.0, None));
 
-    // Emptying existing text removes it, and undo brings it back.
     r.app.create_tool_item_at(Tool::Text, pos2(-300.0, 0.0));
     r.frame(vec![]);
     typed(&mut r, "x");
@@ -844,12 +827,10 @@ fn dragged_text_wraps_and_handles_resize_it() {
     r.key(Key::Escape, Modifiers::NONE);
     let a = last(&r);
     assert!(!a.auto_width && close(a.w, 150.0) && a.h > 50.0);
-    // Right side: wider box, fewer lines, same size.
     let p = r.at(a.x + a.w, a.y + a.h * 0.5);
     r.drag(p, p + vec2(250.0, 0.0));
     let b = last(&r);
     assert!(close(b.w, 400.0) && b.h < a.h && b.font_size == a.font_size && close(b.x, a.x));
-    // Corner: bigger letters.
     let p = r.at(b.x + b.w, b.y + b.h);
     r.drag(p, p + vec2(200.0, 0.0));
     let c = last(&r);
@@ -872,7 +853,6 @@ fn notes_shrink_text_then_grow_and_shrink_back() {
     typed(&mut r, "short");
     assert_eq!((r.item(&id).h, r.item(&id).text.as_deref()), (200.0, Some("short")));
 
-    // Tab adds the next note, same colour, and the colour sticks for new notes.
     let ctx = r.ctx.clone();
     r.app.set_sticky_tone(&ctx, &id, 5);
     r.key(Key::Tab, Modifiers::NONE);
@@ -884,7 +864,6 @@ fn notes_shrink_text_then_grow_and_shrink_back() {
     assert_eq!(last(&r).tone.as_deref(), Some("blue"));
     r.key(Key::Escape, Modifiers::NONE);
 
-    // The plus button below the first note.
     r.app.selected = vec![id.clone()];
     let it = r.item(&id);
     let p = r.at(it.x + 100.0, it.y + 200.0) + vec2(0.0, 42.0);
@@ -910,7 +889,6 @@ fn typing_spaces_never_pans_and_old_notes_keep_their_look() {
     typed(&mut r, "a b");
     r.drag(pos2(900.0, 700.0), pos2(1000.0, 760.0));
     assert!(r.app.vp.x == vp.x || r.app.editing_id.is_none());
-    // Undo while editing finishes the edit first and leaves nothing half done.
     r.app.create_tool_item_at(Tool::Text, pos2(-300.0, 300.0));
     r.frame(vec![]);
     typed(&mut r, "zz");
@@ -949,14 +927,13 @@ fn lined_paper_is_a_note_style_that_grows_with_its_writing() {
     let tone = STICKY_TONES.iter().position(|t| t.0 == lined::TONE).unwrap();
     r.app.set_sticky_tone(&ctx, &id, tone);
     r.frame(vec![]);
-    r.frame(vec![]); // The handwriting font arrives a frame later.
+    r.frame(vec![]);
     let it = r.item(&id);
     assert_eq!((it.x, it.y, it.w, it.h), (before.x, before.y, 300.0, 200.0));
     r.app.undo();
     assert_eq!(r.item(&id).w, 200.0);
     r.app.redo();
 
-    // New notes keep the style; long writing makes the sheet longer, not smaller.
     r.app.create_tool_item_at(Tool::Sticky, pos2(0.0, 600.0));
     r.frame(vec![]);
     typed(&mut r, &"words and more words ".repeat(20));
@@ -981,7 +958,6 @@ fn the_launch_moment_is_short_and_gives_way_to_input() {
         assert!(frames < 40);
     }
 
-    // A key pressed meanwhile does its job, and the cover leaves right away.
     r.app.play_launch();
     r.frame(vec![]);
     r.key(Key::N, Modifiers::NONE);
@@ -992,11 +968,8 @@ fn the_launch_moment_is_short_and_gives_way_to_input() {
     assert!(r.app.launch.is_none());
 }
 
-/* ---------------- getting around ---------------- */
-
 #[test]
 fn every_action_runs_on_a_full_and_on_an_empty_board() {
-    // These open a system dialog, touch the clipboard, or need a real window.
     let skip = ["import", "open", "export", "picture", "paste", "click_through"];
     for full in [false, true] {
         for a in commands::ACTIONS.iter().filter(|a| !skip.contains(&a.id)) {
@@ -1031,7 +1004,6 @@ fn the_palette_finds_and_runs_things_from_the_keyboard() {
     r.key(Key::Enter, Modifiers::NONE);
     assert_ne!(r.app.state.active_board_id, first, "boards are found by name");
 
-    // Something that can't be used says why and leaves the palette open.
     r.app.selected.clear();
     open(&mut r, "crop");
     r.key(Key::Enter, Modifiers::NONE);
@@ -1066,7 +1038,6 @@ fn deleting_items_offers_them_back() {
     assert_eq!(r.app.active_board().items[0].id, id);
     assert!(!r.app.toast_can_undo());
 
-    // Another step in between: the button must not undo that one instead.
     r.app.selected = vec![id];
     r.key(Key::Delete, Modifiers::NONE);
     r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
@@ -1077,7 +1048,7 @@ fn deleting_items_offers_them_back() {
 fn boards_can_be_deleted_and_brought_back_but_never_the_last() {
     let mut r = Rig::new();
     let ids: Vec<String> = r.app.state.boards.iter().map(|b| b.id.clone()).collect();
-    r.app.ask_delete_board(&ids[1]); // Has things on it, so it asks.
+    r.app.ask_delete_board(&ids[1]);
     assert!(matches!(r.app.modal, Some(Modal::DeleteBoardConfirm { .. })));
     r.frame(vec![]);
     r.key(Key::Enter, Modifiers::NONE);
@@ -1087,7 +1058,7 @@ fn boards_can_be_deleted_and_brought_back_but_never_the_last() {
     assert_eq!(r.app.state.active_board_id, ids[1]);
     assert_eq!(r.app.active_board().items.len(), 8);
 
-    r.app.ask_delete_board(&ids[0]); // Empty: goes at once.
+    r.app.ask_delete_board(&ids[0]);
     assert_eq!(r.app.state.boards.len(), 1);
     r.app.delete_board(&ids[1]);
     assert_eq!(r.app.state.boards.len(), 1);
@@ -1124,7 +1095,6 @@ fn the_welcome_greets_only_newcomers_and_ends_when_something_arrives() {
     r.frame(vec![]);
     assert!(r.app.modal.is_none() && r.app.state.settings.welcomed);
 
-    // Someone from an older version: no flag yet, but things on a board.
     let mut r = Rig::new();
     r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
     r.app.start_flow();
@@ -1141,7 +1111,6 @@ fn panels_and_empty_boards_draw_and_settle_at_every_size() {
             r.app.run_actions(&ctx, [id]);
             r.frame(vec![]);
             assert!(r.app.modal.is_some(), "{id}");
-            // A text cursor blinks, which is not an animation that has to end.
             if !matches!(id, "palette" | "new_board") {
                 r.settle();
             }
@@ -1177,7 +1146,6 @@ fn escape_while_naming_a_board_keeps_the_overview_and_the_old_name() {
     assert_eq!(r.app.state.boards[0].name, "New", "typing replaces the selected name");
 }
 
-/// Stickers are gone, but the ones people placed were pictures with a file of their own.
 #[test]
 fn stickers_already_on_boards_stay_as_ordinary_images() {
     let mut r = Rig::new();
@@ -1196,7 +1164,6 @@ fn stickers_already_on_boards_stay_as_ordinary_images() {
 
 const NO: Modifiers = Modifiers::NONE;
 
-/// A board in Select mode with one swatch, `#3892BA`, and its place on screen.
 fn with_swatch() -> (Rig, String, Pos2) {
     let mut r = Rig::new();
     let mut it = BoardItem::new("swatch", 0.0, 0.0, 76.0, 96.0);
@@ -1227,7 +1194,6 @@ fn a_click_on_a_swatch_chooses_its_colour_in_one_undo_step() {
     r.key(Key::Z, Modifiers::CTRL);
     assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
 
-    // Escape takes it back, and what could be redone still can be.
     r.click(at);
     r.app.pick(Color32::RED);
     r.key(Key::Escape, NO);
@@ -1235,7 +1201,6 @@ fn a_click_on_a_swatch_chooses_its_colour_in_one_undo_step() {
     assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
     assert_eq!((r.app.undo_stack.len(), r.app.redo_stack.len()), (steps, 1));
 
-    // An undo with the picker open takes back everything chosen in it.
     r.click(at);
     r.app.pick(Color32::RED);
     r.app.pick(Color32::BLUE);
@@ -1249,21 +1214,19 @@ fn the_field_and_the_colour_code_change_the_swatch() {
     let (mut r, id, at) = with_swatch();
     r.click(at);
     r.frame(vec![]);
-    // The card stands right of the swatch, its field at the top.
     let field = r.at(76.0, 0.0) + vec2(12.0 + 10.0, 10.0);
     r.drag(field + vec2(20.0, 20.0), field + vec2(204.0, 0.0));
     let c = parse_hex(r.item(&id).hex.as_deref().unwrap()).unwrap();
     assert!(c.r() == 0 && c.b() == 255, "full saturation of the same hue: {c:?}");
     assert!(r.app.picker.is_some());
     r.click(field + vec2(80.0, 128.0 + 10.0 + 12.0 + 12.0 + 14.0));
-    typed(&mut r, "#ABCDEF"); // Over the old code, which is selected.
+    typed(&mut r, "#ABCDEF");
     assert_eq!(r.item(&id).hex.as_deref(), Some("#ABCDEF"));
     r.key(Key::Enter, NO);
     assert!(r.app.picker.is_none());
     r.app.undo();
     assert_eq!(r.item(&id).hex.as_deref(), Some("#3892BA"));
 
-    // It fits every window the app allows.
     for size in [vec2(320.0, 240.0), vec2(420.0, 320.0), vec2(420.0, 700.0)] {
         r.screen = size;
         r.app.state.settings.pin_topbar = true;
@@ -1289,7 +1252,6 @@ fn only_a_plain_click_on_an_unlocked_swatch_opens_the_picker() {
     r.click(at);
     r.mods = NO;
     assert!(r.app.picker.is_none(), "shift only selects");
-    // A quick double-click leaves it open.
     r.frame_after(1.0, vec![Event::PointerMoved(at)]);
     for pressed in [true, false, true, false] {
         r.frame_after(0.05, vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: NO }]);
@@ -1361,7 +1323,6 @@ fn the_frame_rate_is_a_setting_and_lets_the_app_sleep() {
     assert!(!shown(&mut r), "off means off, also with the pointer there");
     r.key(Key::F, Modifiers::CTRL | Modifiers::SHIFT);
     assert!(r.app.state.settings.show_fps && shown(&mut r));
-    // Measured on the real clock, and past the one time it wakes to hand memory back.
     for _ in 0..24 {
         std::thread::sleep(Duration::from_millis(120));
         r.frame_after(3.0, vec![]);
@@ -1411,7 +1372,6 @@ fn swatch_labels_never_overlap_or_leave_their_strip() {
 #[test]
 fn the_board_pattern_suits_every_display() {
     use super::canvas::GridLook;
-    // Scaling, display in pixels, line in pixels, dot radius in pixels.
     for (ppp, w, h, line, dot) in [
         (1.0, 1366.0, 768.0, 1.0, 1.25),
         (1.0, 1920.0, 1080.0, 1.0, 1.25),
@@ -1437,7 +1397,6 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         r.app.state.settings.pin_topbar = true;
         let mut items = vec![BoardItem::new("shape", 5000.0, 3000.0, 60.0, 40.0)];
         if n > 1 {
-            // Turned, so it reaches further than its box.
             items.push(BoardItem { rotation: 90.0, ..BoardItem::new("shape", -400.0, 0.0, 2000.0, 100.0) });
         }
         if n > 2 {
@@ -1454,7 +1413,6 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         assert!((on.center() - area.center()).length() < 1.5);
         let filled = (on.width() / area.width()).max(on.height() / area.height());
         assert!(n == 1 || filled > 0.85, "{n}: {filled}");
-        // Without Alt it is still 100%.
         r.key(Key::Num0, Modifiers::NONE);
         r.settle();
         assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
@@ -1474,7 +1432,6 @@ fn new_things_look_the_same_size_at_every_zoom() {
             assert!(near(it.font_size.unwrap_or(0.0) * zoom, font), "{tool:?} at {zoom}: {:?}", it.font_size);
         }
     }
-    // Not a different size after every little zoom, and exactly the usual one near 100%.
     let mut r = Rig::new();
     for zoom in [0.86, 1.0, 1.18] {
         r.app.vp.zoom = zoom;
@@ -1502,7 +1459,6 @@ fn dragging_spacing_in_details_moves_the_items() {
     let ids: Vec<String> = (0..3).map(|i| r.image(&a, i as f32 * 130.0 - 190.0, 0.0, 120.0, 90.0)).collect();
     r.app.inspector_open = true;
     r.app.arrange_items(Layout::Rows);
-    // Between the two nearest items, whether they ended up side by side or one above the other.
     let gap = |r: &Rig| {
         let rects: Vec<Rect> = ids.iter().map(|id| r.item(id)).map(|i| Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h))).collect();
         let apart = |a: Rect, b: Rect| (b.left() - a.right()).max(a.left() - b.right()).max(b.top() - a.bottom()).max(a.top() - b.bottom());
@@ -1521,4 +1477,290 @@ fn dragging_spacing_in_details_moves_the_items() {
         assert!((gap(&r) - now).abs() < 0.6, "gap {} should be {now}", gap(&r));
         assert_eq!(r.app.undo_stack.len(), undo + 1, "one drag is one undo step");
     }
+}
+
+fn plain_box(r: &mut Rig, x: f32) -> String {
+    let it = BoardItem::new("shape", x, 0.0, 100.0, 80.0);
+    let id = it.id.clone();
+    r.app.active_board_mut().items.push(it);
+    id
+}
+
+fn second_board(r: &mut Rig) -> (String, String) {
+    let first = r.app.state.active_board_id.clone();
+    let mut b = r.app.active_board().clone();
+    b.id = uid("b");
+    b.items.clear();
+    let id = b.id.clone();
+    r.app.state.boards.push(b);
+    (first, id)
+}
+
+fn arrival(asset: &str, batch_id: u64, index: usize) -> storage::WorkerMsg {
+    storage::WorkerMsg::ImportedAsset {
+        asset: serde_json::from_value(serde_json::json!({ "id": asset, "name": "t", "fileName": "t.png", "width": 4, "height": 4 })).unwrap(),
+        image: egui::ColorImage::new([4, 4], Color32::RED),
+        anchor: (0.0, 0.0),
+        index,
+        total: 2,
+        batch_id,
+    }
+}
+
+#[test]
+fn images_land_on_the_board_where_their_import_started() {
+    let mut r = Rig::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.app.worker.rx = rx;
+    let (first, second) = second_board(&mut r);
+    let had = r.app.active_board().items.len();
+    let (one, _) = r.app.begin_import(2);
+    r.app.switch_board(second.clone());
+    let (two, _) = r.app.begin_import(2);
+    for m in [arrival("a", one, 0), arrival("b", two, 0), arrival("c", one, 1), arrival("late", 999, 0)] {
+        tx.send(m).unwrap();
+    }
+    r.frame(vec![]);
+    let on = |r: &Rig, id: &str| r.app.state.boards.iter().find(|b| b.id == id).unwrap().items.len();
+    assert_eq!((on(&r, &first), on(&r, &second)), (had + 2, 1));
+    assert_eq!(r.app.undo_stack.len(), 2, "one step for each import");
+    r.app.undo();
+    r.app.undo();
+    assert_eq!((on(&r, &first), on(&r, &second)), (had, 0));
+    assert_eq!(r.app.state.active_board_id, first);
+}
+
+#[test]
+fn a_stopped_single_import_adds_nothing() {
+    let mut r = Rig::new();
+    let (batch, cancel) = r.app.begin_import(1);
+    r.app.cancel_imports();
+    assert!(cancel.load(Ordering::Relaxed) && !r.app.imports.contains_key(&batch));
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert!(!r.app.import_active);
+}
+
+#[test]
+fn moving_to_another_board_is_undone_on_both() {
+    let mut r = Rig::new();
+    r.app.active_board_mut().items.clear();
+    let (first, second) = second_board(&mut r);
+    let id = plain_box(&mut r, 0.0);
+    r.app.selected = vec![id.clone()];
+    r.app.move_selected_to_board("gone");
+    assert_eq!(r.app.active_board().items.len(), 1, "a missing board takes nothing");
+    r.app.selected = vec![id];
+    r.app.move_selected_to_board(&second);
+    let counts = |r: &Rig| -> Vec<usize> {
+        [&first, &second].iter().map(|id| r.app.state.boards.iter().find(|b| b.id == **id).unwrap().items.len()).collect()
+    };
+    assert_eq!(counts(&r), [0, 1]);
+    r.app.undo();
+    assert_eq!(counts(&r), [1, 0]);
+    r.app.redo();
+    assert_eq!(counts(&r), [0, 1]);
+}
+
+#[test]
+fn undo_skips_boards_that_are_gone() {
+    let mut r = Rig::new();
+    let (first, second) = second_board(&mut r);
+    let id = plain_box(&mut r, 0.0);
+    r.app.selected = vec![id];
+    r.app.duplicate_selected();
+    let had = r.app.active_board().items.len();
+    r.app.switch_board(second.clone());
+    r.app.push_undo();
+    r.app.switch_board(first);
+    r.app.state.boards.retain(|b| b.id != second);
+    r.app.undo();
+    assert_eq!(r.app.active_board().items.len(), had - 1);
+}
+
+#[test]
+fn nothing_to_do_leaves_no_undo_step() {
+    let mut r = Rig::new();
+    r.app.active_board_mut().items.clear();
+    let id = plain_box(&mut r, 0.0);
+    r.app.selected = vec![id.clone()];
+    r.app.ungroup_selected();
+    r.app.reset_rotation_selected();
+    assert!(r.app.undo_stack.is_empty());
+    let corner = r.at(100.0, 80.0);
+    r.click(corner);
+    assert!(r.app.undo_stack.is_empty(), "a click on a handle changes nothing");
+    r.app.selected = vec![id.clone()];
+    r.drag(corner, corner + vec2(60.0, 60.0));
+    assert!(r.item(&id).w > 110.0);
+    assert_eq!(r.app.undo_stack.len(), 1);
+}
+
+#[test]
+fn leaving_with_unsaved_changes_asks_first() {
+    let mut r = Rig::new();
+    r.app.state.settings.auto_save = false;
+    r.app.schedule_view_save();
+    assert!(!r.app.unsaved, "looking around is not a change");
+    r.app.schedule_save();
+    let ctx = r.ctx.clone();
+    r.app.quit(&ctx);
+    assert!(matches!(r.app.modal, Some(Modal::Quit { error: None })) && !r.app.quitting);
+    r.frame(vec![]);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.modal.is_none() && r.app.unsaved && !r.app.quitting);
+    r.key(Key::S, Modifiers::CTRL | Modifiers::COMMAND);
+    assert!(!r.app.unsaved);
+    r.app.quit(&ctx);
+    assert!(r.app.quitting);
+}
+
+#[test]
+fn links_open_only_web_addresses() {
+    assert_eq!(web_address(" HTTPS://a.b/C ").as_deref(), Some("HTTPS://a.b/C"));
+    assert!(web_address("http://a.b").is_some());
+    for bad in ["file:///C:/x.exe", "C:\\x.exe", "javascript:alert(1)", "\\\\host\\x", "a.b", ""] {
+        assert!(web_address(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn looking_at_a_tiny_item_in_details_keeps_its_size_and_locked_ones_stay() {
+    let mut r = Rig::new();
+    let id = plain_box(&mut r, 0.0);
+    let it = r.app.active_board_mut().items.iter_mut().find(|i| i.id == id).unwrap();
+    (it.w, it.h) = (3.0, 2.0);
+    r.app.selected = vec![id.clone()];
+    r.app.inspector_open = true;
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    assert_eq!((r.item(&id).w, r.item(&id).h), (3.0, 2.0));
+    assert!(r.app.undo_stack.is_empty());
+}
+
+pub(super) const STATES: [&str; 40] = [
+    "empty", "mood", "palette", "shortcuts", "welcome", "boards", "new_board", "settings:appearance", "settings:canvas", "settings:keys", "settings:storage", "settings:updates",
+    "settings:about", "windowmenu", "boardmenu", "addmenu", "ctx0", "ctx1", "ctx2", "shapemenu", "swatchmenu", "crop", "lightbox", "compare", "insp0", "insp1", "insp2",
+    "eyedropper", "import", "quit", "quiterr", "url", "delete", "toast", "sel1", "sel2", "seltext", "selshape", "selarrow", "clickthrough",
+];
+
+pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
+    let mut r = Rig::new();
+    (r.screen, r.ppp) = (screen, zoom);
+    r.app.state.settings.pin_topbar = true;
+    if state != "empty" && state != "mood" {
+        let a = r.asset(64, 48);
+        r.image(&a, -60.0, -40.0, 120.0, 90.0);
+        r.image(&a, 90.0, -40.0, 120.0, 90.0);
+    } else {
+        r.app.active_board_mut().items.clear();
+    }
+    if matches!(state, "mood" | "shapemenu" | "swatchmenu" | "seltext" | "selshape" | "selarrow") {
+        r.app.workspace = Workspace::Moodboard;
+    }
+    let ids: Vec<String> = r.app.active_board().items.iter().rev().take(2).map(|i| i.id.clone()).collect();
+    let ctx = r.ctx.clone();
+    r.frame(vec![]);
+    let low = pos2(screen.x - 20.0, screen.y - 20.0);
+    match state {
+        "palette" | "shortcuts" | "welcome" | "boards" | "new_board" => r.app.run_actions(&ctx, [state]),
+        s if s.starts_with("settings:") => {
+            r.app.modal = Some(Modal::Settings);
+            r.app.fx.settings_tab = ["appearance", "canvas", "keys", "storage", "updates", "about"].into_iter().find(|t| s.ends_with(t)).unwrap();
+        }
+        "windowmenu" => r.app.popup = Some(Popup::WindowMenu { right: screen.x - 60.0 }),
+        "boardmenu" => r.app.popup = Some(Popup::BoardMenu),
+        "addmenu" => r.app.popup = Some(Popup::AddMenu),
+        "ctx0" => r.app.popup = Some(Popup::ContextMenu { pos: low, item_id: None, world_pt: Pos2::ZERO }),
+        "ctx1" | "ctx2" => {
+            r.app.selected = ids[..if state == "ctx1" { 1 } else { 2 }].to_vec();
+            r.app.popup = Some(Popup::ContextMenu { pos: low, item_id: Some(ids[0].clone()), world_pt: Pos2::ZERO });
+        }
+        "shapemenu" => r.app.popup = Some(Popup::ShapeToolMenu { pos: pos2(50.0, screen.y - 30.0) }),
+        "swatchmenu" => r.app.popup = Some(Popup::SwatchMenu { pos: low, hex: "#112233".into() }),
+        "crop" => {
+            r.app.selected = vec![ids[0].clone()];
+            r.app.start_crop(&ids[0]);
+        }
+        "lightbox" | "compare" => r.app.lightbox = Some(Lightbox { item_id: ids[0].clone(), compare: state == "compare" }),
+        "insp0" => r.app.inspector_open = true,
+        "insp1" | "insp2" | "sel1" | "sel2" => {
+            r.app.inspector_open = state.starts_with("insp");
+            r.app.selected = ids[..if state.ends_with('1') { 1 } else { 2 }].to_vec();
+        }
+        "seltext" | "selshape" | "selarrow" => {
+            let mut it = BoardItem::new(match state { "seltext" => "text", "selshape" => "shape", _ => "arrow" }, 0.0, 0.0, 120.0, 60.0);
+            it.text = Some("Some words".into());
+            r.app.selected = vec![it.id.clone()];
+            r.app.active_board_mut().items.push(it);
+        }
+        "eyedropper" => r.app.toggle_eyedropper(),
+        "import" => {
+            r.app.begin_import(12);
+        }
+        "quit" => r.app.modal = Some(Modal::Quit { error: None }),
+        "quiterr" => r.app.modal = Some(Modal::Quit { error: Some("The boards could not be written (There is not enough space on the disk. (os error 112))".into()) }),
+        "url" => r.app.modal = Some(Modal::AddUrl { is_image: false, url: String::new(), title: String::new(), note: String::new(), anchor: (0.0, 0.0) }),
+        "delete" => r.app.modal = Some(Modal::DeleteBoardConfirm { board_id: "x".into(), name: "A board with quite a long name in it".into() }),
+        "toast" => r.app.show_toast("Your saved boards could not be read. The damaged file is kept in your library folder.", true),
+        "clickthrough" => r.app.toggle_click_through(&ctx),
+        _ => {}
+    }
+    for _ in 0..4 {
+        r.frame(vec![Event::PointerMoved(pos2(screen.x * 0.5, screen.y * 0.5))]);
+    }
+    r
+}
+
+#[test]
+fn no_text_is_cut_off_at_any_window_size() {
+    fn walk(s: &egui::Shape, clip: Rect, layer: usize, out: &mut Vec<(Rect, Rect, String, usize)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, layer, out)),
+            egui::Shape::Text(t) if !t.galley.text().trim().is_empty() && t.angle == 0.0 => {
+                let r = Rect::from_min_size(t.pos + t.galley.mesh_bounds.min.to_vec2(), t.galley.mesh_bounds.size());
+                out.push((r, clip, t.galley.text().replace('\n', " "), layer));
+            }
+            _ => {}
+        }
+    }
+    let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for screen in [
+        vec2(320.0, 240.0),
+        vec2(320.0, 700.0),
+        vec2(420.0, 320.0),
+        vec2(600.0, 400.0),
+        vec2(853.0, 480.0),
+        vec2(960.0, 540.0),
+        vec2(1080.0, 720.0),
+        vec2(1920.0, 1080.0),
+        vec2(3440.0, 1440.0),
+        vec2(1400.0, 240.0),
+    ] {
+        for state in STATES {
+            let mut r = posed(state, screen, 1.0);
+            r.time += 0.4;
+            let full = r.raw(vec![]);
+            let all = Rect::from_min_size(Pos2::ZERO, screen);
+            let mut texts = Vec::new();
+            full.shapes.iter().enumerate().for_each(|(n, s)| walk(&s.shape, s.clip_rect, n, &mut texts));
+            for (rect, clip, text, _) in &texts {
+                let clip = *clip;
+                let name: String = text.chars().take(38).collect();
+                let size = format!("{}x{}", screen.x, screen.y);
+                let sideways = rect.left() < clip.left() - 1.0 || rect.right() > clip.right() + 1.0;
+                let off = !all.expand(1.0).contains_rect(*rect);
+                let shown = rect.intersects(clip);
+                if shown && sideways {
+                    seen.entry(format!("CUT  {state}: {name}")).or_default().push(format!("{size} by {:.0}", (rect.right() - clip.right()).max(clip.left() - rect.left())));
+                } else if off && !shown && clip.width() > 0.0 && all.contains_rect(clip) {
+                    continue;
+                } else if off && clip.contains_rect(*rect) {
+                    seen.entry(format!("OFF  {state}: {name}")).or_default().push(size);
+                }
+            }
+        }
+    }
+    assert!(seen.is_empty(), "{seen:#?}");
 }

@@ -1,5 +1,3 @@
-//! Adaptive texture streaming: load what is visible, free what is not.
-
 use super::*;
 use super::extras::rotated_size;
 use crate::crop;
@@ -7,12 +5,12 @@ use crate::storage::{TexJob, THUMB_EDGE};
 use crate::tiers;
 use eframe::egui::TextureFilter;
 
-/// Trilinear filtering with a full mip chain: shrunken images stay smooth instead of shimmering.
 pub(super) const TEX_OPTS: TextureOptions = TextureOptions {
     mipmap_mode: Some(TextureFilter::Linear),
     ..TextureOptions::LINEAR
 };
 const MAX_TEX_JOBS: usize = 6;
+// keep sharp ones a moment in case you scroll right back
 const DROP_SHARP_AFTER: Duration = Duration::from_millis(1500);
 
 pub(super) struct TexSlot {
@@ -35,7 +33,6 @@ impl RefboardApp {
         self.tex_changed = true;
     }
 
-    /// Load what is (nearly) visible at the resolution it needs, and free what is not.
     pub(super) fn stream_textures(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let ppp = ctx.pixels_per_point();
@@ -43,10 +40,9 @@ impl RefboardApp {
         let view = self.canvas_rect.expand2(self.canvas_rect.size() * 0.35);
         let center = self.canvas_rect.center();
         let zoom = self.vp.zoom;
-        // Don't swap resolutions mid-gesture; only fill in images that have nothing to show.
         let settled = self.vp_target.is_none() && self.interaction.is_none();
 
-        let mut need: HashMap<&str, (f32, f32)> = HashMap::new(); // asset -> (edge px, distance)
+        let mut need: HashMap<&str, (f32, f32)> = HashMap::new();
         let id = &self.state.active_board_id;
         let Some(board) = self.state.boards.iter().find(|b| &b.id == id).or(self.state.boards.first()) else { return };
         for it in &board.items {
@@ -55,7 +51,6 @@ impl RefboardApp {
             if !view.intersects(Rect::from_center_size(c, rotated_size(it) * zoom)) {
                 continue;
             }
-            // A crop shows only part of the image, so the whole image must be that much sharper.
             let [l, t, r, b] = crop::sane(it.crop);
             let edge = (it.w / (r - l)).max(it.h / (b - t)) * zoom * ppp;
             let e = need.entry(aid).or_insert((0.0, f32::INFINITY));
@@ -69,7 +64,7 @@ impl RefboardApp {
             for k in 0..imgs.len().min(2) {
                 if let Some(aid) = imgs[(at + k) % imgs.len()].asset_id.as_deref() {
                     if self.full_textures.contains_key(aid) || self.loading_full.contains(aid) {
-                        continue; // The focus view has its own sharp copy; don't hold two.
+                        continue;
                     }
                     need.insert(aid, (self.canvas_rect.size().max_elem() * ppp, -1.0));
                 }
@@ -105,7 +100,7 @@ impl RefboardApp {
         let mut in_flight: usize = self.loading_tex.values().map(|&t| tiers::load_cost(t)).sum();
         for (_, _, aid, tier) in jobs {
             if self.loading_tex.len() >= MAX_TEX_JOBS || !tiers::may_load(in_flight, tier) {
-                break; // Each finished job triggers a repaint, which queues the next.
+                break;
             }
             if let Some(a) = self.state.assets.iter().find(|a| a.id == aid) {
                 in_flight += tiers::load_cost(tier);
@@ -119,7 +114,6 @@ impl RefboardApp {
             }
         }
 
-        // Off-screen: sharp versions go quickly, small ones once they add up.
         let mut waiting = false;
         self.textures.retain(|_, s| {
             let off = s.last_seen != now;
@@ -152,7 +146,6 @@ impl RefboardApp {
         }
     }
 
-    /// Once loading has settled, hand memory that is no longer needed back to Windows.
     pub(super) fn tick_memory(&mut self, ctx: &egui::Context) {
         let count = self.textures.len() + self.full_textures.len() + self.eyedropper.is_some() as usize;
         let changed = std::mem::take(&mut self.tex_changed) || count != self.tex_count;

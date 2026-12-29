@@ -14,8 +14,11 @@ On a Mac, use `Cmd` where the table says `Ctrl` and `Option` where it says `Alt`
 | Crop (original file untouched) | `Shift+C`, drag the edges, `Enter` applies, `Esc` cancels, `Shift` keeps the aspect ratio at corners |
 | Flip horizontal / vertical | `Shift+H` / `Shift+V` |
 | Grayscale | `G` for selected images, `Shift+G` for the whole board |
-| Eyedropper | `E`, click copies the HEX, `Shift`+click also adds a swatch, `Esc` exits |
+| Eyedropper | `E`, click copies the HEX, `Shift`+click adds a swatch, `Esc` exits. On Windows it reads any pixel on the desktop, and `Ctrl+Shift+F9` starts it from any program |
 | Always on top | `Ctrl+Shift+A` |
+| Tray (Windows) | Closing the window keeps Refboard next to the clock. Click the icon to show it, right-click it to quit. `Ctrl+Q` quits from the window. Settings > General turns this off |
+| Shortcuts in any program (Windows) | `Ctrl+Shift+F7` shows or hides Refboard, `Ctrl+Shift+F6` pastes the clipboard onto the current board, `Ctrl+Shift+F8` is click-through, `Ctrl+Shift+F9` is the eyedropper. They also work while Refboard is minimized or in the tray. Change them or turn them off in Settings > Keys |
+| Save now | `Ctrl+S`, for when automatic saving is off |
 | Click-through | `Ctrl+Shift+F8` turns it on and off, also while another app has focus |
 | Portable board file | `Ctrl+E` exports a `.refb`, `Ctrl+O` or drag and drop opens one |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, also between boards. Other apps get the image, a picture of the selection, or the text |
@@ -43,7 +46,7 @@ The full rules, including what is banned, are in [DESIGN.md](DESIGN.md).
 
 Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
 
-Boards are stored in `%APPDATA%\com.refboard.desktop`, on a Mac in `~/Library/Application Support/com.refboard.desktop`.
+Boards are stored in `%APPDATA%\com.refboard.desktop` (set `REFBOARD_DATA_DIR` to use another folder), on a Mac in `~/Library/Application Support/com.refboard.desktop`.
 
 ```
 cd native

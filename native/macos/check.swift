@@ -1,6 +1,3 @@
-// Uses the finished app the way a person would: swift check.swift Refboard.app <folder for screenshots>
-// It opens boards, moves and resizes the window, and quits. Meant for a build machine: it adds
-// boards to the library of whoever runs it.
 import AppKit
 
 let app = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -53,7 +50,6 @@ func mouse(_ kind: CGEventType, _ p: CGPoint) {
     usleep(40_000)
 }
 
-/// Drags by `d` and returns where the window of `app` was along the way.
 @discardableResult
 func drag(_ a: CGPoint, _ d: CGVector, watching app: String? = nil) -> [CGPoint] {
     var seen: [CGPoint] = []
@@ -70,7 +66,6 @@ func drag(_ a: CGPoint, _ d: CGVector, watching app: String? = nil) -> [CGPoint]
     return seen
 }
 
-/// Moves a window by its title area in several directions. Returns the largest miss in points.
 func moves(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
     var miss: CGFloat = 0
     for d in [CGVector(dx: 80, dy: 0), CGVector(dx: 60, dy: -80), CGVector(dx: -50, dy: 40)] {
@@ -83,8 +78,6 @@ func moves(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
     return miss
 }
 
-/// Puts a window against the left edge of the screen, then drags it away at an angle. macOS may hold
-/// it there, so this only says how far it came sideways.
 func leavesEdge(_ app: String, grab: (CGRect) -> CGPoint) -> CGFloat {
     for _ in 0..<3 where abs(window(of: app)!.frame.minX) > 0.5 {
         let f = window(of: app)!.frame
@@ -101,7 +94,6 @@ try? FileManager.default.removeItem(at: work)
 try! FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 try! FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true)
 
-// Started by a file, then handed another one while running.
 run("/usr/bin/open", ["-a", app.path, board("Cold start")])
 sleep(8)
 guard let first = window() else {
@@ -113,7 +105,6 @@ run("/usr/bin/open", ["-a", app.path, board("Warm start")])
 sleep(3)
 run("/usr/sbin/screencapture", ["-x", shots + "/screen.png"])
 
-// The window by itself, without its shadow: see-through corners, solid middle.
 let shot = shots + "/window.png"
 run("/usr/sbin/screencapture", ["-x", "-o", "-l\(first.id)", shot])
 if let img = NSImage(contentsOfFile: shot)?.representations.first as? NSBitmapImageRep {
@@ -135,9 +126,7 @@ if CGPreflightPostEventAccess() {
     drag(CGPoint(x: f.midX, y: f.minY + 1), CGVector(dx: 0, dy: 200))
     g = window()!.frame
     check("dragging the top edge resizes", abs(f.height - g.height - 200) < 12 && abs(f.maxY - g.maxY) < 2, g)
-    // The free part of the top bar lies between the board's name and the buttons on the right.
     check("dragging the top bar moves the window", moves(id, grab: grabBar) < 15)
-    // The outermost pixels of a rounded corner are see-through, so not every spot has to work.
     var worked: [CGFloat] = []
     for inset in [1, 3, 5, 7] as [CGFloat] where worked.isEmpty {
         f = window()!.frame
@@ -152,7 +141,6 @@ if CGPreflightPostEventAccess() {
     print("skipped  mouse checks: this machine does not let programs move the pointer")
 }
 
-// The same drags on one of Apple's own windows, to compare with.
 if CGPreflightPostEventAccess() {
     let note = work.appendingPathComponent("note.txt")
     try! "hello".write(to: note, atomically: true, encoding: .utf8)

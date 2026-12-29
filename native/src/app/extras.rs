@@ -1,18 +1,16 @@
-//! Crop, flip, value check, eyedropper, click-through and `.refb` files.
-
 use super::*;
+use crate::screen_pick;
 
 use crate::crop::{self, Frame, Grip, Region, FULL};
 use crate::gl_gray::value_of;
 use crate::refb;
 use crate::storage::TexJob;
 
+use crate::tray::HotKey;
 use crate::win32::ReleaseHotkey;
-
 
 pub(super) struct CropMode {
     pub item_id: String,
-    /// The item as it was when `frame` was computed; if anything else edits it we start over.
     base: BoardItem,
     frame: Frame,
     start: Region,
@@ -22,7 +20,6 @@ pub(super) struct CropMode {
 
 #[derive(Default)]
 pub(super) struct Eyedropper {
-    /// The decoded original under the pointer. `None` = the file could not be read.
     pixels: Vec<(String, Option<image::RgbImage>)>,
     loading: Option<String>,
     target: Option<EyeTarget>,
@@ -36,24 +33,20 @@ struct EyeTarget {
 }
 
 pub(super) struct ClickThrough {
-    hotkey: ReleaseHotkey,
+    hotkey: Option<ReleaseHotkey>,
+    exit_keys: String,
 }
 
 pub(super) fn item_rect(i: &BoardItem) -> Rect {
     Rect::from_min_size(pos2(i.x, i.y), vec2(i.w, i.h))
 }
 
-/// Size of the axis-aligned box around a rotated item.
 pub(super) fn rotated_size(i: &BoardItem) -> Vec2 {
     let (s, c) = i.rotation.to_radians().sin_cos();
     vec2(i.w * c.abs() + i.h * s.abs(), i.w * s.abs() + i.h * c.abs())
 }
 
 impl RefboardApp {
-    /* ---------------- image painting ---------------- */
-
-    /// Source image proportions. Some old libraries recorded sizes before EXIF rotation; the
-    /// decoded texture wins when the two clearly disagree.
     pub(super) fn src_size(&self, item: &BoardItem) -> Vec2 {
         let aid = item.asset_id.as_deref().unwrap_or("");
         let tex = self.tex(aid).map(|t| t.size_vec2());
@@ -89,7 +82,6 @@ impl RefboardApp {
 
     pub(super) fn paint_board_image(&self, p: &Painter, item: &BoardItem, tex: egui::TextureId, rect: Rect) {
         let uvs = crop::corner_uvs(crop::visible_region(item, self.src_size(item)), item.flip_h, item.flip_v);
-        // With the whole board in value-check mode one pass at the end covers every image.
         let gray = item.grayscale && !self.board_all_gray();
         let rad = item.rotation.to_radians();
         let Some(radius) = self.corner(item).filter(|r| *r > 0.0) else {
@@ -106,8 +98,6 @@ impl RefboardApp {
         }
     }
 
-    /// Focus view: fit the visible part of an item into `rect`, flips and grayscale included.
-    /// Returns where the picture lies, also while it is still loading.
     pub(super) fn paint_focus_image(&self, p: &Painter, view: Rect, rect: Rect, item: &BoardItem, alpha: f32) -> Rect {
         let aid = item.asset_id.as_deref().unwrap_or("");
         let src = self.src_size(item);
@@ -117,7 +107,8 @@ impl RefboardApp {
         let dst = Rect::from_center_size(rect.center(), sz * k);
         let Some(tex) = self.full_textures.get(aid).or_else(|| self.tex(aid)) else {
             p.rect_filled(dst, 8.0, th().button.gamma_multiply(0.6 * alpha));
-            p.text(dst.center(), Align2::CENTER_CENTER, "Loading…", FontId::proportional(12.5), th().text_sec.gamma_multiply(alpha));
+            let what = if self.failed_tex.get(aid) == Some(&0) { "The image file is missing" } else { "Loading…" };
+            p.text(dst.center(), Align2::CENTER_CENTER, what, FontId::proportional(12.5), th().text_sec.gamma_multiply(alpha));
             return dst;
         };
         let uvs = crop::corner_uvs(region, item.flip_h, item.flip_v);
@@ -125,8 +116,6 @@ impl RefboardApp {
         self.paint_quad(p, view, tex.id(), rotated_rect_corners(dst, 0.0), uvs, alpha, gray);
         dst
     }
-
-    /* ---------------- flip & value check ---------------- */
 
     fn selected_images(&self, unlocked_only: bool) -> Vec<String> {
         self.active_board()
@@ -147,7 +136,6 @@ impl RefboardApp {
         for it in &mut self.active_board_mut().items {
             if ids.contains(&it.id) {
                 if horizontal { it.flip_h = !it.flip_h } else { it.flip_v = !it.flip_v }
-                // Mirror as seen on screen: the tilt mirrors along with the picture.
                 it.rotation = normalize_angle(-it.rotation);
             }
         }
@@ -155,7 +143,6 @@ impl RefboardApp {
         self.show_flip(&ids, horizontal);
     }
 
-    /// Grayscale the selected images, or the whole board when no image is selected.
     pub(super) fn toggle_gray_selected(&mut self) {
         let ids = self.selected_images(false);
         if ids.is_empty() {
@@ -195,8 +182,6 @@ impl RefboardApp {
         }
         true
     }
-
-    /* ---------------- crop ---------------- */
 
     pub(super) fn start_crop(&mut self, item_id: &str) {
         let Some(it) = self.active_board().items.iter().find(|i| i.id == item_id && i.r#type == "image").cloned() else {
@@ -250,7 +235,6 @@ impl RefboardApp {
         self.schedule_save();
     }
 
-    /// Drop or restart crop mode if its image was removed or changed from elsewhere.
     pub(super) fn validate_crop(&mut self) {
         let Some(c) = &self.crop else { return };
         let Some(it) = self.active_board().items.iter().find(|i| i.id == c.item_id) else {
@@ -313,7 +297,7 @@ impl RefboardApp {
                             c.drag = Some((g, uv, c.shown));
                         }
                     }
-                    None => self.commit_crop(), // Clicking away applies, like PureRef.
+                    None => self.commit_crop(),
                 }
                 return;
             }
@@ -322,7 +306,6 @@ impl RefboardApp {
             if !down {
                 c.drag = None;
             } else if let Some((g, from, start)) = c.drag {
-                // Never smaller than 12 screen pixels, so margins can always be grabbed again.
                 let min = vec2(12.0 / px.x.max(1.0), 12.0 / px.y.max(1.0)).max(Vec2::splat(0.004));
                 c.shown = crop::drag(start, g, uv - from, min.min(Vec2::splat(1.0)), shift);
             }
@@ -387,6 +370,7 @@ impl RefboardApp {
             .show(ctx, |ui| {
                 menu_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.set_min_height(27.0);
                         ui.spacing_mut().item_spacing.x = 5.0;
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(size).size(11.0).color(th().text_sec));
@@ -409,13 +393,10 @@ impl RefboardApp {
         }
     }
 
-    /* ---------------- modal canvas tools ---------------- */
-
     pub(super) fn tool_mode_active(&self) -> bool {
         self.crop.is_some() || self.eyedropper.is_some()
     }
 
-    /// Pointer handling while cropping or picking colours. Panning and zooming keep working.
     pub(super) fn tool_mode_input(&mut self, ctx: &egui::Context, sorted_idx: &[usize], in_canvas: bool, space: bool) {
         self.hovered_id = None;
         let (pos, primary, middle) = ctx.input(|i| {
@@ -438,7 +419,6 @@ impl RefboardApp {
         }
     }
 
-    /// Keyboard for the modal tools. Returns true when normal shortcuts must stay quiet.
     pub(super) fn tool_mode_keys(&mut self, ctx: &egui::Context) -> bool {
         let (esc, enter) = ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
         if self.crop.is_some() {
@@ -456,8 +436,6 @@ impl RefboardApp {
         false
     }
 
-    /* ---------------- eyedropper ---------------- */
-
     pub(super) fn toggle_eyedropper(&mut self) {
         if self.eyedropper.is_some() {
             self.stop_eyedropper();
@@ -465,17 +443,70 @@ impl RefboardApp {
             self.commit_crop();
             self.popup = None;
             self.eyedropper = Some(Eyedropper::default());
+            self.start_screen_pick(self.hwnd);
+        }
+    }
+
+    pub(super) fn eyedropper_anywhere(&mut self, ctx: &egui::Context) {
+        let here = !self.in_tray && ctx.input(|i| i.focused && i.viewport().minimized != Some(true));
+        if self.screen_pick.is_some() {
+            self.stop_eyedropper();
+        } else if here {
+            self.toggle_eyedropper();
+        } else {
+            self.start_screen_pick(0);
+        }
+    }
+
+    // inside our window the eyedropper reads the image files, so that part stays open
+    fn start_screen_pick(&mut self, hole: isize) {
+        if self.hwnd == 0 || !cfg!(target_os = "windows") {
+            return;
+        }
+        let Some(wake) = self.tray.as_ref().map(|t| t.waker()) else { return };
+        let c = |c: Color32| [c.r(), c.g(), c.b()];
+        let line = lerp_color(th().elevated, th().text, 0.3);
+        let look = screen_pick::Look { back: c(th().elevated), line: c(line), text: c(th().text), faint: c(th().text_sec), value: value_of };
+        self.screen_pick = Some(screen_pick::ScreenPick::start(hole, look, wake));
+    }
+
+    pub(super) fn tick_screen_pick(&mut self, ctx: &egui::Context) {
+        let Some(pick) = self.screen_pick.as_ref().and_then(|s| s.take()) else { return };
+        let screen_pick::Pick::Color([r, g, b], shift) = pick else {
+            self.stop_eyedropper();
+            return;
+        };
+        let rgb = Color32::from_rgb(r, g, b);
+        let hx = color_to_hex(rgb);
+        if self.picker.is_some() {
+            self.picked_from_image(rgb);
+        } else if shift {
+            let at = self.viewport_center_world();
+            let size = SWATCH * self.reading_scale();
+            let mut sw = BoardItem::new("swatch", (at.0 - size.x * 0.5).round(), (at.1 - size.y * 0.5).round(), size.x, size.y);
+            sw.name = Some("Sampled".into());
+            sw.scale = Some(self.reading_scale());
+            sw.hex = Some(hx.clone());
+            self.add_item(sw, false);
+            self.show_toast(format!("Added swatch {hx}"), false);
+        } else {
+            self.copy_text(&hx, &format!("Copied {hx}"));
+        }
+        self.stop_eyedropper();
+        let away = self.in_tray || !ctx.input(|i| i.focused);
+        if let (true, Some(t), Some((msg, ..))) = (away, &self.tray, &self.toast) {
+            t.say("Eyedropper", msg);
         }
     }
 
     pub(super) fn stop_eyedropper(&mut self) {
-        self.eyedropper = None; // Also frees the decoded originals.
+        self.screen_pick = None;
+        self.eyedropper = None;
     }
 
     pub(super) fn pixels_loaded(&mut self, asset_id: String, image: Option<image::RgbImage>) {
         if let Some(e) = &mut self.eyedropper {
             e.loading = None;
-            // One at a time: an uncompressed photo easily takes 70 MB.
             e.pixels.clear();
             e.pixels.push((asset_id, image));
             self.tex_changed = true;
@@ -488,7 +519,6 @@ impl RefboardApp {
         let target = pos.filter(|_| active).and_then(|pos| {
             let wp = self.screen_to_world(pos);
             let items = &self.active_board().items;
-            // The topmost *image*: notes or arrows lying over it don't get in the way.
             let images: Vec<usize> = sorted_idx.iter().copied().filter(|&i| items[i].r#type == "image").collect();
             let it = hit_test_top_idx(items, &images, wp)?;
             let local = world_to_local(item_rect(it), it.rotation, wp);
@@ -526,7 +556,6 @@ impl RefboardApp {
         }
     }
 
-    /// Original pixel under the pointer, offset by whole pixels as seen on screen.
     pub(super) fn sampled(&self, dx: i32, dy: i32) -> Option<Color32> {
         let e = self.eyedropper.as_ref()?;
         let t = e.target.as_ref()?;
@@ -579,6 +608,7 @@ impl RefboardApp {
         };
         let Some(col) = self.sampled(0, 0) else {
             let msg = match &e.target {
+                None if self.screen_pick.is_some() => "Point at an image, or outside this window",
                 None => "Point at an image",
                 Some(t) if e.pixels.iter().any(|x| x.0 == t.asset_id) => "Original file is missing",
                 Some(_) => "Reading pixels…",
@@ -618,26 +648,29 @@ impl RefboardApp {
         );
     }
 
-    /* ---------------- click-through ---------------- */
-
     pub(super) fn toggle_click_through(&mut self, ctx: &egui::Context) {
         if self.click_through.is_some() {
             self.end_click_through(ctx);
             return;
         }
-        // Without a working way back the window would be unreachable by mouse, so insist on one.
         let wake = ctx.clone();
-        let hotkey = if self.hwnd != 0 { ReleaseHotkey::register(move || wake.request_repaint()) } else { None };
-        let Some(hotkey) = hotkey else {
-            self.show_toast("Click-through unavailable: its release hotkeys are in use by another program", true);
-            return;
+        let hotkey = match self.active_global_key(HotKey::ClickThrough) {
+            Some(exit_keys) => ClickThrough { hotkey: None, exit_keys },
+            None => {
+                let own = if self.hwnd != 0 { ReleaseHotkey::register(move || wake.request_repaint()) } else { None };
+                let Some(own) = own else {
+                    self.show_toast("Click-through unavailable: its release hotkeys are in use by another program", true);
+                    return;
+                };
+                ClickThrough { exit_keys: own.label.into(), hotkey: Some(own) }
+            }
         };
         self.commit_crop();
         self.stop_eyedropper();
         self.popup = None;
         self.interaction = None;
         self.hovered_id = None;
-        self.click_through = Some(ClickThrough { hotkey });
+        self.click_through = Some(hotkey);
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
         ctx.request_repaint();
     }
@@ -652,7 +685,7 @@ impl RefboardApp {
     }
 
     pub(super) fn tick_click_through(&mut self, ctx: &egui::Context) {
-        if self.click_through.as_ref().is_some_and(|c| c.hotkey.fired()) {
+        if self.click_through.as_ref().is_some_and(|c| c.hotkey.as_ref().is_some_and(ReleaseHotkey::fired)) {
             self.end_click_through(ctx);
         }
         let restyled = win32::sync_window_style(self.hwnd, self.state.settings.canvas_opacity, self.click_through.is_some());
@@ -662,7 +695,7 @@ impl RefboardApp {
     pub(super) fn draw_status_badges(&self, ctx: &egui::Context, top_pad: f32) {
         let mut badges = Vec::new();
         if let Some(c) = &self.click_through {
-            badges.push((Icon::ClickThrough, format!("Click-through on. {} to exit", c.hotkey.label), th().accent, th().on_accent));
+            badges.push((Icon::ClickThrough, format!("Click-through on. {} to exit", c.exit_keys), th().accent, th().on_accent));
         }
         if self.active_board().grayscale && self.lightbox.is_none() {
             badges.push((Icon::Contrast, "Value check".to_string(), th().elevated, th().text));
@@ -695,11 +728,11 @@ impl RefboardApp {
                 hit = true;
             }
         }
-        if ui_icon_btn(ui, Icon::FlipH, 14.0, 26.0, on(|i| i.flip_h), false, "Flip horizontally (Shift+H)").clicked() {
+        if ui_icon_btn(ui, Icon::FlipH, 14.0, 26.0, on(|i| i.flip_h), false, "Flip horizontal (Shift+H)").clicked() {
             self.flip_selected(true);
             hit = true;
         }
-        if ui_icon_btn(ui, Icon::FlipV, 14.0, 26.0, on(|i| i.flip_v), false, "Flip vertically (Shift+V)").clicked() {
+        if ui_icon_btn(ui, Icon::FlipV, 14.0, 26.0, on(|i| i.flip_v), false, "Flip vertical (Shift+V)").clicked() {
             self.flip_selected(false);
             hit = true;
         }
@@ -710,9 +743,6 @@ impl RefboardApp {
         hit
     }
 
-    /* ---------------- .refb board files ---------------- */
-
-    /// The board's name, made fit for a file name.
     pub(super) fn board_file_name(&self) -> String {
         let b = self.active_board();
         let name: String =

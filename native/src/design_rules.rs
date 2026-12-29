@@ -1,15 +1,11 @@
-//! The parts of DESIGN.md that a program can check.
-
 use crate::theme::THEMES;
 use std::path::Path;
 
-/// Words and marks that never belong in interface text.
 const BANNED: &[&str] = &[
     "elevate", "supercharge", "unleash", "unlock your", "empower", "seamless", "effortless", "streamline", "not just",
     "oops", "magic", "\u{2014}", "\u{00B7}", "\u{2728}",
 ];
 
-/// String literals of a source file, up to its tests, without the comments.
 fn literals(src: &str) -> Vec<String> {
     let src = src.split("#[cfg(test)]").next().unwrap_or("");
     let mut out = Vec::new();

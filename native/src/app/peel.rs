@@ -1,39 +1,26 @@
-//! Notes as sheets of paper. A sheet is painted flat, taken back off the canvas as triangles, and
-//! wrapped around an invisible cylinder: paper, rules and writing all bend together, whatever the
-//! note looks like. Past the top of the bend the pale underside shows.
-
 use super::motion::{level, Level};
 use super::*;
 use eframe::egui::epaint::{Shape, Tessellator};
 use eframe::egui::layers::ShapeIdx;
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// Slices around half a turn of the bend.
 const SLICES: usize = 14;
 const UNROLL: f32 = 0.36;
-/// Share of the way off after which only the back of the sheet shows, and it starts to fade.
 const FACE_DOWN: f32 = 0.62;
-/// Notes that bend at the same time; others in a big selection only move.
+// more than this at once just looks messy
 const AT_ONCE: usize = 10;
 
-/// How a sheet leaves the board. Lengths in screen points, directions in the sheet's own frame.
 #[derive(Clone, Copy)]
 pub(super) struct Curl {
-    /// Towards the part that comes up.
     dir: Vec2,
-    /// How much of the sheet is up, measured along `dir` from its far end.
     len: f32,
     radius: f32,
-    /// Wound up like a scroll instead of folding over flat.
     roll: bool,
-    /// 0 on the board, 1 fully in hand.
     held: f32,
     shift: Vec2,
-    /// Turned over completely: what is left of the front must not show through the fading back.
     face_down: bool,
 }
 
-/// A note that is not lying flat. `bend` points to the lifted part, as a share of the note's size.
 #[derive(Default, Clone, Copy)]
 struct Note {
     bend: Vec2,
@@ -50,7 +37,6 @@ impl Peels {
         self.0.clear();
     }
 
-    /// Carried notes wave about, so an outline around them would not fit.
     pub(super) fn in_hand(&self, id: &str) -> bool {
         self.0.get(id).is_some_and(|n| n.held > 0.05)
     }
@@ -62,20 +48,17 @@ impl Peels {
 }
 
 impl RefboardApp {
-    /// A new note unrolls from its adhesive top edge.
     pub(super) fn stick_note(&mut self, id: &str) {
         let now = self.ctx.input(|i| i.time);
         self.peels.0.insert(id.into(), Note { stuck_at: Some(now), ..Default::default() });
         self.ctx.request_repaint();
     }
 
-    /// 0..1 while a new note unrolls, 1 for every other.
     pub(super) fn unrolled(&self, id: &str) -> f32 {
         let since = self.peels.0.get(id).and_then(|n| n.stuck_at);
         since.map_or(1.0, |s| ((self.ctx.input(|i| i.time) - s) as f32 / UNROLL).clamp(0.0, 1.0))
     }
 
-    /// Move every lifted note on: towards the pointer, along with the hand, or back down.
     pub(super) fn tick_peels(&mut self, ctx: &egui::Context) {
         if level() != Level::Full {
             self.peels.clear();
@@ -89,7 +72,6 @@ impl RefboardApp {
         match &self.interaction {
             Some(Interaction::Drag { moved: true, items, .. }) => {
                 for it in items.iter().filter_map(|d| notes(&d.id)).take(AT_ONCE) {
-                    // Held by the top: the lower edge hangs up a little and trails behind the hand.
                     let trail = -velocity / 1500.0;
                     let trail = trail * (0.5 / trail.length().max(0.5));
                     let g = vec2(0.03, 0.17) + rotate_about(Pos2::ZERO, trail.to_pos2(), -it.rotation.to_radians()).to_vec2();
@@ -98,7 +80,6 @@ impl RefboardApp {
             }
             None if self.tool == Tool::Select && !self.tool_mode_active() && self.popup.is_none() => {
                 let it = self.hovered_id.as_deref().filter(|id| self.editing_id.as_deref() != Some(*id)).and_then(notes);
-                // A selected note has its handles on the corners.
                 if let (Some(it), Some(ptr)) = (it.filter(|i| !self.selected.contains(&i.id)), ptr) {
                     let r = self.item_screen_rect(it);
                     let l = world_to_local(r, it.rotation, ptr) / (r.size() * 0.5);
@@ -115,7 +96,7 @@ impl RefboardApp {
         for (id, g) in &goals {
             let n = peels.0.entry(id.clone()).or_default();
             if g.1 > 0.0 && n.held == 0.0 {
-                n.speed += vec2(1.2, 5.2); // The glue lets go with a jerk.
+                n.speed += vec2(1.2, 5.2);
             }
         }
         let ids: HashSet<&str> = self.active_board().items.iter().map(|i| i.id.as_str()).collect();
@@ -128,7 +109,6 @@ impl RefboardApp {
                 n.stuck_at = None;
             }
             let (mut goal, held) = goals.get(id).copied().unwrap_or_default();
-            // One corner goes down before the other comes up.
             if held == 0.0 && n.held == 0.0 && goal != Vec2::ZERO && n.bend.dot(goal) < 0.8 * n.bend.length() * goal.length() {
                 if n.bend.length() > 0.02 {
                     goal = Vec2::ZERO;
@@ -137,7 +117,6 @@ impl RefboardApp {
                     (n.bend, n.speed) = (goal * 0.001, Vec2::ZERO);
                 }
             }
-            // Loose in the hand, firm when it is pressed back on.
             let (stiff, damp) = if held > 0.0 { (170.0, 15.0) } else { (260.0, 29.0) };
             let mut left = dt;
             while left > 0.0 {
@@ -161,7 +140,6 @@ impl RefboardApp {
         }
     }
 
-    /// Paint a note that is not lying flat. False when it is, and is best painted the plain way.
     pub(super) fn paint_peeled(&self, p: &Painter, item: &BoardItem) -> bool {
         let Some(n) = self.peels.0.get(&item.id) else { return false };
         let size = self.item_screen_rect(item).size();
@@ -199,7 +177,6 @@ impl RefboardApp {
         true
     }
 
-    /// A deleted or replaced sheet comes off from its lower right corner and is carried away.
     pub(super) fn paint_peeling_off(&self, p: &Painter, item: &BoardItem, t: f32) -> bool {
         let size = self.item_screen_rect(item).size();
         let side = size.min_elem();
@@ -233,7 +210,6 @@ impl RefboardApp {
         let writing = capture(p, |q| self.paint_writing(q, &flat), rect);
         let Some(sheet) = sheet else { return };
         let mut resting = p.clone();
-        // A sheet still coming down casts its shadow only where it already lies.
         let down = if curl.roll { (1.0 - curl.len / rect.height().max(1.0)).powi(6) } else { 1.0 };
         resting.multiply_opacity((1.0 - curl.held) * down);
         self.paint_note_shadow(&resting, item);
@@ -241,8 +217,6 @@ impl RefboardApp {
     }
 }
 
-/// Run `paint` and take what it drew off the canvas again, as triangles. The first shape stays
-/// apart from the rest: it is the bare paper, which also makes the back of the sheet.
 fn capture(p: &Painter, paint: impl FnOnce(&Painter), rect: Rect) -> Option<[Mesh; 2]> {
     let ctx = p.ctx();
     let layer = p.layer_id();
@@ -268,11 +242,9 @@ struct V {
     pos: Pos2,
     uv: Pos2,
     color: Color32,
-    /// Distance along the curl's direction.
     s: f32,
 }
 
-/// Convex piece of a triangle; cutting one by parallel lines never needs more than five corners.
 #[derive(Clone, Copy)]
 struct Piece {
     v: [V; 6],
@@ -287,7 +259,6 @@ impl Piece {
         }
     }
 
-    /// The parts before and after `at`. Both get the very same points on the cut, so no gap shows.
     fn cut(&self, at: f32) -> (Piece, Piece) {
         let none = Piece { v: self.v, n: 0 };
         let (mut a, mut b) = (none, none);
@@ -311,17 +282,13 @@ impl Piece {
     }
 }
 
-/// Where the light comes from: above, left of the board.
 const LIGHT: [f32; 3] = [-0.33, -0.50, 0.80];
 
-/// The bent surface: where a point of the flat sheet ends up, and how much light it gets.
 struct Bend {
     curl: Curl,
     center: Pos2,
     rad: f32,
-    /// The sheet leaves the board here, measured along the direction.
     from: f32,
-    /// Direction on screen.
     dir: Vec2,
 }
 
@@ -330,7 +297,6 @@ impl Bend {
         (p - self.center).dot(self.curl.dir)
     }
 
-    /// Angle around the cylinder and height above the board.
     fn angle(&self, s: f32) -> f32 {
         let a = ((s - self.from) / self.curl.radius).max(0.0);
         if self.curl.roll { a } else { a.min(PI) }
@@ -348,16 +314,13 @@ impl Bend {
             }
         }
         let flat = rotate_about(self.center, v.pos + self.curl.dir * (to - v.s), self.rad);
-        // Seen slightly from below, so height shows as a small rise.
         flat + vec2(-0.05, -0.13) * z + self.curl.shift
     }
 
-    /// Brightness, 1 = lying flat.
     fn light(&self, s: f32, back: bool) -> f32 {
         let (sin, cos) = self.angle(s).sin_cos();
         let up = if back { -1.0 } else { 1.0 };
         let lit = (-(self.dir.x * LIGHT[0] + self.dir.y * LIGHT[1]) * sin + cos * LIGHT[2]) * up / LIGHT[2];
-        // A soft shine runs along the fold.
         let shine = if back { 0.16 * (-((self.angle(s) - 2.15) / 0.38).powi(2)).exp() } else { 0.0 };
         (1.0 + (lit - 1.0) * 0.42 + shine).clamp(0.66, 1.22)
     }
@@ -372,7 +335,6 @@ fn shade(c: Color32, k: f32) -> Color32 {
     }
 }
 
-/// The underside: same paper, paler; white paper gets a slightly cooler back so it still reads.
 fn underside(face: Color32) -> Color32 {
     let l = 0.299 * face.r() as f32 + 0.587 * face.g() as f32 + 0.114 * face.b() as f32;
     if l > 236.0 {
@@ -393,7 +355,6 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
     let turn = if curl.roll { PI * 1.5 } else { PI };
     let slices = if curl.roll { SLICES * 3 / 2 } else { SLICES };
     let cut = |i: usize| b.from + curl.radius * turn * i as f32 / slices as f32;
-    // One bucket for what lies flat, one per slice, one for the part folded right over.
     let mut paper = vec![Mesh::default(); slices + 2];
     let mut ink = vec![Mesh::default(); slices + 2];
     let is_back = |i: usize| i > slices || (i > 0 && (i as f32 - 0.5) / slices as f32 * turn > FRAC_PI_2);
@@ -422,7 +383,7 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
                 let none = Piece { n: 0, ..rest };
                 let piece = if i > slices {
                     if curl.roll {
-                        break; // Inside the scroll.
+                        break;
                     }
                     std::mem::replace(&mut rest, none)
                 } else if most <= cut(i) {
@@ -460,7 +421,6 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
         bend(&w[1], &mut ink, false);
     }
 
-    // The outermost line of the bend has no edge of its own; soften it like the others.
     if let Some((lo, hi)) = edge.filter(|e| e.1 - e.0 > 1.0) {
         let at = |t: f32| {
             let pos = b.center + side * t + curl.dir * edge_s;
@@ -497,7 +457,6 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
     }
     let flap = std::slice::from_ref(&above);
     let flap = if above.is_empty() { Vec::new() } else { outline(flap) };
-    // Painter opacity is already in the captured colours, so the meshes go in as they are.
     let mut plain = p.clone();
     plain.set_opacity(1.0);
     plain.add(below);
@@ -505,7 +464,6 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
     plain.add(above);
 }
 
-/// A blurred dark copy of a convex outline: darkest inside, fading out over `blur` around the edge.
 fn soft_shadow(p: &Painter, pts: &[Pos2], offset: Vec2, blur: f32, alpha: f32) {
     const RINGS: usize = 7;
     if pts.len() < 3 || alpha < 2.0 {
@@ -540,7 +498,6 @@ fn soft_shadow(p: &Painter, pts: &[Pos2], offset: Vec2, blur: f32, alpha: f32) {
     q.add(m);
 }
 
-/// Convex hull, clockwise on screen.
 fn hull(mut pts: Vec<Pos2>) -> Vec<Pos2> {
     pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     pts.dedup_by(|a, b| (*a - *b).length_sq() < 0.25);
