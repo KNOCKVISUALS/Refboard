@@ -1764,3 +1764,23 @@ fn no_text_is_cut_off_at_any_window_size() {
     }
     assert!(seen.is_empty(), "{seen:#?}");
 }
+
+#[test]
+fn a_dropped_picture_without_a_file_lands_on_the_board() {
+    let mut r = Rig::new();
+    let mut webp = Cursor::new(Vec::new());
+    image::RgbaImage::new(30, 20).write_to(&mut webp, image::ImageFormat::WebP).unwrap();
+    let at = pos2(500.0, 420.0);
+    let world = r.app.screen_to_world(at);
+    let mut input = RawInput { events: vec![Event::PointerMoved(at)], ..Default::default() };
+    // the name can be wrong about the format
+    input.dropped_files.push(egui::DroppedFile { name: "cat.jfif".into(), bytes: Some(webp.into_inner().into()), ..Default::default() });
+    let app = &mut r.app;
+    let _ = r.ctx.run(input, |ctx| app.ui(ctx));
+    r.wait("the picture", |a| !a.active_board().items.is_empty() && a.imports.is_empty());
+    let it = r.app.active_board().items[0].clone();
+    assert!(close(it.x + it.w * 0.5, world.x), "{} is not at {}", it.x + it.w * 0.5, world.x);
+    let asset = r.app.state.assets.iter().find(|a| Some(&a.id) == it.asset_id.as_ref()).unwrap();
+    assert_eq!((asset.name.as_str(), asset.width, asset.height), ("cat", 30, 20));
+    assert!(asset.file_name.as_ref().unwrap().ends_with(".webp"));
+}

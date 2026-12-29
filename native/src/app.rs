@@ -291,6 +291,8 @@ pub struct RefboardApp {
     save_queued: bool,
     unsaved: bool,
     tray: Option<Tray>,
+    #[cfg(windows)]
+    drops: Option<crate::drops::Drops>,
     in_tray: bool,
     quitting: bool,
 
@@ -414,6 +416,8 @@ impl RefboardApp {
             save_queued: false,
             unsaved: false,
             tray: None,
+            #[cfg(windows)]
+            drops: None,
             in_tray: false,
             quitting: false,
             imports: BTreeMap::new(),
@@ -1156,15 +1160,7 @@ impl RefboardApp {
                     .write_to(&mut buf, image::ImageFormat::Png)
                     .is_ok()
                 {
-                    let (batch_id, cancel) = self.begin_import(1);
-                    let _ = self.worker.tx.send(WorkerCmd::ImportBytes {
-                        name: "Pasted Reference.png".into(),
-                        ext: "png".into(),
-                        bytes: buf.into_inner(),
-                        anchor,
-                        batch_id,
-                        cancel,
-                    });
+                    self.start_import_bytes("Pasted Reference.png".into(), buf.into_inner(), anchor);
                     return;
                 }
             }
@@ -1194,6 +1190,12 @@ impl RefboardApp {
         } else {
             self.show_toast("Nothing to paste. Copy an image, a link or some text first.", true);
         }
+    }
+
+    fn start_import_bytes(&mut self, name: String, bytes: Vec<u8>, anchor: (f32, f32)) {
+        let ext = image::guess_format(&bytes).ok().and_then(|f| f.extensions_str().first()).unwrap_or(&"png").to_string();
+        let (batch_id, cancel) = self.begin_import(1);
+        let _ = self.worker.tx.send(WorkerCmd::ImportBytes { name, ext, bytes, anchor, batch_id, cancel });
     }
 
     fn start_import_url(&mut self, url: String, note: String, anchor: (f32, f32)) {
@@ -1871,27 +1873,30 @@ impl RefboardApp {
     }
 
     fn handle_os_drops(&mut self, ctx: &egui::Context) {
+        let (dropped, pointer) =
+            ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.hover_pos().or_else(|| i.pointer.interact_pos())));
+        if dropped.is_empty() {
+            return;
+        }
+        let anchor = pointer
+            .map(|p| {
+                let w = self.screen_to_world(p);
+                (w.x, w.y)
+            })
+            .unwrap_or_else(|| self.viewport_center_world());
         let mut paths = Vec::new();
-        let mut pointer = None;
-        ctx.input(|i| {
-            pointer = i.pointer.hover_pos().or_else(|| i.pointer.interact_pos());
-            for f in &i.raw.dropped_files {
-                if let Some(p) = &f.path {
-                    paths.push(p.clone());
-                }
+        for f in dropped {
+            if let Some(p) = f.path {
+                paths.push(p);
+            } else if let Some(bytes) = f.bytes {
+                self.start_import_bytes(f.name, bytes.to_vec(), anchor);
+            } else if let Some(url) = web_address(&f.name) {
+                self.start_import_url(url, String::new(), anchor);
             }
-        });
+        }
         let (boards, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| refb::is_refb(p));
         self.open_board_files(boards);
-        if !paths.is_empty() {
-            let anchor = pointer
-                .map(|p| {
-                    let w = self.screen_to_world(p);
-                    (w.x, w.y)
-                })
-                .unwrap_or_else(|| self.viewport_center_world());
-            self.start_import_paths(paths, anchor);
-        }
+        self.start_import_paths(paths, anchor);
     }
 
     fn draw_window_resize_edges(&self, ctx: &egui::Context) -> bool {
@@ -1981,6 +1986,11 @@ impl eframe::App for RefboardApp {
             if self.hwnd != 0 && self.state.settings.canvas_opacity < 0.999 {
                 win32::set_window_opacity(self.hwnd, self.state.settings.canvas_opacity);
             }
+            #[cfg(windows)]
+            if self.hwnd != 0 {
+                let wake = ctx.clone();
+                self.drops = Some(crate::drops::Drops::listen(self.hwnd, move || wake.request_repaint()));
+            }
         }
 
         #[cfg(target_os = "macos")]
@@ -2009,6 +2019,10 @@ impl eframe::App for RefboardApp {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(4096).min(4096));
+        #[cfg(windows)]
+        if let Some(d) = &self.drops {
+            d.feed(raw, _ctx.pixels_per_point());
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

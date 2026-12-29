@@ -448,7 +448,13 @@ impl RefboardApp {
                     let (title, about) = if mood {
                         ("Start your moodboard", "Fill in a layout, or drop images and add notes.")
                     } else {
-                        ("Drop your references here", "Images from a folder or your browser, or a .refb board.")
+                        (
+                            "Drop your references here",
+                            crate::win32::on_mac(
+                                "Images from a folder or your browser, or a .refb board.",
+                                "Image files or a .refb board. From a browser, copy and paste.",
+                            ),
+                        )
                     };
                     ui.label(egui::RichText::new(title).size(20.0).color(fg));
                     ui.add_space(5.0);

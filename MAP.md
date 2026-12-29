@@ -73,6 +73,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `gl_gray.rs` | GPU grayscale |
 | `mem.rs` | Image shrinking and memory release |
 | `win32.rs`, `mac.rs` | Window integration per platform |
+| `drops.rs` | Windows drop target: files, and pictures dragged from a browser |
 | `tray.rs` | Windows tray icon, system-wide hotkeys, one running copy per library, saving at shutdown |
 | `design_rules.rs` | Test for the checkable parts of `DESIGN.md` |
 
