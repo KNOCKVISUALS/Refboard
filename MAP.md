@@ -28,6 +28,7 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 | `build.rs` | Windows exe icon and version info |
 | `installer.iss` | Windows installer and update |
 | `macos/bundle.sh`, `macos/Info.plist` | Mac `.app`, `.pkg`, `.dmg` and `.zip` |
+| `macos/install.sh` | One-line Mac install without the Gatekeeper block (attached to releases as `install-mac.sh`) |
 | `macos/check.swift` | Uses the finished Mac app and takes screenshots |
 | `assets/` | App icons, installer art, `icons.txt` (icon paths) |
 | `THIRD-PARTY-NOTICES.txt` | Licences |

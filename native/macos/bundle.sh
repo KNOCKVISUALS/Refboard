@@ -26,6 +26,7 @@ for px in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/icon.icns"
 
+xattr -cr "$app"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 
@@ -48,4 +49,5 @@ chmod +x "$work/scripts/postinstall"
 pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
   --identifier com.refboard.desktop --version "$version" --install-location /Applications \
   "$out/Refboard-Mac-$version.pkg"
+cp macos/install.sh "$out/install-mac.sh"
 ls -lh "$out"

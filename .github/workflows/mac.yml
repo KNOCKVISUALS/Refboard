@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main, macos-app]
+    branches: [main]
 
 permissions:
   contents: read
@@ -18,11 +18,16 @@ jobs:
         working-directory: native
 
   app:
-    runs-on: macos-15
+    # apps act differently by the sdk they were built with, so build with the current one
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: native/macos/bundle.sh
+      - name: Built with the macOS 26 SDK
+        run: |
+          otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -w sdk
+          test "$(otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -cE 'sdk 26')" = 2
       - name: Install the package
         run: |
           sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
@@ -34,6 +39,13 @@ jobs:
         run: |
           defaults write com.apple.dock autohide -bool true && killall Dock
           swift native/macos/check.swift dist-installer/Refboard.app shots
+      - name: Install with the script
+        run: |
+          sudo rm -rf /Applications/Refboard.app
+          REFBOARD_URL="file://$(ls "$PWD"/dist-installer/Refboard-Mac-*.zip)" bash dist-installer/install-mac.sh
+          sleep 8
+          pgrep -x refboard-native
+          ! xattr -p com.apple.quarantine /Applications/Refboard.app
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -42,9 +54,25 @@ jobs:
             dist-installer/*.pkg
             dist-installer/*.dmg
             dist-installer/*.zip
+            dist-installer/install-mac.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
           path: shots
           if-no-files-found: ignore
+
+  older-mac:
+    needs: app
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Refboard-Mac
+          path: dist-installer
+      - run: sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
+      - name: Use it
+        run: |
+          defaults write com.apple.dock autohide -bool true && killall Dock
+          swift native/macos/check.swift /Applications/Refboard.app shots
