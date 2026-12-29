@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "refboard-native"
-version = "3.6.0"
+version = "3.7.0"
 dependencies = [
  "ab_glyph",
  "arboard",

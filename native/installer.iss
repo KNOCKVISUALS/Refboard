@@ -1,5 +1,5 @@
 #define AppId "8E7C4B2A-3D91-4F6B-9A12-5C3E8D4F1A01"
-#define AppVersion "3.6.0"
+#define AppVersion "3.7.0"
 #define AppExe "refboard-native.exe"
 
 [Setup]
