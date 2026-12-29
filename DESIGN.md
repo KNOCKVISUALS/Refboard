@@ -19,6 +19,7 @@ colors:
   success: "#7CCB9A"
   mark-coral: "#EA552F"
   mark-marigold: "#F7B53E"
+  mark-marigold-back: "#E0931F"
 rounded:
   sm: 7px
   md: 10px
@@ -44,6 +45,9 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 - **Greys are pure neutral.** No blue, purple or brown tint. A tinted surround changes how the images on it look.
 - **Primary is the yellow sticky note from the mark.** It means "live, selected, or the main action". At most one filled primary button per screen. On light boards, outlines use `board_accent()`, which is darker.
 - **Coral belongs to the mark.** It is never a button, a selection or a link.
+- **The mark is an R laid out like a board.** The stem is a tall reference, the bowl a pinned one, the leg a note with its corner peeled. Leave a sixth of its width clear around it. Do not recolour, outline or tilt it. The wordmark is drawn, not typed.
+- Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
+- **The pictures in `docs/` borrow the mark's layout, not the mark.** Tall piece, round piece, yellow note: source, result, key to press. Never use one as the logo or icon.
 - **Error, warning and success** appear only when that is the state. They are never decoration.
 - The other themes are choices the user makes. Each needs its own idea, and passes the contrast test in `theme.rs`.
 
