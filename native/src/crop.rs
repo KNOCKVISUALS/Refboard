@@ -1,9 +1,3 @@
-//! Geometry for non-destructive crop & flip.
-//!
-//! A crop is stored on the board item as `[left, top, right, bottom]` fractions of the *source*
-//! image. "Display space" is the same thing after flips are applied, i.e. what the user sees.
-//! The original file is never touched.
-
 use crate::model::BoardItem;
 use eframe::egui::{pos2, vec2, Pos2, Vec2};
 
@@ -11,7 +5,6 @@ pub type Region = [f32; 4];
 pub const FULL: Region = [0.0, 0.0, 1.0, 1.0];
 const MIN_FRAC: f32 = 0.002;
 
-/// Validate a stored crop. Anything malformed (hand-edited or imported files) means "no crop".
 pub fn sane(crop: Option<Region>) -> Region {
     let Some(c) = crop else { return FULL };
     if c.iter().any(|v| !v.is_finite()) {
@@ -24,11 +17,11 @@ pub fn sane(crop: Option<Region>) -> Region {
     c
 }
 
+// a crop of the full image counts as no crop
 pub fn is_cropped(item: &BoardItem) -> bool {
     sane(item.crop) != FULL
 }
 
-/// The part of the source image the item shows: its crop, further trimmed when in Fill mode.
 pub fn visible_region(item: &BoardItem, src: Vec2) -> Region {
     let [l, t, r, b] = sane(item.crop);
     if item.fit.as_deref() != Some("cover") {
@@ -45,7 +38,6 @@ pub fn visible_region(item: &BoardItem, src: Vec2) -> Region {
     }
 }
 
-/// Source space <-> display space (its own inverse).
 pub fn mirror(r: Region, flip_h: bool, flip_v: bool) -> Region {
     let [l, t, rr, b] = r;
     let (l, rr) = if flip_h { (1.0 - rr, 1.0 - l) } else { (l, rr) };
@@ -53,7 +45,6 @@ pub fn mirror(r: Region, flip_h: bool, flip_v: bool) -> Region {
     [l, t, rr, b]
 }
 
-/// Texture coordinates for the four corners (tl, tr, br, bl) of a quad showing `region`.
 pub fn corner_uvs(region: Region, flip_h: bool, flip_v: bool) -> [Pos2; 4] {
     let [l, t, r, b] = region;
     let (l, r) = if flip_h { (r, l) } else { (l, r) };
@@ -61,7 +52,6 @@ pub fn corner_uvs(region: Region, flip_h: bool, flip_v: bool) -> [Pos2; 4] {
     [pos2(l, t), pos2(r, t), pos2(r, b), pos2(l, b)]
 }
 
-/// Source-image coordinate (0..1) under a point given as a fraction of the item's own box.
 pub fn source_uv(item: &BoardItem, src: Vec2, frac: Pos2) -> Pos2 {
     let [tl, _, br, _] = corner_uvs(visible_region(item, src), item.flip_h, item.flip_v);
     pos2(tl.x + (br.x - tl.x) * frac.x, tl.y + (br.y - tl.y) * frac.y)
@@ -72,7 +62,6 @@ fn rotate(v: Vec2, deg: f32) -> Vec2 {
     vec2(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// Where the whole, uncropped image would sit on the board.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub center: Pos2,
@@ -90,7 +79,6 @@ impl Frame {
         (Self { center: c + rotate(off, item.rotation), size, rotation: item.rotation }, shown)
     }
 
-    /// World-space centre and size of a display-space region.
     pub fn place(&self, shown: Region) -> (Pos2, Vec2) {
         let [l, t, r, b] = shown;
         let off = vec2(((l + r) * 0.5 - 0.5) * self.size.x, ((t + b) * 0.5 - 0.5) * self.size.y);
@@ -98,7 +86,6 @@ impl Frame {
         (self.center + rotate(off, self.rotation), size)
     }
 
-    /// Crop `item` to a display-space region without moving a single visible pixel.
     pub fn apply(&self, item: &mut BoardItem, shown: Region) {
         let (c, size) = self.place(shown);
         item.w = size.x;
@@ -109,7 +96,6 @@ impl Frame {
         item.crop = (!near_full).then(|| mirror(shown, item.flip_h, item.flip_v));
     }
 
-    /// World point -> display-space coordinate of the full image.
     pub fn to_uv(&self, p: Pos2) -> Pos2 {
         let l = rotate(p - self.center, -self.rotation);
         pos2(l.x / self.size.x.max(1e-3) + 0.5, l.y / self.size.y.max(1e-3) + 0.5)
@@ -118,15 +104,12 @@ impl Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grip {
-    /// -1 = left/top edge, 1 = right/bottom edge, 0 = that axis is not being dragged.
     pub x: i8,
     pub y: i8,
 }
 
 pub const MOVE: Grip = Grip { x: 0, y: 0 };
 
-/// Drag a crop margin (or the whole window with [`MOVE`]) by `d`, staying inside the image.
-/// `min` is the smallest allowed region; `lock` keeps the starting proportions on corner drags.
 pub fn drag(start: Region, grip: Grip, d: Vec2, min: Vec2, lock: bool) -> Region {
     let [mut l, mut t, mut r, mut b] = start;
     if grip == MOVE {
@@ -166,7 +149,6 @@ mod tests {
     }
     const SRC: Vec2 = vec2(800.0, 600.0);
 
-    /// World position of a source pixel must not change when cropping.
     fn world_of(it: &BoardItem, src_uv: Pos2) -> Pos2 {
         let (f, _) = Frame::of(it, SRC);
         let u = if it.flip_h { 1.0 - src_uv.x } else { src_uv.x };
@@ -208,7 +190,7 @@ mod tests {
         let r = visible_region(&it, SRC);
         assert!(close(r[0], 0.125) && close(r[2], 0.875) && r[1] == 0.0 && r[3] == 1.0);
         it.crop = Some([0.5, 0.0, 1.0, 1.0]);
-        let r = visible_region(&it, SRC); // 400x600 source region into a square
+        let r = visible_region(&it, SRC);
         assert!(close(r[0], 0.5) && close(r[2], 1.0) && close(r[3] - r[1], 2.0 / 3.0));
     }
 

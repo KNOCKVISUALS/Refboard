@@ -1,11 +1,7 @@
-//! Path data from `assets/icons.txt` (absolute M, L, C and Z only) as polylines.
-
 use eframe::egui::{pos2, Pos2};
 
-/// One run of points; closed runs repeat their first point at the end.
 pub type Line = Vec<Pos2>;
 
-/// `steps`: straight pieces per curve.
 pub fn parse(d: &str, steps: usize) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     let mut rest = d;

@@ -1,23 +1,15 @@
-//! Interface type: Segoe UI, straight from Windows, or Helvetica Neue on a Mac. The files are mapped rather than read, so
-//! only the pages in use are in memory and they are shared with every other app showing them.
-//!
-//! Text on boards keeps the bundled font: saved boxes were measured with it and would reflow.
-
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily, FontId};
 use std::sync::Arc;
 
 const BOARD: &str = "board";
 const STRONG: &str = "strong";
-/// Names of the two system fonts behind the interface.
 const REGULAR: &str = "system-regular";
 const HEAVIER: &str = "system-heavier";
 
-/// Font for the text of notes and text boxes.
 pub fn board(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOARD.into()))
 }
 
-/// Semibold interface font, for titles.
 pub fn strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(STRONG.into()))
 }
@@ -29,7 +21,6 @@ pub fn install(ctx: &Context) {
 fn definitions() -> FontDefinitions {
     let mut d = FontDefinitions::default();
     let bundled = d.families[&FontFamily::Proportional].clone();
-    // The bundled fonts stay behind the system's for whatever it lacks (emoji, symbols).
     let (mut ui, mut strong) = (bundled.clone(), bundled.clone());
     let [regular, heavier] = interface_fonts();
     if let Some(f) = regular {
@@ -47,16 +38,12 @@ fn definitions() -> FontDefinitions {
     d
 }
 
-/// The interface font in its normal weight and the heavier one for titles.
 #[cfg(not(target_os = "macos"))]
 fn interface_fonts() -> [Option<FontData>; 2] {
-    // Segoe sits low in its line; this centres its capitals on buttons.
     let tweak = eframe::egui::FontTweak { y_offset_factor: -0.05, ..Default::default() };
     ["segoeui.ttf", "seguisb.ttf"].map(|f| Some(FontData::from_static(system_font(f)?).tweak(tweak)))
 }
 
-/// San Francisco comes as one variable font, of which egui can only show the normal weight, so
-/// this is the system font from before it: one file holding every weight.
 #[cfg(target_os = "macos")]
 fn interface_fonts() -> [Option<FontData>; 2] {
     use ttf_parser::{Face, Weight, Width};
@@ -92,7 +79,6 @@ pub fn system_font(file: &str) -> Option<&'static [u8]> {
         if map == 0 {
             return None;
         }
-        // The view keeps the mapping alive for the rest of the process.
         let view = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
         CloseHandle(map);
         if view.is_null() {
@@ -100,7 +86,6 @@ pub fn system_font(file: &str) -> Option<&'static [u8]> {
         }
         std::slice::from_raw_parts(view, len)
     };
-    // egui panics on a font it cannot parse.
     ab_glyph::FontRef::try_from_slice(bytes).is_ok().then_some(bytes)
 }
 
@@ -113,14 +98,12 @@ pub fn system_font(file: &str) -> Option<&'static [u8]> {
         return None;
     }
     let bytes = unsafe {
-        // Stays mapped for the rest of the process.
         let view = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0);
         if view == libc::MAP_FAILED {
             return None;
         }
         std::slice::from_raw_parts(view as *const u8, len)
     };
-    // egui panics on a font it cannot parse.
     ab_glyph::FontRef::try_from_slice_and_index(bytes, 0).is_ok().then_some(bytes)
 }
 

@@ -67,6 +67,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `gl_gray.rs` | GPU grayscale |
 | `mem.rs` | Image shrinking and memory release |
 | `win32.rs`, `mac.rs` | Window integration per platform |
+| `tray.rs` | Windows tray icon, system-wide hotkeys, one running copy per library, saving at shutdown |
 | `design_rules.rs` | Test for the checkable parts of `DESIGN.md` |
 
 ## `native/src/app/`
@@ -86,8 +87,10 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `launch.rs` | Start-up animation |
 | `boards.rs` | Board overview; create, copy, delete |
 | `arranging.rs` | Auto-arrange and its buttons |
+| `global_keys.rs` | Shortcuts that work in any program and their Settings section |
 | `groups.rs` | Groups and arrow-key nudge |
 | `clip.rs` | Copy, cut, paste, duplicate |
+| `../screen_pick.rs` | Desktop eyedropper: frozen screen, loupe, click (Windows) |
 | `extras.rs` | Crop, flip, value check, eyedropper, click-through, `.refb` |
 | `text.rs` | Text and sticky notes |
 | `lined.rs` | Lined paper note style |

@@ -1,33 +1,21 @@
-//! The colour picker. A click on a swatch or on a colour of a palette opens it beside that colour,
-//! and the colour buttons of the inspector open the same one.
-
 use super::*;
 
-/// The colour being chosen.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Of {
     Swatch(String),
-    /// One of the colours of a palette.
     Palette(String, usize),
     Text(String),
 }
 
 pub(super) struct Picker {
     pub of: Of,
-    /// The button it belongs to; without one it stays beside the item on the board.
     button: Option<Rect>,
-    /// Hue, saturation and value. Kept, so the hue survives greys and black.
     hsv: [f32; 3],
     typed: String,
-    /// The colour to go back to.
     was: String,
-    /// Undo depth right after the one step this makes.
     step: Option<usize>,
-    /// What could be redone before that step.
     redo: Vec<UndoSnapshot>,
-    /// Part of placing something new, which already has its undo step.
     placing: bool,
-    /// Colours already on the board.
     others: Vec<Color32>,
     pub rect: Rect,
     since: f64,
@@ -35,9 +23,8 @@ pub(super) struct Picker {
 
 const W: f32 = 224.0;
 const PAD: f32 = 10.0;
-/// Everything above the colours of the board, apart from the field.
 const CONTROLS_H: f32 = PAD * 2.0 + 10.0 + 12.0 + 12.0 + 28.0;
-const PER_ROW: usize = 8;
+const PER_ROW: usize = 8; // swatches per row
 
 fn to_rgb([h, s, v]: [f32; 3]) -> Color32 {
     let part = |n: f32| {
@@ -47,7 +34,6 @@ fn to_rgb([h, s, v]: [f32; 3]) -> Color32 {
     Color32::from_rgb(part(5.0), part(3.0), part(1.0))
 }
 
-/// `old` supplies what a grey or black has none of.
 fn to_hsv(c: Color32, old: [f32; 3]) -> [f32; 3] {
     let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| v as f32 / 255.0);
     let (v, low) = (r.max(g).max(b), r.min(g).min(b));
@@ -68,7 +54,6 @@ fn to_hsv(c: Color32, old: [f32; 3]) -> [f32; 3] {
     [(h / 6.0).rem_euclid(1.0), d / v, v]
 }
 
-/// Beside `anchor`: right, left, below or above, whichever fits first; otherwise as near as it can be.
 fn beside(anchor: Rect, size: Vec2, room: Rect) -> Rect {
     const GAP: f32 = 12.0;
     let fit = |min: Pos2| {
@@ -85,20 +70,17 @@ fn beside(anchor: Rect, size: Vec2, room: Rect) -> Rect {
     spots.into_iter().map(fit).find(|r| !r.intersects(anchor)).unwrap_or_else(|| fit(spots[0]))
 }
 
-/// Where the colours of a palette lie within its box on screen.
 fn palette_cell(rect: Rect, zoom: f32, n: usize, i: usize) -> Rect {
     let top = rect.top() + palette_head(rect, zoom);
     let w = rect.width() / n.max(1) as f32;
     Rect::from_min_max(pos2(rect.left() + i as f32 * w, top), pos2(rect.left() + (i + 1) as f32 * w, rect.bottom()))
 }
 
-/// Height of a palette's title strip.
 pub(super) fn palette_head(rect: Rect, zoom: f32) -> f32 {
     (22.0 * zoom).min(rect.height() * 0.35)
 }
 
 impl RefboardApp {
-    /// `None` when it is gone or locked.
     fn color_of(&self, of: &Of) -> Option<String> {
         let (Of::Swatch(id) | Of::Palette(id, _) | Of::Text(id)) = of;
         let it = self.active_board().items.iter().find(|i| &i.id == id && !i.locked)?;
@@ -109,7 +91,6 @@ impl RefboardApp {
         }
     }
 
-    /// The only place where picking changes the board.
     fn put_color(&mut self, of: &Of, hex: String) {
         let (Of::Swatch(id) | Of::Palette(id, _) | Of::Text(id)) = of;
         let Some(it) = self.active_board_mut().items.iter_mut().find(|i| &i.id == id) else { return };
@@ -122,7 +103,7 @@ impl RefboardApp {
                 }
             }
         }
-        self.swatch_hex_id.clear(); // The inspector's own field reads it again.
+        self.swatch_hex_id.clear();
         self.schedule_save();
     }
 
@@ -147,7 +128,6 @@ impl RefboardApp {
         self.ctx.request_repaint();
     }
 
-    /// Swatches first, then palettes, then what was found in images, then lines and text.
     fn board_colors(&self) -> Vec<Color32> {
         let items = &self.active_board().items;
         let found = items.iter().filter(|i| i.r#type == "image").filter_map(|i| self.asset_by_id(i.asset_id.as_deref()?));
@@ -167,7 +147,6 @@ impl RefboardApp {
         out
     }
 
-    /// A click on the board that did not drag anything. `again`: the second click of a double-click.
     pub(super) fn item_clicked(&mut self, at: Pos2, again: bool) {
         let items = &self.active_board().items;
         let hit = hit_test_top_idx(items, &self.paint_order(), self.screen_to_world(at));
@@ -194,13 +173,12 @@ impl RefboardApp {
         }
     }
 
-    /// A button for one colour. A click opens the picker, another one closes it.
     pub(super) fn color_button(&mut self, ui: &mut egui::Ui, of: Of, width: f32) {
         let Some(hex) = self.color_of(&of) else { return };
         let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
         let open = self.picker.as_ref().is_some_and(|k| k.of == of);
         if let Some(b) = self.picker.as_mut().filter(|_| open).and_then(|k| k.button.as_mut()) {
-            *b = r; // The panel may have scrolled.
+            *b = r;
         }
         let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus() || open, T_HOVER);
         let p = ui.painter();
@@ -218,7 +196,6 @@ impl RefboardApp {
         }
     }
 
-    /// Show a colour on the board at once. The first change makes the one undo step.
     pub(super) fn pick(&mut self, c: Color32) {
         let Some(mut k) = self.picker.take() else { return };
         let hex = color_to_hex(c);
@@ -233,7 +210,6 @@ impl RefboardApp {
         self.picker = Some(k);
     }
 
-    /// The eyedropper took a colour for the picker, which comes back with it.
     pub(super) fn picked_from_image(&mut self, c: Color32) {
         self.pick(c);
         self.stop_eyedropper();
@@ -243,7 +219,6 @@ impl RefboardApp {
         }
     }
 
-    /// Close and leave everything as it was.
     pub(super) fn cancel_picker(&mut self) {
         let Some(k) = self.picker.take() else { return };
         if self.color_of(&k.of).is_none_or(|now| now == k.was) {
@@ -272,7 +247,7 @@ impl RefboardApp {
 
     pub(super) fn draw_picker(&mut self, ctx: &egui::Context) {
         if self.eyedropper.is_some() {
-            return; // It is taking a colour for the picker, or for itself.
+            return;
         }
         let Some(mut k) = self.picker.take() else { return };
         let Some(anchor) = self.picker_anchor(&k) else { return };
@@ -283,7 +258,6 @@ impl RefboardApp {
             let hit = i.pointer.primary_pressed() || i.pointer.secondary_pressed();
             (i.time, hit, i.pointer.interact_pos())
         });
-        // A press on what it belongs to is settled when it is let go: it may be the start of a drag.
         if now > k.since && pressed && at.is_some_and(|q| !k.rect.contains(q) && !anchor.contains(q)) {
             return;
         }
@@ -291,7 +265,6 @@ impl RefboardApp {
         let sr = ctx.screen_rect();
         let top = sr.top() + if self.topbar_visible { TOPBAR_H } else { 0.0 };
         let room = Rect::from_min_max(pos2(sr.left() + 6.0, top + 6.0), sr.max - vec2(6.0, 6.0));
-        // A low window first gets a lower field, then no colours of the board.
         let rows = k.others.len().div_ceil(PER_ROW) as f32;
         let others = 26.0 + rows * 26.0;
         let others = if rows > 0.0 && room.height() >= CONTROLS_H + others + 64.0 { others } else { 0.0 };
@@ -303,7 +276,6 @@ impl RefboardApp {
             r = r.translate(vec2(0.0, bar.bottom() - r.top()));
         }
         k.rect = r;
-        // Someone else's change, or the eyedropper's.
         let shown = self.color_of(&k.of).and_then(|h| parse_hex(&h)).unwrap_or(th().accent).to_opaque();
         if to_rgb(k.hsv) != shown {
             k.hsv = to_hsv(shown, k.hsv);
@@ -363,7 +335,6 @@ impl RefboardApp {
                 hex,
             );
             if hex.gained_focus() {
-                // Typing or pasting replaces the code.
                 let mut st = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
                 let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(k.typed.chars().count()));
                 st.cursor.set_char_range(Some(all));
@@ -381,7 +352,7 @@ impl RefboardApp {
                 ui_icon_btn(&mut b, icon, 14.0, 28.0, false, false, tip).clicked()
             };
             copy = tool(1.0, Icon::Copy, "Copy the colour code");
-            sample = tool(0.0, Icon::Eyedropper, "Pick from an image");
+            sample = tool(0.0, Icon::Eyedropper, "Eyedropper tool");
 
             if others > 0.0 {
                 let l = line(16.0, 4.0);
@@ -428,14 +399,12 @@ fn layer() -> LayerId {
     LayerId::new(Order::Foreground, Id::new("picker_area"))
 }
 
-/// Where in `r` the pointer is held, 0..1 each way.
 fn held(ui: &egui::Ui, r: Rect, id: &str) -> Option<Pos2> {
     let resp = ui.interact(r, Id::new(id), Sense::click_and_drag());
     let q = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on() || resp.clicked())?;
     Some(((q - r.min) / r.size()).to_pos2().clamp(Pos2::ZERO, pos2(1.0, 1.0)))
 }
 
-/// Saturation across, value up.
 fn paint_field(p: &Painter, r: Rect, hsv: [f32; 3]) {
     const N: u32 = 16;
     let mut m = Mesh::default();
@@ -472,7 +441,6 @@ fn paint_hue(p: &Painter, r: Rect, h: f32) {
     thumb(p, pos2((r.left() + h * r.width()).clamp(r.left() + 6.0, r.right() - 6.0), r.center().y), to_rgb([h, 1.0, 1.0]));
 }
 
-/// Covers the corners of something square with the card's own colour.
 fn round_off(p: &Painter, r: Rect, radius: f32) {
     let w = radius * 0.5;
     p.rect_stroke(r.expand(w), radius + w, Stroke::new(w + 0.5, th().elevated), StrokeKind::Inside);

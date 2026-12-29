@@ -1,14 +1,7 @@
-//! The Refboard brand: mark, wordmark and signature colours, drawn as vectors.
-//!
-//! The mark is an R laid out like a board: a tall reference (stem), a pinned one (bowl) and a
-//! sticky note whose peeled corner cuts the leg. `assets/` is generated from this same geometry:
-//! `cargo test --release brand_assets -- --ignored`.
-
 use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
 pub const TAGLINE: &str = "Your references, pinned up while you work.";
 
-/// Signature colours. The interface takes its own from the "Refboard" theme, which is built on these.
 pub const CORAL: Color32 = Color32::from_rgb(0xEA, 0x55, 0x2F);
 pub const MARIGOLD: Color32 = Color32::from_rgb(0xF7, 0xB5, 0x3E);
 const MARIGOLD_BACK: Color32 = Color32::from_rgb(0xE0, 0x93, 0x1F);
@@ -16,9 +9,6 @@ pub const PAPER: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xE6);
 #[cfg(test)]
 pub const INK: Color32 = Color32::from_rgb(0x1C, 0x1D, 0x21);
 
-/* ---------------- mark ---------------- */
-
-/// Edges of the three tiles on a square of side `size`.
 struct Grid {
     l: f32,
     stem_r: f32,
@@ -32,7 +22,6 @@ struct Grid {
 }
 
 impl Grid {
-    /// `px` is the size in physical pixels: small marks get their edges on whole pixels.
     fn new(px: f32) -> Self {
         let k = |v: f32| {
             let v = v * px / 24.0;
@@ -46,7 +35,6 @@ impl Grid {
     }
 }
 
-/// Convex polygon with each corner `(x, y, radius)` rounded by a true arc.
 pub fn rounded(corners: &[(f32, f32, f32)]) -> Vec<Pos2> {
     let n = corners.len();
     let mut out = Vec::new();
@@ -70,19 +58,16 @@ pub fn rounded(corners: &[(f32, f32, f32)]) -> Vec<Pos2> {
     out
 }
 
-/// 0..1 progress of one part of the assembly, overshooting a little before it rests at exactly 1.
 fn land(t: f32, from: f32, to: f32) -> f32 {
     let x = ((t - from) / (to - from)).clamp(0.0, 1.0) - 1.0;
     1.0 + 2.4 * x * x * x + 1.4 * x * x
 }
 
-/// The tiles of the mark on a square of side `px`, back to front, `t` of the way assembled.
 fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
     let g = Grid::new(px);
     let u = g.unit();
     let round = (1.5 * u).max(0.8);
     let mut out = Vec::with_capacity(5);
-    // Each tile slides in from `from` (in units) and straightens as it lands.
     let mut put = |mut pts: Vec<Pos2>, col: Color32, p: f32, from: Vec2, tilt: f32| {
         if p <= 0.0 {
             return;
@@ -106,7 +91,6 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
     let bowl = rounded(&[(g.bowl_l, g.t, round), (g.r, g.t, h - 0.01), (g.r, g.bowl_b, h - 0.01), (g.bowl_l, g.bowl_b, round)]);
     put(bowl, CORAL, land(t, 0.14, 0.56), vec2(10.0, -4.0), 0.45);
 
-    // The note arrives flat, then its corner peels: `cut` runs along the top edge, `drop` down the side.
     let peel = ((t - 0.66) / 0.34).clamp(0.0, 1.0);
     let peel = 1.0 - (1.0 - peel).powi(3);
     let p = land(t, 0.28, 0.68);
@@ -121,7 +105,6 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
     note.extend([(g.r, g.b, small), (g.bowl_l, g.b, round)]);
     put(rounded(&note), MARIGOLD, p, vec2(6.0, 9.0), -0.5);
     if peel > 0.05 && px >= 28.0 {
-        // The corner mirrored over the fold.
         let (a, b) = (pos2(g.r - cut, g.note_t), pos2(g.r, g.note_t + drop));
         let d = (b - a).normalized();
         let v = pos2(g.r, g.note_t) - a;
@@ -134,7 +117,6 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
         let mut c = pos2(g.r - h, g.t + h);
         let mut r = 2.1 * u;
         if px < 30.0 {
-            // Centre it on the same half-pixel both ways, or it smears.
             c.x = (c.x - c.y).round() + c.y;
             r = r.max(1.45);
         }
@@ -145,11 +127,9 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
     out
 }
 
-/// The logo mark inside `r`. `t` runs 0..1 to assemble it; pass 1.0 for the finished mark.
 pub fn mark(p: &Painter, r: Rect, t: f32) {
     let ppp = p.ctx().pixels_per_point();
     let px = r.width().min(r.height()) * ppp;
-    // Whole physical pixels keep the small mark's edges sharp.
     let (px, snap) = if t >= 1.0 && px < 72.0 { (px.round(), true) } else { (px, false) };
     let o = r.center() - Vec2::splat(px / ppp * 0.5);
     let o = if snap { pos2((o.x * ppp).round() / ppp, (o.y * ppp).round() / ppp) } else { o };
@@ -158,9 +138,6 @@ pub fn mark(p: &Painter, r: Rect, t: f32) {
     }
 }
 
-/* ---------------- wordmark ---------------- */
-
-/// Letterforms on the em square, y down, baseline at 0: stems and bowls, like the mark.
 const CAP: f32 = 0.70;
 const X: f32 = 0.50;
 const WEIGHT: f32 = 0.108;
@@ -175,7 +152,6 @@ fn letters() -> (Vec<Line>, f32) {
     use std::f32::consts::{FRAC_PI_2, PI};
     const H: f32 = WEIGHT * 0.5;
     const GAP: f32 = 0.088;
-    /// Radius of the round letters' centre line, a touch over the x-height like any round letter.
     const R: f32 = (X + 0.016) * 0.5 - H;
     let mut out: Vec<Line> = Vec::new();
     let mut x = 0.0_f32;
@@ -194,7 +170,6 @@ fn letters() -> (Vec<Line>, f32) {
                 bowl.extend(arc(pos2(bend, top + r), r, r, -FRAC_PI_2, FRAC_PI_2));
                 bowl.push(pos2(x + H, top + 2.0 * r));
                 out.push(Line::Open(bowl));
-                // The leg is cut flat on the baseline.
                 let (a, b, top, w) = (x + 0.165, x + 0.35, top + 2.0 * r, WEIGHT * 1.24);
                 out.push(Line::Solid(vec![pos2(a, top), pos2(a + w, top), pos2(b + w, 0.0), pos2(b, 0.0)]));
                 x += 0.485 + GAP * 0.55;
@@ -244,13 +219,10 @@ fn letters() -> (Vec<Line>, f32) {
     (out, x)
 }
 
-/// Width of [`wordmark`] at a given height.
 pub fn wordmark_width(height: f32) -> f32 {
     letters().1 * height
 }
 
-/// "Refboard" set as the wordmark, vertically centred on `left_center`. Returns the space it takes.
-/// `height` is a type size: capitals come out 0.7 of it tall.
 pub fn wordmark(p: &Painter, left_center: Pos2, height: f32, color: Color32) -> Rect {
     let (lines, w) = letters();
     let ppp = p.ctx().pixels_per_point();
@@ -266,8 +238,6 @@ pub fn wordmark(p: &Painter, left_center: Pos2, height: f32, color: Color32) -> 
     }
     Rect::from_center_size(left_center + vec2(w * height * 0.5, 0.0), vec2(w * height, height))
 }
-
-/* ---------------- asset generator ---------------- */
 
 #[cfg(test)]
 mod assets {
@@ -288,7 +258,6 @@ mod assets {
         hit
     }
 
-    /// Paint `col` wherever `hit` says so, antialiased over `area`.
     fn fill(img: &mut RgbaImage, area: Rect, col: Color32, hit: impl Fn(Pos2) -> bool) {
         const N: i32 = 8;
         let (w, h) = (img.width() as f32, img.height() as f32);
@@ -334,7 +303,6 @@ mod assets {
             };
             let n = q.len();
             let q: Vec<Pos2> = q.iter().map(|q| at + q.to_vec2() * size).collect();
-            // Mitred outline points on both sides of the line, as egui draws it.
             let sides: Vec<(Pos2, Pos2)> = (0..n)
                 .map(|i| {
                     let next = if i + 1 < n { i + 1 } else if ring { 0 } else { i };
@@ -363,7 +331,6 @@ mod assets {
         img
     }
 
-    /// Mac icon: the mark on a rounded plate, with the clear space macOS expects around it.
     fn mac_icon() -> RgbaImage {
         const PX: f32 = 1024.0;
         let mut img = RgbaImage::new(PX as u32, PX as u32);
@@ -375,14 +342,13 @@ mod assets {
         img
     }
 
-    /// Windows icon file: plain bitmaps up to 48 px, which every shell reads, PNG above.
     fn ico(sizes: &[u32]) -> Vec<u8> {
         let mut head = vec![0, 0, 1, 0, sizes.len() as u8, 0];
         let mut body = Vec::new();
         for &px in sizes {
             let img = icon(px);
             let data = if px > 48 { png(&img) } else { dib(&img) };
-            head.extend([px as u8, px as u8, 0, 0, 1, 0, 32, 0]); // 256 is written as 0
+            head.extend([px as u8, px as u8, 0, 0, 1, 0, 32, 0]);
             head.extend((data.len() as u32).to_le_bytes());
             head.extend((6 + 16 * sizes.len() as u32 + body.len() as u32).to_le_bytes());
             body.extend(data);
@@ -397,7 +363,6 @@ mod assets {
         out.into_inner()
     }
 
-    /// Bottom-up BGRA followed by the 1-bit mask old renderers use.
     fn dib(img: &RgbaImage) -> Vec<u8> {
         let (w, h) = img.dimensions();
         let mut out = Vec::new();
@@ -418,7 +383,6 @@ mod assets {
         out
     }
 
-    /// Tall picture beside the installer's last page.
     fn wizard_large(ground: Color32, ink: Color32) -> RgbaImage {
         let (w, h) = (410u32, 797u32);
         let mut img = RgbaImage::from_pixel(w, h, Rgba([ground.r(), ground.g(), ground.b(), 255]));
@@ -426,7 +390,7 @@ mod assets {
         for (x, y) in (0..32).flat_map(|y| (0..17).map(move |x| (x, y))) {
             let c = pos2(13.0 + x as f32 * 24.0, 26.0 + y as f32 * 24.0);
             if (640.0..716.0).contains(&c.y) && c.x < 330.0 {
-                continue; // the lettering goes here
+                continue;
             }
             fill(&mut img, Rect::from_center_size(c, Vec2::splat(6.0)), dots, |p| (p - c).length() < 1.7);
         }
@@ -440,7 +404,6 @@ mod assets {
         Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
     }
 
-    /// Rewrites `assets/` from the geometry above.
     #[test]
     #[ignore]
     fn brand_assets() {
@@ -452,7 +415,6 @@ mod assets {
         icon(138).save(dir.join("wizard-small.png")).unwrap();
     }
 
-    /// Judge the drawing: `BRAND_SHEET=out.png cargo test brand_sheet -- --ignored`.
     #[test]
     #[ignore]
     fn brand_sheet() {
@@ -467,7 +429,6 @@ mod assets {
                 draw_mark(&mut s, vec2(x, row + 40.0), px, 1.0);
                 x += px + 20.0;
             }
-            // 16 and 24 px, enlarged pixel by pixel
             for (i, px) in [16u32, 24, 32].into_iter().enumerate() {
                 let one = icon(px);
                 let k = 192 / px;
@@ -492,7 +453,6 @@ mod assets {
         s.save(std::env::var("BRAND_SHEET").unwrap_or("brand-sheet.png".into())).unwrap();
     }
 
-    /// Rasterise what egui would send to the GPU (vertex colours only, no text).
     fn paint_egui(size: Vec2, ppp: f32, ground: Color32, draw: impl Fn(&Painter)) -> RgbaImage {
         let ctx = eframe::egui::Context::default();
         ctx.set_pixels_per_point(ppp);
@@ -531,7 +491,6 @@ mod assets {
         img
     }
 
-    /// Every icon at 14 pt on a 150 % screen, enlarged three times: `cargo test icon_sheet -- --ignored`.
     #[test]
     #[ignore]
     fn icon_sheet() {

@@ -1,5 +1,3 @@
-//! "About Refboard", drawn inside the Settings dialog.
-
 use super::*;
 use crate::brand;
 use crate::updater;
@@ -11,7 +9,6 @@ impl RefboardApp {
         let ctx = ui.ctx().clone();
         let w = ui.available_width().min(420.0);
 
-        // A small board with the mark on it. Clicking the mark puts it together again.
         let (card, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click());
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         let shown = Id::new("about_mark");
@@ -40,7 +37,6 @@ impl RefboardApp {
         let (side, size, gap) = (68.0_f32.min(w * 0.2), 38.0_f32.min(w * 0.11), 18.0_f32.min(w * 0.05));
         let word = brand::wordmark_width(size);
         let left = card.center().x - (side + gap + word) * 0.5;
-        // Keep the dots out of the lettering.
         let lockup = Rect::from_center_size(card.center(), vec2(side + gap + word, side)).expand2(vec2(12.0, 8.0));
         p.rect_filled(lockup, R_MD, th().well);
         brand::mark(&p, Rect::from_center_size(pos2(left + side * 0.5, card.center().y), Vec2::splat(side)), t);
@@ -67,7 +63,6 @@ impl RefboardApp {
             }
         });
         ui.add_space(14.0);
-        // The licences ask for this text to travel with the app, and the portable copy is one file.
         ui.label(egui::RichText::new("Icons").font(crate::fonts::strong(12.0)).color(th().text));
         ui.add_space(2.0);
         ui.label(

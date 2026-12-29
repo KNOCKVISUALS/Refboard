@@ -93,11 +93,9 @@ fn rand_f32(state: &mut u64) -> f32 {
     ((xorshift64(state) >> 40) as f32) / ((1u64 << 24) as f32)
 }
 
-/// Perceptual Oklab weighted K-Means++ palette extraction.
-/// `seed == 0`: deterministic rich & prominent palette.
-/// `seed > 0`: shuffles sampling emphasis & cluster seeds strictly from the image's own pixels.
 pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Vec<String> {
     let count = count.max(1);
+    // tiny copy is good enough for picking colours
     let small = img.thumbnail(128, 128).to_rgba8();
     let mode = if seed == 0 { 0 } else { seed % 4 };
 
@@ -109,7 +107,6 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
         let (l, a, b) = rgb_to_oklab(p[0], p[1], p[2]);
         let chroma = (a * a + b * b).sqrt();
 
-        // Downweight crushed shadows & clipped highlights unless shuffling for highlights/moods
         let mut w = match mode {
             0 => {
                 let mut v = 1.0 + chroma * 6.5;
@@ -119,7 +116,6 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
                 v
             }
             1 => {
-                // Vibrant accents emphasis
                 let mut v = 0.45 + chroma * 12.0;
                 if l < 0.10 || l > 0.93 {
                     v *= 0.3;
@@ -127,11 +123,9 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
                 v
             }
             2 => {
-                // Rich mid-dark & atmospheric tones
                 (0.8 + chroma * 6.0) * (1.3 - l * 0.65).max(0.25)
             }
             _ => {
-                // Bright & airy tones
                 (0.8 + chroma * 6.0) * (0.55 + l * 0.75)
             }
         };
@@ -148,10 +142,8 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
     let k = (count * 2 + 2).clamp(count, 12).min(pixels.len());
     let mut rng = seed ^ 0xA5A5_5A5A_1234_5678;
 
-    // Seed K-Means++ centroids
     let mut centroids: Vec<(f32, f32, f32)> = Vec::with_capacity(k);
     if seed == 0 {
-        // Pick highest-weighted pixel as first seed deterministically
         let first = pixels
             .iter()
             .max_by(|x, y| x.w.total_cmp(&y.w))
@@ -249,7 +241,6 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
         }
     }
 
-    // Score clusters by prominence + perceptual richness
     struct Cluster {
         lab: (f32, f32, f32),
         score: f32,
@@ -278,7 +269,6 @@ pub fn extract_palette_seeded(img: &DynamicImage, count: usize, seed: u64) -> Ve
 
     clusters.sort_by(|a, b| b.score.total_cmp(&a.score));
 
-    // Greedy diverse selection in Oklab space so swatches are distinct & rich
     let mut picked: Vec<Cluster> = Vec::with_capacity(count);
     for min_dist in [0.11_f32, 0.06, 0.02, 0.0] {
         let min_d2 = min_dist * min_dist;

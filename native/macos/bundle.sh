@@ -1,5 +1,4 @@
 #!/bin/bash
-# Builds Refboard.app for Apple silicon and Intel, and the .pkg, .dmg and .zip that carry it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +18,6 @@ lipo -create -output "$app/Contents/MacOS/refboard-native" \
 sed "s/@VERSION@/$version/g" macos/Info.plist > "$app/Contents/Info.plist"
 cp THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 
-# Drawn from the geometry in src/brand.rs: cargo test --release brand_assets -- --ignored
 icons=$work/icon.iconset
 mkdir "$icons"
 for px in 16 32 128 256 512; do
@@ -28,7 +26,6 @@ for px in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/icon.icns"
 
-# "-" signs without an identity, which Apple silicon requires at the least.
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 
@@ -38,8 +35,6 @@ ln -s /Applications "$work/dmg/Applications"
 hdiutil create -quiet -ov -volname Refboard -srcfolder "$work/dmg" -format UDZO "$out/Refboard-Mac-$version.dmg"
 rm -f "$out/Refboard-Mac-$version.zip"
 ditto -c -k --keepParent "$app" "$out/Refboard-Mac-$version.zip"
-# The installer puts the app in /Applications. Not relocatable, or it would update whatever other
-# copy it finds instead; owned by the person at the Mac, or the in-app updater could not replace it.
 mkdir -p "$work/root" "$work/scripts"
 ditto "$app" "$work/root/Refboard.app"
 pkgbuild --analyze --root "$work/root" "$work/component.plist" >/dev/null

@@ -1,11 +1,7 @@
-//! Window chrome: top bar, tool rail, context bar and the bottom HUDs.
-
 use super::*;
 
-/// Window width from which the opacity slider sits in the top bar; below it is in the window menu.
 pub(super) const OPACITY_IN_BAR: f32 = 1200.0;
 
-/// Top bar button with an optional label.
 #[allow(clippy::too_many_arguments)]
 fn labelled_btn(
     ui: &egui::Ui,
@@ -32,7 +28,6 @@ fn labelled_btn(
     p.rect_stroke(br, R_SM, Stroke::new(1.0_f32, lerp_color(th().ink(26), th().accent_bright, at)), StrokeKind::Inside);
     let fg = lerp_color(lerp_color(th().text_sec, th().text, 0.6 + 0.4 * ht), th().accent_bright, at);
     let x = if label.is_empty() { r.center().x } else { r.left() + 14.0 };
-    // The plus turns into a cross while its menu is open.
     let c = pos2(x, r.center().y);
     let (s, a) = (ico * 0.36, at * std::f32::consts::FRAC_PI_4);
     if matches!(icon, Icon::Plus) {
@@ -52,7 +47,6 @@ fn labelled_btn(
 impl RefboardApp {
     pub(super) fn update_topbar_visibility(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
-        // In click-through the pointer belongs to the window underneath.
         let ptr = ctx.input(|i| i.pointer.hover_pos()).filter(|_| self.click_through.is_none());
         let menu_open = matches!(self.popup, Some(Popup::BoardMenu | Popup::AddMenu | Popup::WindowMenu { .. }));
         let in_top_trigger = ptr
@@ -96,18 +90,14 @@ impl RefboardApp {
                 p.rect_filled(bar, 0.0, th().chrome.gamma_multiply(anim * 0.97));
                 p.line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0_f32, th().ink((anim * 18.0) as u8)));
 
-                // Labels go first as the window narrows, then whatever also lives in a menu.
                 let compact = bar.width() < 480.0;
                 let roomy = bar.width() >= 520.0;
-                // Chips are inset from the edges, clear of the window's rounded corners and of
-                // the resize border along the top.
                 let chip = vec2(if compact { 23.0 } else { 28.0 }, 24.0);
                 let ico = if compact { 13.0 } else { 14.0 };
                 let gap = if compact { 1.0 } else { 2.0 };
                 let div = if compact { 4.0 } else { 7.0 };
                 let cy = bar.center().y;
 
-                // The right cluster is laid out first, so the board selector knows what is left.
                 let mut rx = bar.right() - if compact { 4.0 } else { 6.0 };
                 let take = |rx: &mut f32, w: f32| {
                     *rx -= w;
@@ -136,9 +126,9 @@ impl RefboardApp {
                     Icon::WinClose,
                     lerp_color(th().ink(200), on_color(th().danger), ht),
                 );
-                if resp.on_hover_text("Close").clicked() {
-                    self.flush_save_if_due(true);
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                let what = if self.closes_to_tray() { "Close. Refboard stays in the tray" } else { "Close" };
+                if resp.on_hover_text(what).clicked() {
+                    self.close_window(ctx);
                 }
                 let r = take(&mut rx, chip.x);
                 if button(ui, r, "win_max", Icon::WinMax, false, false, if self.maximized { "Restore" } else { "Maximise" }) {
@@ -183,7 +173,6 @@ impl RefboardApp {
                 self.arrange_button(ui, &p, ico, |w| take(&mut rx, w), chip.x, bar.width() >= 760.0);
                 divider(&mut rx);
 
-                // Workspace switch: a highlight slides between the two tabs.
                 let named = bar.width() >= 960.0;
                 let tab_w = if named { 94.0 } else { chip.x };
                 let r = take(&mut rx, tab_w * 2.0 + 4.0);
@@ -215,7 +204,7 @@ impl RefboardApp {
 
                 if roomy {
                     let r = take(&mut rx, chip.x);
-                    if button(ui, r, "top_eyedropper", Icon::Eyedropper, self.eyedropper.is_some(), false, &tip("eyedropper", "Pick a colour from an image")) {
+                    if button(ui, r, "top_eyedropper", Icon::Eyedropper, self.eyedropper.is_some(), false, &tip("eyedropper", "")) {
                         self.toggle_eyedropper();
                     }
                 }
@@ -239,7 +228,6 @@ impl RefboardApp {
                 }
                 let mut b_right = self.board_selector(ui, &p, bar, b_left, rx);
 
-                // The palette's door. Its shortcut is in the tooltip.
                 let free = rx - b_right;
                 let full = free >= 270.0;
                 if full || free >= 110.0 {
@@ -263,8 +251,6 @@ impl RefboardApp {
                     b_right = r.right();
                 }
 
-                // The window drag region is only the empty gap between the selector and the
-                // controls, so it never overlaps a button.
                 let (dl, dr) = (b_right + 6.0, rx - 4.0);
                 if dr > dl + 8.0 {
                     let top = if self.maximized { bar.top() } else { bar.top() + 5.0 };
@@ -284,7 +270,6 @@ impl RefboardApp {
             });
     }
 
-    /// Accent-tinted so the one-click tidy-up stands out; labelled when there is room.
     fn arrange_button(
         &mut self,
         ui: &egui::Ui,
@@ -300,11 +285,11 @@ impl RefboardApp {
         let resp = ui.interact(r, Id::new("top_arrange"), Sense::click());
         let ht = ease(ctx, resp.id.with("hov"), resp.hovered(), T_HOVER);
         let pt = ctx.animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on(), motion::secs(0.07));
-        let fill = lerp_color(th().accent.gamma_multiply(0.20), th().accent, ht);
-        let fg = lerp_color(th().accent_bright, on_color(th().accent), ht);
+        let fill = lerp_color(th().button, th().button_hover, ht);
+        let fg = lerp_color(lerp_color(th().text_sec, th().text, 0.6), th().text, ht);
         let br = r.shrink(pt * 1.2);
         p.rect_filled(br, R_SM, fill);
-        p.rect_stroke(br, R_SM, Stroke::new(1.0_f32, th().accent.gamma_multiply(0.55)), StrokeKind::Inside);
+        p.rect_stroke(br, R_SM, Stroke::new(1.0_f32, th().ink(26)), StrokeKind::Inside);
         let s = ico * (1.0 + 0.08 * ht - 0.12 * pt);
         let icon_x = if g.is_some() { r.left() + 15.0 } else { r.center().x };
         icons::draw(p, Rect::from_center_size(pos2(icon_x, r.center().y), Vec2::splat(s)), Icon::AutoArrange, fg);
@@ -317,7 +302,6 @@ impl RefboardApp {
         }
     }
 
-    /// Whole-window opacity, applied by the OS.
     pub(super) fn opacity_slider(&mut self, ui: &egui::Ui, p: &Painter, r: Rect) {
         let ctx = ui.ctx();
         let resp = ui.interact(r, Id::new("opacity_slider"), Sense::click_and_drag()).on_hover_text(format!(
@@ -367,7 +351,6 @@ impl RefboardApp {
         p.circle_filled(thumb, rad, lerp_color(th().text_sec, th().text, ht));
     }
 
-    /// Board name with its menu, or just a chevron when space is tight. Returns its right edge.
     fn board_selector(&mut self, ui: &egui::Ui, p: &Painter, bar: Rect, left: f32, limit: f32) -> f32 {
         let ctx = ui.ctx();
         let name = self.active_board().name.clone();
@@ -399,7 +382,6 @@ impl RefboardApp {
                 (r.width() - 30.0).max(0.0),
             );
         }
-        // The chevron flips over as the menu opens.
         let c = if named { pos2(r.right() - 12.0, r.center().y) } else { r.center() };
         let h = 6.0 * (1.0 - 2.0 * turn);
         icons::draw(
@@ -415,18 +397,17 @@ impl RefboardApp {
         r.right()
     }
 
-    /// Floating pill on the left edge. It shrinks to fit short windows.
     pub(super) fn draw_tool_rail(&mut self, ctx: &egui::Context, top_pad: f32, anim: f32) {
         if anim <= 0.01 {
             return;
         }
         let tools: &[(Tool, Icon, &str)] = &[
-            (Tool::Select, Icon::Pointer, "Select (V)"),
-            (Tool::Pan, Icon::Hand, "Pan (H, or hold Space)"),
-            (Tool::Text, Icon::Type, "Text (T)"),
-            (Tool::Sticky, Icon::Sticky, "Sticky note (N)"),
-            (Tool::Swatch, Icon::Swatch, "Colour swatch (C)"),
-            (Tool::Section, Icon::Section, "Section frame (S)"),
+            (Tool::Select, Icon::Pointer, "Selection tool (V)"),
+            (Tool::Pan, Icon::Hand, "Hand tool (H, or hold Space)"),
+            (Tool::Text, Icon::Type, "Type tool (T)"),
+            (Tool::Sticky, Icon::Sticky, "Note tool (N)"),
+            (Tool::Swatch, Icon::Swatch, "Swatch tool (C)"),
+            (Tool::Section, Icon::Section, "Frame tool (S)"),
         ];
         const PAD: f32 = 5.0;
         const DIVIDER: f32 = 9.0;
@@ -448,7 +429,6 @@ impl RefboardApp {
                 let p = ui.painter().clone();
                 paint_card(&p, rail, R_LG, th().chrome);
 
-                // Slot centres, measured from the first one so the highlight can glide between them.
                 let slot = |i: usize| i as f32 * cell + if i >= 2 { DIVIDER } else { 0.0 };
                 let btn = |off: f32| {
                     let c = pos2(rail.center().x, rail.top() + PAD + cell * 0.5 + off);
@@ -464,7 +444,6 @@ impl RefboardApp {
                 let space = ctx.input(|i| i.key_down(Key::Space)) && self.editing_id.is_none();
                 let shown = if space { Tool::Pan } else { self.tool };
                 let current = tools.iter().position(|t| t.0 == shown).unwrap_or(tools.len());
-                // Spring in slot units, so resizing the window never makes the highlight lag.
                 let pos = spring(ctx, Id::new("rail_slide"), slot(current) / cell) * cell;
                 paint_highlight(&p, btn(pos.clamp(0.0, slot(tools.len()))), R_SM + 1.5);
 
@@ -487,11 +466,10 @@ impl RefboardApp {
                     }
                 }
 
-                // Line / shape / arrow share one slot (U selects, Shift+U cycles, right-click picks).
                 let (icon, tip) = match self.shape_group_tool {
-                    Tool::Separator => (Icon::Minus, "Line (U). Right-click for shape and arrow"),
-                    Tool::Arrow => (Icon::Arrow, "Arrow (U). Right-click for line and shape"),
-                    _ => (Icon::Square, "Shape (U). Right-click for line and arrow"),
+                    Tool::Separator => (Icon::Minus, "Line tool (U). Right-click for shape and arrow"),
+                    Tool::Arrow => (Icon::Arrow, "Arrow tool (U). Right-click for line and shape"),
+                    _ => (Icon::Square, "Shape tool (U). Right-click for line and arrow"),
                 };
                 let r = btn(slot(tools.len()));
                 let resp = ui.interact(r, Id::new("tool_shape_group"), Sense::click());
@@ -513,16 +491,18 @@ impl RefboardApp {
             });
     }
 
-    /// Space the tool rail currently takes on the left; bottom HUDs stay clear of it.
     fn rail_inset(&self, ctx: &egui::Context) -> f32 {
         RAIL_W * ease(ctx, Id::new("rail_inset"), self.workspace == Workspace::Moodboard, T_STATE)
     }
 
     pub(super) fn draw_context_bar(&mut self, ctx: &egui::Context, top_pad: f32) {
-        let show = !self.selected.is_empty() && self.modal.is_none() && self.lightbox.is_none() && !self.tool_mode_active();
+        // no room for both, the panel has the same buttons anyway
+        let squeezed = self.inspector_open && self.canvas_rect.width() < 260.0;
+        let show = !self.selected.is_empty() && !squeezed && self.click_through.is_none() && self.modal.is_none() && self.lightbox.is_none() && !self.tool_mode_active();
         let alpha = ease(ctx, Id::new("ctx_bar_anim"), show, T_STATE);
         if !show || alpha <= 0.01 {
             self.context_bar_rect = Rect::NOTHING;
+            self.fx.track(ctx, overlays::Slot::Bar, None);
             return;
         }
         let n = self.selected.len();
@@ -532,6 +512,7 @@ impl RefboardApp {
             .iter()
             .filter(|i| self.selected.contains(&i.id))
             .all(|i| i.locked);
+        let can_turn = self.active_board().items.iter().any(|i| i.r#type != "section" && self.selected.contains(&i.id));
         let has_group = self
             .active_board()
             .items
@@ -554,9 +535,9 @@ impl RefboardApp {
         } else {
             vec2(300.0, 34.0)
         };
-        let inset = self.rail_inset(ctx); // Never cover the tool rail.
+        let inset = self.rail_inset(ctx);
         let min_x = sr.left() + 6.0 + inset;
-        let max_x = (sr.right() - bar_sz.x - 6.0).max(min_x);
+        let max_x = (self.canvas_rect.right() - bar_sz.x - 6.0).max(min_x);
         let min_y = if self.state.settings.pin_topbar {
             TOPBAR_H + 4.0
         } else {
@@ -585,12 +566,10 @@ impl RefboardApp {
                     .inner_margin(egui::Margin::symmetric(6, 4))
                     .shadow(shadow_lg())
                     .show(ui, |ui| {
-                        // Wrap onto more lines instead of running off a narrow window.
-                        ui.set_max_width((sr.width() - 26.0 - inset).max(120.0));
+                        ui.set_max_width((self.canvas_rect.right() - sr.left() - 26.0 - inset).max(120.0));
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
 
-                            // Vertical dotted drag grip (stays exactly where dropped, double-click to reset)
                             let (grip_r, grip_resp) = ui.allocate_exact_size(vec2(12.0, 26.0), Sense::click_and_drag());
                             let grip_resp = grip_resp.on_hover_text("Drag to move this bar. Double-click puts it back");
                             if grip_resp.hovered() || grip_resp.dragged() {
@@ -696,7 +675,7 @@ impl RefboardApp {
                                 } else if it.r#type == "link" {
                                     if let Some(ref u) = it.source_url {
                                         if ui_icon_btn(ui, Icon::Link, 14.0, 26.0, false, false, "Open in browser").clicked() {
-                                            let _ = open::that(u);
+                                            self.open_link(u);
                                         }
                                         ctx_sep(ui);
                                     }
@@ -725,8 +704,10 @@ impl RefboardApp {
 
                             if ui_icon_btn(ui, Icon::BringFront, 14.0, 26.0, false, false, &tip("front", "")).clicked() { self.reorder_selected("front"); }
                             if ui_icon_btn(ui, Icon::SendBack, 14.0, 26.0, false, false, &tip("back", "")).clicked() { self.reorder_selected("back"); }
-                            if ui_icon_btn(ui, Icon::RotateCcw, 14.0, 26.0, false, false, &tip("rot_ccw", "")).clicked() { self.rotate_selected(-90.0); }
-                            if ui_icon_btn(ui, Icon::RotateCw, 14.0, 26.0, false, false, &tip("rot_cw", "")).clicked() { self.rotate_selected(90.0); }
+                            if can_turn {
+                                if ui_icon_btn(ui, Icon::RotateCcw, 14.0, 26.0, false, false, &tip("rot_ccw", "")).clicked() { self.rotate_selected(-90.0); }
+                                if ui_icon_btn(ui, Icon::RotateCw, 14.0, 26.0, false, false, &tip("rot_cw", "")).clicked() { self.rotate_selected(90.0); }
+                            }
                             if ui_icon_btn(ui, Icon::Copy, 14.0, 26.0, false, false, &tip("dup", "")).clicked() { self.duplicate_selected(); }
                             if ui_icon_btn(
                                 ui,
@@ -749,6 +730,7 @@ impl RefboardApp {
                     });
             });
         self.context_bar_rect = area_resp.response.rect;
+        self.fx.track(ctx, overlays::Slot::Bar, Some(area_resp.response.layer_id));
     }
 
     pub(super) fn draw_bottom_huds(&mut self, ctx: &egui::Context) {
@@ -759,7 +741,6 @@ impl RefboardApp {
             let left = self.canvas_rect.left() + 8.0 + self.rail_inset(ctx);
             let r = Rect::from_min_size(pos2(left, self.canvas_rect.bottom() - 32.0), vec2(76.0, 24.0));
             self.fps_hud_rect = r;
-            // With nothing moving there is no frame rate. The last one stays, dimmed.
             let idle = self.fps_active.elapsed() > Duration::from_millis(500);
             if !idle {
                 ctx.request_repaint_after(Duration::from_millis(600));
@@ -771,14 +752,12 @@ impl RefboardApp {
                 p.rect_stroke(r, 12.0, Stroke::new(1.0_f32, th().ink(20)), StrokeKind::Inside);
                 let fps = self.fps_display.round() as i32;
                 let txt = if fps > 0 { format!("{fps} FPS") } else { "-- FPS".into() };
-                // Coloured only when it is slow; a light that is always green says nothing.
                 let col = if idle || fps == 0 { th().text_muted } else if fps < 30 { th().warning } else { th().text };
                 p.text(r.center(), Align2::CENTER_CENTER, txt, FontId::monospace(10.0), col);
                 resp.on_hover_text(self.texture_stats());
             });
         }
 
-        // Bottom-right zoom controls (appear when the pointer comes near)
         let size = vec2(176.0, 32.0);
         let zoom_r = Rect::from_min_size(self.canvas_rect.right_bottom() - size - vec2(12.0, 10.0), size);
         let show_zoom = near(zoom_r.expand(18.0));
@@ -827,7 +806,7 @@ impl RefboardApp {
                         Stroke::new(1.0_f32, th().ink(30)),
                     );
                     if button(slot(28.0), "z_fit", Icon::Fit, "Fit board to window (F)") {
-                        self.fit_all();
+                        self.fit_on_screen();
                     }
                     if button(slot(28.0), "z_sel", Icon::Target, "Zoom to selection (Shift+F)") {
                         self.fit_selection();
@@ -887,7 +866,7 @@ impl RefboardApp {
                 let resp = ui.interact(cancel, Id::new("imp_cancel"), Sense::click());
                 draw_icon_btn(ctx, &p, resp.id, cancel, Icon::X, 12.0, false, resp.hovered(), false);
                 if resp.on_hover_text("Cancel import").clicked() {
-                    self.import_cancel.store(true, Ordering::Relaxed);
+                    self.cancel_imports();
                 }
             });
     }

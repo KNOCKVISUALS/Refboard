@@ -14,14 +14,13 @@ rfd = "0.15"
 arboard = "3"
 open = "5"
 ureq = "2"
-ring = "0.17" # already in the tree through ureq; used for SHA-256
-ab_glyph = "0.2" # already in the tree through egui; checks a system font before egui gets it
+ring = "0.17"
+ab_glyph = "0.2"
 raw-window-handle = "0.6"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# All three are already in the tree through eframe and arboard.
 objc2 = "0.6"
 libc = "0.2"
 ttf-parser = "0.25"

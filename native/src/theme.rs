@@ -1,5 +1,3 @@
-//! Colour themes. Every piece of chrome reads its colours from here through [`th`].
-
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use std::cell::Cell;
 
@@ -9,17 +7,11 @@ pub struct Theme {
     pub name: &'static str,
     pub light: bool,
     pub accent: Color32,
-    /// Accent for text, icons and outlines on chrome (darker than `accent` on light themes).
     pub accent_bright: Color32,
-    /// Text and icons on top of an `accent` fill.
     pub on_accent: Color32,
-    /// Top bar, tool rail and inspector.
     pub chrome: Color32,
-    /// Menus, dialogs, cards.
     pub elevated: Color32,
-    /// Text fields, slider tracks, segmented-control wells.
     pub well: Color32,
-    /// Resting and hovered buttons.
     pub button: Color32,
     pub button_hover: Color32,
     pub text: Color32,
@@ -28,13 +20,10 @@ pub struct Theme {
     pub danger: Color32,
     pub warning: Color32,
     pub success: Color32,
-    /// Grey level behind [`Theme::ink`].
     ink_level: u8,
 }
 
 impl Theme {
-    /// Translucent overlay that is visible on this theme's surfaces: white on dark, black on light.
-    /// Used for hairlines, hover fills and icon tints on chrome.
     pub fn ink(&self, alpha: u8) -> Color32 {
         match self.ink_level {
             255 => Color32::from_white_alpha(alpha),
@@ -42,7 +31,6 @@ impl Theme {
         }
     }
 
-    /// Blend towards `to`, for cross-fades.
     pub fn lerp(&self, to: &Theme, t: f32) -> Theme {
         let t = t.clamp(0.0, 1.0);
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
@@ -67,7 +55,6 @@ impl Theme {
         }
     }
 
-    /// egui's own widgets (text fields, sliders, dialogs) in this theme.
     pub fn visuals(&self) -> egui::Visuals {
         let mut v = if self.light { egui::Visuals::light() } else { egui::Visuals::dark() };
         v.panel_fill = self.chrome;
@@ -155,8 +142,6 @@ const LIGHT: Theme = Theme {
     ink_level: 0,
 };
 
-/// The house theme. Neutral mid grey, as in a viewing booth, so the chrome never tints the colours
-/// being judged; the accent is the yellow note from the mark. See DESIGN.md.
 const BRAND: Theme = Theme {
     id: "refboard",
     name: "Refboard",
@@ -177,7 +162,6 @@ const BRAND: Theme = Theme {
     ..DARK
 };
 
-/// The first one is the default.
 pub const THEMES: &[Theme] = &[
     BRAND,
     DARK,
@@ -292,14 +276,12 @@ pub const THEMES: &[Theme] = &[
     },
 ];
 
-/// Look a theme up by its saved id; unknown ids get the default.
 pub fn by_id(id: &str) -> &'static Theme {
     THEMES.iter().find(|t| t.id == id).unwrap_or(&THEMES[0])
 }
 
 thread_local!(static CURRENT: Cell<Theme> = const { Cell::new(BRAND) });
 
-/// The active theme.
 pub fn th() -> Theme {
     CURRENT.get()
 }

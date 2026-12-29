@@ -1,6 +1,3 @@
-//! macOS window integration: the counterpart of the Windows half of `win32.rs`, plus the boards
-//! Finder asks us to open. A window is passed around as the address of its `NSView`.
-
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Imp, NSObject, Sel};
 use objc2::{class, ffi, msg_send, sel, ClassType};
@@ -15,7 +12,6 @@ use crate::win32::{RELEASE_KEYS, WINDOW_RADIUS};
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
 
-/// Goes up whenever any app changes the clipboard.
 pub fn clipboard_seq() -> u32 {
     autoreleasepool(|_| unsafe {
         let board: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
@@ -27,7 +23,6 @@ pub fn clipboard_seq() -> u32 {
     })
 }
 
-/// Off while "Reduce motion" is on in the accessibility settings.
 pub fn animations_enabled() -> bool {
     autoreleasepool(|_| unsafe {
         let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
@@ -36,7 +31,6 @@ pub fn animations_enabled() -> bool {
     })
 }
 
-/// The `NSWindow` of a view, or nothing before it has one.
 unsafe fn window(view: isize) -> Option<*mut AnyObject> {
     if view == 0 {
         return None;
@@ -53,11 +47,8 @@ pub fn set_window_opacity(view: isize, opacity: f32) {
     }
 }
 
-/// The Dock takes the icon from the app bundle.
 pub fn set_window_icons(_view: isize) {}
 
-/// A frameless window has square corners, so its content is clipped to rounded ones. The shadow
-/// follows whatever is left opaque.
 pub fn set_rounded_corners(view: isize, round: bool) -> bool {
     unsafe {
         let Some(w) = window(view) else { return false };
@@ -77,7 +68,6 @@ pub fn set_rounded_corners(view: isize, round: bool) -> bool {
     true
 }
 
-/// Returns true when click-through had to be corrected.
 pub fn sync_window_style(view: isize, _opacity: f32, click_through: bool) -> bool {
     unsafe {
         let Some(w) = window(view) else { return false };
@@ -88,8 +78,6 @@ pub fn sync_window_style(view: isize, _opacity: f32, click_through: bool) -> boo
         ignores != click_through
     }
 }
-
-/* ---------------- release hotkey ---------------- */
 
 #[repr(C)]
 struct EventTypeSpec {
@@ -135,14 +123,12 @@ struct Shared {
 }
 
 extern "C" fn hotkey_pressed(_call: *mut c_void, _event: *mut c_void, data: *mut c_void) -> i32 {
-    // The handler is removed before `Shared` is dropped, and both happen on the main thread.
     let shared = unsafe { &*(data as *const Shared) };
     shared.fired.store(true, Ordering::SeqCst);
     (shared.on_fire)();
     0
 }
 
-/// Works while other apps have focus and, unlike watching the keyboard, needs no permission.
 pub struct ReleaseHotkey {
     pub label: &'static str,
     key: *mut c_void,
@@ -190,29 +176,22 @@ impl Drop for ReleaseHotkey {
     }
 }
 
-/* ---------------- boards opened from Finder ---------------- */
-
 static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// Files Finder or the Dock handed over since the last call.
 pub fn take_opened() -> Vec<PathBuf> {
     std::mem::take(&mut *OPENED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Called whenever there is something for `take_opened`.
 pub fn on_opened(wake: impl Fn() + Send + Sync + 'static) {
     let _ = WAKE.set(Box::new(wake));
 }
 
-/// macOS sends files as an event, not as arguments, and winit has no answer to it. The method that
-/// receives them is added to winit's app delegate, which exists by the time the app is about to
-/// finish launching; the first files arrive right after that. Call before the event loop starts.
 pub fn listen_for_files() {
     autoreleasepool(|_| unsafe {
         let Some(mut b) = ClassBuilder::new(c"RefboardLaunch", NSObject::class()) else { return };
         b.add_method(sel!(willFinishLaunching:), will_finish_launching as extern "C-unwind" fn(_, _, _));
-        let observer: *mut AnyObject = msg_send![b.register(), new]; // Kept for good.
+        let observer: *mut AnyObject = msg_send![b.register(), new];
         let name: *mut AnyObject =
             msg_send![class!(NSString), stringWithUTF8String: c"NSApplicationWillFinishLaunchingNotification".as_ptr()];
         let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
@@ -233,7 +212,6 @@ extern "C-unwind" fn will_finish_launching(_this: *mut AnyObject, _cmd: Sel, _no
         let imp: Imp = std::mem::transmute(f);
         let added: Bool = ffi::class_addMethod(class as *mut AnyClass, sel!(application:openURLs:), imp, c"v@:@@".as_ptr());
         if added.as_bool() {
-            // Set again, so the app looks at what its delegate can do once more.
             let _: *mut AnyObject = msg_send![delegate, retain];
             let _: () = msg_send![app, setDelegate: std::ptr::null_mut::<AnyObject>()];
             let _: () = msg_send![app, setDelegate: delegate];

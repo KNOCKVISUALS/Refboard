@@ -5,6 +5,7 @@ use crate::model::{
     BOARD_PRESETS, MAX_HISTORY, PS_BACKGROUNDS, STICKY_TONES,
 };
 use crate::storage::{self, BgWorker, WorkerCmd, WorkerMsg};
+use crate::tray::{self, Tray, TrayEvent};
 use crate::win32::{self, on_mac};
 use eframe::egui::epaint::{Mesh, Vertex};
 use eframe::egui::{
@@ -12,7 +13,7 @@ use eframe::egui::{
     Order, Painter, Pos2, Rect, ResizeDirection, Sense, Stroke, StrokeKind, TextureHandle,
     TextureOptions, Vec2, ViewportCommand, WindowLevel,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +29,7 @@ mod clip;
 mod commands;
 mod extras;
 mod flow;
+mod global_keys;
 mod groups;
 mod inspector;
 mod lined;
@@ -62,7 +64,6 @@ use crate::storage::THUMB_EDGE;
 const MIN_ZOOM: f32 = 0.08;
 const MAX_ZOOM: f32 = 5.0;
 const TOPBAR_H: f32 = 34.0;
-/// The rail pill including its margin from the window edge.
 const RAIL_W: f32 = 48.0;
 const INSPECTOR_W: f32 = 244.0;
 
@@ -140,10 +141,12 @@ enum Interaction {
         handle: Handle,
         item_id: String,
         start_world: Pos2,
-        orig: (f32, f32, f32, f32, f32), // x, y, w, h, rot
+        orig: (f32, f32, f32, f32, f32),
         aspect: f32,
         keep_aspect: bool,
         orig_font: f32,
+        from: Pos2,
+        moved: bool,
     },
     Rotate {
         item_id: String,
@@ -151,6 +154,8 @@ enum Interaction {
         center_screen: Pos2,
         start_angle: f32,
         orig_rot: f32,
+        from: Pos2,
+        moved: bool,
     },
     Marquee {
         start_screen: Pos2,
@@ -165,6 +170,8 @@ enum Interaction {
     ConnectorEnd {
         item_id: String,
         is_start: bool,
+        from: Pos2,
+        moved: bool,
     },
 }
 
@@ -175,21 +182,28 @@ enum Modal {
     AddUrl { is_image: bool, url: String, title: String, note: String, anchor: (f32, f32) },
     Settings,
     Welcome { seen: (usize, usize) },
-    /// Command palette (Ctrl+K).
     Palette(commands::PaletteState),
     Shortcuts,
-    /// Board overview; holds the id and name of a board being renamed.
     Boards { renaming: Option<(String, String)> },
+    Quit { error: Option<String> },
 }
 
 enum Popup {
     BoardMenu,
     AddMenu,
-    /// Window options; its right edge.
     WindowMenu { right: f32 },
     ShapeToolMenu { pos: Pos2 },
     SwatchMenu { pos: Pos2, hex: String },
     ContextMenu { pos: Pos2, item_id: Option<String>, world_pt: Pos2 },
+}
+
+struct ImportJob {
+    board: String,
+    cancel: Arc<AtomicBool>,
+    done: usize,
+    total: usize,
+    stepped: bool,
+    open: bool,
 }
 
 struct Lightbox {
@@ -203,36 +217,29 @@ pub struct RefboardApp {
     worker: BgWorker,
     hwnd: isize,
     theme_fade: Option<(crate::theme::Theme, &'static crate::theme::Theme, Instant)>,
-    /// Last corner request made to Windows, and whether it is actually rounding us.
     corners_for: Option<bool>,
     window_rounded: bool,
     textures: HashMap<String, TexSlot>,
-    /// Asset -> tier being loaded.
     loading_tex: HashMap<String, u32>,
-    /// Largest tier still worth requesting after a failed load (0 = nothing readable).
     failed_tex: HashMap<String, u32>,
     gray: Option<GrayPass>,
-    /// Images by number while a picture of the board is taken.
     picture_ids: Option<HashMap<String, u64>>,
-    /// Where the next picture goes, and frames left to wait.
     picture_to: Option<(PathBuf, u8)>,
     crop: Option<CropMode>,
     eyedropper: Option<Eyedropper>,
+    screen_pick: Option<crate::screen_pick::ScreenPick>,
     picker: Option<picker::Picker>,
-    /// The corner radius is being changed; its undo step has been made.
     radius_step: bool,
     click_through: Option<ClickThrough>,
-    /// See `ctrl_v_pressed`.
+    global_keys: global_keys::GlobalKeys,
     v_down: bool,
     ctrl_seen: Option<Instant>,
     full_textures: HashMap<String, TextureHandle>,
     loading_full: HashSet<String>,
     trimmer: crate::mem::Trimmer,
-    /// Images were loaded or freed since the last frame.
     tex_changed: bool,
     tex_count: usize,
 
-    // Navigation & UI
     workspace: Workspace,
     tool: Tool,
     shape_group_tool: Tool,
@@ -240,66 +247,60 @@ pub struct RefboardApp {
     editing_id: Option<String>,
     editing_buf: String,
     edit: Option<EditSession>,
-    /// Screen area of the inline editor; the canvas leaves clicks in it alone.
     edit_rect: Rect,
-    /// Colour of the next sticky note (index into `STICKY_TONES`).
     sticky_tone: usize,
     inspector_open: bool,
     always_on_top: bool,
     maximized: bool,
 
-    // Viewport (synced with active board)
     vp: Viewport,
     vp_target: Option<Viewport>,
     vp_target_speed: f32,
+    vp_pull: f32,
     vp_initialized: bool,
     canvas_rect: Rect,
     context_bar_rect: Rect,
+    hide_next: bool,
+    nudge_at: Option<Instant>,
     context_bar_pos: Option<Pos2>,
     zoom_hud_rect: Rect,
     fps_hud_rect: Rect,
     import_card_rect: Rect,
 
-    // Interactions
     interaction: Option<Interaction>,
-    snap_guides: Vec<(bool, f32)>, // (is_vertical, world_pos)
+    snap_guides: Vec<(bool, f32)>,
     glide: Option<arranging::Glide>,
-    /// The arrange button used last (`None` for Auto-arrange), for when the spacing changes.
     last_layout: Option<crate::arrange::Layout>,
     gap_changed: bool,
     stage: motion::Stage,
     peels: peel::Peels,
     clip: Option<clip::Clip>,
-    /// The group member picked with Ctrl+click, which moves without its group.
     alone: Option<String>,
     hovered_id: Option<String>,
 
-    // Auto-hiding topbar
     topbar_visible: bool,
     topbar_last_active: Instant,
     topbar_dragging_opacity: bool,
     launch_peek_until: Instant,
 
-    // History & persistence
     undo_stack: Vec<UndoSnapshot>,
     redo_stack: Vec<UndoSnapshot>,
-    /// When the arrow keys last moved something, and what.
     nudge: Option<(Instant, Vec<String>)>,
-    /// Give up keyboard focus at the end of this frame.
     drop_focus: bool,
     save_dirty_at: Option<Instant>,
-    /// The worker was given something to save.
     save_queued: bool,
+    unsaved: bool,
+    tray: Option<Tray>,
+    in_tray: bool,
+    quitting: bool,
 
-    // Import progress card
+    imports: BTreeMap<u64, ImportJob>,
     import_batch_id: u64,
     import_total: usize,
     import_done: usize,
     import_active: bool,
     import_hide_at: Option<Instant>,
-    import_cancel: Arc<AtomicBool>,
 
-    // Popups, modals, lightbox, toast
     popup: Option<Popup>,
     popup_opened_at: Instant,
     modal: Option<Modal>,
@@ -307,15 +308,13 @@ pub struct RefboardApp {
     fx: overlays::Fx,
     toast: Option<(String, bool, Instant, Instant)>,
 
-    // Frame rate, measured only while it is shown
     frame_times: VecDeque<f32>,
     last_frame_instant: Instant,
-    /// Last frame that was part of something moving.
     fps_active: Instant,
     fps_display: f32,
     fps_last_report: Instant,
 
-    // Inspector scratch inputs
+    panel_step: Option<(String, Id)>,
     tag_input: String,
     swatch_hex_buf: String,
     swatch_hex_id: String,
@@ -327,7 +326,7 @@ pub struct RefboardApp {
 
 impl RefboardApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (state, recovered) = storage::load_state();
+        let (state, found) = storage::load_state();
         crate::theme::set(*crate::theme::by_id(&state.settings.theme));
         cc.egui_ctx.set_visuals(th().visuals());
         crate::fonts::install(&cc.egui_ctx);
@@ -356,9 +355,11 @@ impl RefboardApp {
             picture_to: None,
             crop: None,
             eyedropper: None,
+            screen_pick: None,
             picker: None,
             radius_step: false,
             click_through: None,
+            global_keys: Default::default(),
             v_down: false,
             ctrl_seen: None,
             full_textures: HashMap::new(),
@@ -381,9 +382,12 @@ impl RefboardApp {
             vp,
             vp_target: None,
             vp_target_speed: 20.0,
+            vp_pull: 1.0,
             vp_initialized: false,
             canvas_rect: Rect::from_min_size(Pos2::ZERO, vec2(1080.0, 720.0)),
             context_bar_rect: Rect::NOTHING,
+            hide_next: false,
+            nudge_at: None,
             context_bar_pos: None,
             zoom_hud_rect: Rect::NOTHING,
             fps_hud_rect: Rect::NOTHING,
@@ -408,12 +412,16 @@ impl RefboardApp {
             drop_focus: false,
             save_dirty_at: None,
             save_queued: false,
+            unsaved: false,
+            tray: None,
+            in_tray: false,
+            quitting: false,
+            imports: BTreeMap::new(),
             import_batch_id: 0,
             import_total: 0,
             import_done: 0,
             import_active: false,
             import_hide_at: None,
-            import_cancel: Arc::new(AtomicBool::new(false)),
             popup: None,
             popup_opened_at: now,
             modal: None,
@@ -425,6 +433,7 @@ impl RefboardApp {
             fps_active: now,
             fps_display: 0.0,
             fps_last_report: now,
+            panel_step: None,
             tag_input: String::new(),
             swatch_hex_buf: String::new(),
             swatch_hex_id: String::new(),
@@ -433,8 +442,12 @@ impl RefboardApp {
             launch: None,
             flow: flow::Flow::default(),
         };
-        if recovered {
-            app.show_toast("Recovered board data from backup snapshot.", false);
+        match found {
+            storage::Loaded::Fine => {}
+            storage::Loaded::FromBackup => app.show_toast("Your boards were read from the backup, because the latest file was damaged.", false),
+            storage::Loaded::Damaged => {
+                app.show_toast("Your saved boards could not be read. The damaged file is kept in your library folder.", true);
+            }
         }
         app
     }
@@ -462,77 +475,234 @@ impl RefboardApp {
 
     fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
         let now = Instant::now();
-        // Errors say what to do next, which takes longer to read.
         let shown = if is_error { 5000 } else { 2900 };
         self.toast = Some((msg.into(), is_error, now, now + Duration::from_millis(shown)));
         self.flow.toast_undo = None;
     }
 
     fn schedule_save(&mut self) {
+        self.unsaved |= !self.state.settings.auto_save;
+        self.schedule_view_save();
+    }
+
+    // just panning around, not worth asking about when you quit
+    fn schedule_view_save(&mut self) {
         if self.state.settings.auto_save {
             self.save_dirty_at = Some(Instant::now() + Duration::from_millis(350));
+        }
+    }
+
+    fn save_now(&mut self) -> Result<(), String> {
+        storage::save_state(&self.state, storage::save_ticket())?;
+        (self.save_dirty_at, self.save_queued) = (None, false);
+        self.unsaved = false;
+        Ok(())
+    }
+
+    fn quit(&mut self, ctx: &egui::Context) {
+        self.finish_edit();
+        self.commit_crop();
+        self.sync_vp_to_board();
+        if self.unsaved {
+            self.leave_tray();
+            self.lightbox = None;
+            self.modal = Some(Modal::Quit { error: None });
+            return;
+        }
+        if self.save_dirty_at.is_some() || self.save_queued {
+            if let Err(e) = self.save_now() {
+                self.leave_tray();
+                self.lightbox = None;
+                self.modal = Some(Modal::Quit { error: Some(e) });
+                return;
+            }
+        }
+        self.exit(ctx);
+    }
+
+    fn exit(&mut self, ctx: &egui::Context) {
+        self.quitting = true;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+        if let Some(t) = self.tray.as_ref().filter(|_| self.in_tray) {
+            t.poke();
+        }
+    }
+
+    fn leave_tray(&mut self) {
+        if std::mem::take(&mut self.in_tray) {
+            if let Some(t) = &self.tray {
+                t.show();
+            }
+        }
+    }
+
+    fn closes_to_tray(&self) -> bool {
+        self.state.settings.close_to_tray && self.tray.as_ref().is_some_and(Tray::has_icon)
+    }
+
+    fn close_window(&mut self, ctx: &egui::Context) {
+        if !self.closes_to_tray() {
+            self.quit(ctx);
+            return;
+        }
+        self.finish_edit();
+        self.sync_vp_to_board();
+        if self.click_through.is_some() {
+            // winit shows the window again when it stops being on top, so hide it a frame later
+            self.toggle_click_through(ctx);
+            self.toast = None;
+            self.hide_next = true;
+            return;
+        }
+        self.popup = None;
+        self.interaction = None;
+        let first = !std::mem::replace(&mut self.state.settings.tray_told, true);
+        if first {
+            self.schedule_view_save();
+        }
+        if self.save_dirty_at.is_some() {
+            if let Err(e) = self.save_now() {
+                self.show_toast(format!("Not closed, because saving failed: {e}"), true);
+                return;
+            }
+        }
+        if let Some(t) = &self.tray {
+            t.hide();
+            self.in_tray = true;
+            if first {
+                t.say("Refboard is still running", "Click its icon to open it again. Right-click the icon to quit.");
+            }
+        }
+    }
+
+    fn tick_tray(&mut self, ctx: &egui::Context) {
+        self.tick_screen_pick(ctx);
+        if std::mem::take(&mut self.hide_next) {
+            self.close_window(ctx);
+        }
+        // windows still sends an old "pointer left" right after the show, so wait for that one
+        if let Some(at) = self.nudge_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.nudge_at = None;
+                if let Some(t) = &self.tray {
+                    t.nudge_pointer();
+                }
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
+        let events = self.tray.as_ref().map(Tray::take).unwrap_or_default();
+        for e in events {
+            match e {
+                TrayEvent::Shown => {
+                    self.in_tray = false;
+                    ctx.input_mut(|i| i.pointer = Default::default());
+                    self.nudge_at = Some(Instant::now() + Duration::from_millis(120));
+                }
+                TrayEvent::Open(files) => self.open_board_files(files),
+                TrayEvent::Quit => self.quit(ctx),
+                TrayEvent::Key(k) => self.global_key_pressed(ctx, k),
+                TrayEvent::KeysTaken(taken) => self.global_keys_answer(taken),
+                // windows is shutting down, no time for questions
+                TrayEvent::SessionEnd => {
+                    self.finish_edit();
+                    self.commit_crop();
+                    self.sync_vp_to_board();
+                    self.exit(ctx);
+                }
+            }
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
+            self.close_window(ctx);
+            if !self.quitting {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+        }
+    }
+
+    fn open_link(&mut self, url: &str) {
+        match web_address(url) {
+            Some(u) if open::that(&u).is_ok() => {}
+            Some(_) => self.show_toast("No browser could be opened", true),
+            None => self.show_toast("Only web addresses (http or https) can be opened", true),
         }
     }
 
     fn flush_save_if_due(&mut self, force: bool) {
         if let Some(due) = self.save_dirty_at {
             if force {
-                self.save_dirty_at = None;
-                // Synchronous flush on exit/close so changes are guaranteed on disk before process terminates
-                let _ = storage::save_state(&self.state);
+                if let Err(e) = self.save_now() {
+                    self.show_toast(format!("Save failed: {e}"), true);
+                }
             } else if Instant::now() >= due {
                 self.save_dirty_at = None;
+                self.unsaved = false;
                 self.save_queued = true;
-                let _ = self.worker.tx.send(WorkerCmd::SaveState(self.state.clone()));
+                let _ = self.worker.tx.send(WorkerCmd::SaveState(Box::new(self.state.clone()), storage::save_ticket()));
             }
         }
     }
 
     fn push_undo(&mut self) {
         let snap = UndoSnapshot::of(self.active_board(), self.undo_stack.last());
+        self.push_step(snap);
+    }
+
+    fn push_step(&mut self, snap: UndoSnapshot) {
         self.undo_stack.push(snap);
         if self.undo_stack.len() > MAX_HISTORY {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+        self.panel_step = None;
     }
 
     fn undo(&mut self) {
         self.finish_edit();
-        let Some(prev) = self.undo_stack.pop() else {
-            return;
-        };
-        if let Some(pos) = self.state.boards.iter().position(|b| b.id == prev.board_id) {
-            let cur = UndoSnapshot::of(&self.state.boards[pos], Some(&prev));
-            self.redo_stack.push(cur);
-            self.state.boards[pos].background = prev.background.clone();
-            self.state.boards[pos].updated_at = now_ms();
-            self.state.active_board_id = prev.board_id.clone();
-            self.state.boards[pos].items = prev.into_items();
-            self.selected.clear();
-            self.editing_id = None;
-            self.schedule_save();
-            self.show_restored(false);
+        while let Some(prev) = self.undo_stack.pop() {
+            if let Some(cur) = self.restore(prev) {
+                self.redo_stack.push(cur);
+                self.show_restored(false);
+                return;
+            }
         }
     }
 
     fn redo(&mut self) {
         self.finish_edit();
-        let Some(next) = self.redo_stack.pop() else {
-            return;
-        };
-        if let Some(pos) = self.state.boards.iter().position(|b| b.id == next.board_id) {
-            let cur = UndoSnapshot::of(&self.state.boards[pos], Some(&next));
-            self.undo_stack.push(cur);
-            self.state.boards[pos].background = next.background.clone();
-            self.state.boards[pos].updated_at = now_ms();
-            self.state.active_board_id = next.board_id.clone();
-            self.state.boards[pos].items = next.into_items();
-            self.selected.clear();
-            self.editing_id = None;
-            self.schedule_save();
-            self.show_restored(true);
+        while let Some(next) = self.redo_stack.pop() {
+            if let Some(cur) = self.restore(next) {
+                self.undo_stack.push(cur);
+                self.show_restored(true);
+                return;
+            }
         }
+    }
+
+    fn restore(&mut self, mut snap: UndoSnapshot) -> Option<UndoSnapshot> {
+        let pos = self.state.boards.iter().position(|b| b.id == snap.board_id)?;
+        let mut cur = UndoSnapshot::of(&self.state.boards[pos], Some(&snap));
+        if let Some(other) = snap.also.take() {
+            if let Some(b) = self.state.boards.iter_mut().find(|b| b.id == other.board_id) {
+                cur.also = Some(Box::new(UndoSnapshot::of(b, Some(&other))));
+                b.updated_at = now_ms();
+                b.items = other.into_items();
+            }
+        }
+        // jump to the board the change was made on
+        if self.state.active_board_id != snap.board_id {
+            self.switch_board(snap.board_id.clone());
+        }
+        let b = &mut self.state.boards[pos];
+        b.background = snap.background.clone();
+        b.updated_at = now_ms();
+        b.items = snap.into_items();
+        self.selected.clear();
+        self.editing_id = None;
+        self.panel_step = None;
+        self.schedule_save();
+        Some(cur)
     }
 
     fn screen_to_world(&self, p: Pos2) -> Pos2 {
@@ -567,26 +737,41 @@ impl RefboardApp {
         let scale = next / base.zoom;
         let nx = px - (px - base.x) * scale;
         let ny = py - (py - base.y) * scale;
-        self.vp_target = Some(Viewport { x: nx, y: ny, zoom: next });
-        self.vp_target_speed = 20.0;
+        self.fly_to(Viewport { x: nx, y: ny, zoom: next }, false);
+    }
+
+    // soft for the long trips, the wheel has to answer right away
+    fn fly_to(&mut self, to: Viewport, soft: bool) {
+        if !soft {
+            self.vp_pull = 1.0;
+        } else if self.vp_target.is_none() {
+            self.vp_pull = 0.0;
+        }
+        self.vp_target = Some(to);
+        self.vp_target_speed = if soft { 13.0 } else { 20.0 };
     }
 
     fn step_camera_animation(&mut self, ctx: &egui::Context) {
         let Some(tgt) = self.vp_target.clone() else { return };
-        let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
         let off = motion::level() == motion::Level::Off;
-        let t = if off { 1.0 } else { 1.0 - (-self.vp_target_speed * dt).exp() };
-        self.vp.x += (tgt.x - self.vp.x) * t;
-        self.vp.y += (tgt.y - self.vp.y) * t;
-        self.vp.zoom += (tgt.zoom - self.vp.zoom) * t;
+        self.vp_pull += (1.0 - self.vp_pull) * (1.0 - (-16.0 * dt).exp());
+        let t = if off { 1.0 } else { 1.0 - (-self.vp_target_speed * self.vp_pull * dt).exp() };
+        // zoom by ratio so it feels even at any depth, and tie the pan to it so nothing swims
+        let zoom = self.vp.zoom * (tgt.zoom / self.vp.zoom).powf(t);
+        let gap = tgt.zoom - self.vp.zoom;
+        let k = if gap.abs() > self.vp.zoom * 0.001 { (zoom - self.vp.zoom) / gap } else { t };
+        self.vp.x += (tgt.x - self.vp.x) * k;
+        self.vp.y += (tgt.y - self.vp.y) * k;
+        self.vp.zoom = zoom;
         let done = (tgt.x - self.vp.x).abs() < 0.25
             && (tgt.y - self.vp.y).abs() < 0.25
-            && (tgt.zoom - self.vp.zoom).abs() < 0.0004;
+            && (tgt.zoom / self.vp.zoom - 1.0).abs() < 0.0005;
         if done {
             self.vp = tgt.clone();
             self.vp_target = None;
             self.sync_vp_to_board();
-            self.schedule_save();
+            self.schedule_view_save();
         } else {
             self.sync_vp_to_board();
             ctx.request_repaint();
@@ -601,8 +786,7 @@ impl RefboardApp {
         } else {
             (w * 0.5, h * 0.5)
         };
-        self.vp_target = Some(Viewport { x: tx, y: ty, zoom: 1.0 });
-        self.vp_target_speed = 11.5;
+        self.fly_to(Viewport { x: tx, y: ty, zoom: 1.0 }, true);
     }
 
     fn bounds_of_items(items: &[BoardItem]) -> Option<Rect> {
@@ -624,7 +808,6 @@ impl RefboardApp {
         self.fit_items_up_to(items, 2.2);
     }
 
-    /// The part of the canvas that no bar covers.
     fn open_canvas(&self) -> Rect {
         let r = self.canvas_rect;
         let top = if self.topbar_visible { TOPBAR_H } else { 0.0 };
@@ -633,7 +816,6 @@ impl RefboardApp {
     }
 
     fn fit_items_up_to(&mut self, items: &[BoardItem], most: f32) {
-        // As they look: turned items need more room, and connectors go where their items are.
         let all = &self.active_board().items;
         let seen: Vec<BoardItem> = items.iter().map(|i| clip::settled(i, all)).collect();
         let Some(bounds) = clip::bounds(&seen) else {
@@ -646,15 +828,13 @@ impl RefboardApp {
         let ch = (area.height() - pad * 2.0).max(40.0);
         let z = (cw / bounds.width().max(1.0))
             .min(ch / bounds.height().max(1.0))
-            .clamp(0.01, most); // Below what zooming by hand allows, or a huge board would not fit.
+            .clamp(0.01, most);
         let mid = area.center() - self.canvas_rect.min;
         let tx = mid.x - bounds.center().x * z;
         let ty = mid.y - bounds.center().y * z;
-        self.vp_target = Some(Viewport { x: tx, y: ty, zoom: z });
-        self.vp_target_speed = 11.5;
+        self.fly_to(Viewport { x: tx, y: ty, zoom: z }, true);
     }
 
-    /// Everything on the board as large as the window allows.
     fn fit_on_screen(&mut self) {
         let items = self.active_board().items.clone();
         self.fit_items_up_to(&items, MAX_ZOOM);
@@ -697,11 +877,10 @@ impl RefboardApp {
         self.vp_target = None;
         self.vp_initialized = false;
         self.prune_inactive_textures();
-        self.schedule_save();
+        self.schedule_view_save();
         self.show_board(side);
     }
 
-    /// Free GPU textures belonging to inactive boards immediately — zero idle VRAM/RAM bloat!
     fn prune_inactive_textures(&mut self) {
         let keep: HashSet<String> = self
             .active_board()
@@ -726,14 +905,13 @@ impl RefboardApp {
                 } => {
                     self.loading_tex.remove(&asset_id);
                     self.flow.previews.take(ctx, &asset_id, &image);
-                    // The board may have been switched while this was decoding.
                     if self.active_board().items.iter().any(|i| i.asset_id.as_ref() == Some(&asset_id)) {
                         self.store_texture(ctx, &asset_id, tier, image);
                     }
                     if let Some(tn) = thumb_name {
                         if let Some(a) = self.state.assets.iter_mut().find(|a| a.id == asset_id) {
                             a.thumb_name = Some(tn);
-                            self.schedule_save();
+                            self.schedule_view_save();
                         }
                     }
                 }
@@ -755,6 +933,9 @@ impl RefboardApp {
                     self.full_textures.insert(asset_id, tex);
                     self.tex_changed = true;
                 }
+                WorkerMsg::FullImageFailed { asset_id } => {
+                    self.loading_full.remove(&asset_id);
+                }
                 WorkerMsg::PaletteExtracted {
                     asset_id,
                     target_palette_id,
@@ -775,7 +956,6 @@ impl RefboardApp {
                         source_asset_id: Some(asset_id.clone()),
                         created_at: now_ms(),
                     });
-                    // Also update any legacy palette card if explicitly shuffled
                     if let Some(ref pid) = target_palette_id {
                         if let Some(slot) = self.active_board_mut().items.iter_mut().find(|i| &i.id == pid && i.r#type == "palette") {
                             slot.colors = Some(colors);
@@ -794,11 +974,11 @@ impl RefboardApp {
                         false,
                     );
                 }
-                WorkerMsg::ImportProgress { done, total } => {
-                    self.import_active = true;
-                    self.import_done = done;
-                    self.import_total = total;
-                    self.import_hide_at = None;
+                WorkerMsg::ImportProgress { batch_id, done } => {
+                    if let Some(j) = self.imports.get_mut(&batch_id) {
+                        j.done = done;
+                        self.count_imports();
+                    }
                 }
                 WorkerMsg::ImportedAsset {
                     asset,
@@ -808,9 +988,10 @@ impl RefboardApp {
                     total,
                     batch_id,
                 } => {
-                    if batch_id != self.import_batch_id {
-                        continue;
-                    }
+                    let Some(job) = self.imports.get_mut(&batch_id) else { continue };
+                    let first = !std::mem::replace(&mut job.stepped, true);
+                    let board = job.board.clone();
+                    let here = board == self.state.active_board_id;
                     let cols = (total as f32).sqrt().ceil().clamp(1.0, 3.0) as usize;
                     let cell_w = 280.0_f32;
                     let gap = 20.0_f32;
@@ -818,7 +999,6 @@ impl RefboardApp {
                     let col = index % cols;
                     let row = index / cols;
                     let ratio = (asset.width.max(1) as f32 / asset.height.max(1) as f32).max(0.2);
-                    // Tall images shrink to fit the cell instead of being squashed into it.
                     let h = (cell_w / ratio).min(420.0).round().max(1.0);
                     let w = (h * ratio).round().max(1.0);
                     let x = (anchor.0 - total_w * 0.5 + col as f32 * (cell_w + gap) + (cell_w - w) * 0.5).round();
@@ -831,16 +1011,23 @@ impl RefboardApp {
 
                     let asset_id = asset.id.clone();
                     self.state.assets.push(asset);
-                    self.store_texture(ctx, &asset_id, THUMB_EDGE, image);
-                    if index == 0 {
-                        self.push_undo();
-                        self.selected.clear();
+                    self.schedule_save();
+                    let Some(pos) = self.state.boards.iter().position(|b| b.id == board) else { continue };
+                    if first {
+                        let snap = UndoSnapshot::of(&self.state.boards[pos], self.undo_stack.last());
+                        self.push_step(snap);
                     }
-                    let next_z = self.next_z();
-                    item.z = next_z;
-                    self.active_board_mut().items.push(item);
-                    self.show_arrival(std::slice::from_ref(&id));
-                    self.selected.push(id);
+                    let b = &mut self.state.boards[pos];
+                    item.z = b.items.iter().map(|i| i.z).max().unwrap_or(0) + 1;
+                    b.items.push(item);
+                    if here {
+                        self.store_texture(ctx, &asset_id, THUMB_EDGE, image);
+                        if first {
+                            self.selected.clear();
+                        }
+                        self.show_arrival(std::slice::from_ref(&id));
+                        self.selected.push(id);
+                    }
                 }
                 WorkerMsg::ImportFinished {
                     batch_id,
@@ -849,13 +1036,22 @@ impl RefboardApp {
                     cancelled,
                     last_err,
                 } => {
-                    if batch_id == self.import_batch_id {
-                        self.import_done = self.import_total;
+                    let Some(j) = self.imports.get_mut(&batch_id) else { continue };
+                    (j.done, j.open) = (j.total, false);
+                    let board = j.board.clone();
+                    self.count_imports();
+                    if self.imports.values().all(|j| !j.open) {
+                        self.imports.clear();
                         self.import_hide_at = Some(Instant::now() + Duration::from_millis(260));
                     }
                     if added > 0 {
                         self.schedule_save();
-                        self.fit_all();
+                        if board == self.state.active_board_id {
+                            self.fit_all();
+                        } else if let Some(b) = self.state.boards.iter().find(|b| b.id == board) {
+                            let name = b.name.clone();
+                            self.show_toast(format!("Added {} to {name}", count(added, "image")), false);
+                        }
                     }
                     if cancelled {
                         self.show_toast(format!("Import stopped, {added} added"), false);
@@ -897,23 +1093,39 @@ impl RefboardApp {
         self.schedule_save();
     }
 
+    fn begin_import(&mut self, total: usize) -> (u64, Arc<AtomicBool>) {
+        self.import_batch_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let board = self.state.active_board_id.clone();
+        self.imports.insert(self.import_batch_id, ImportJob { board, cancel: cancel.clone(), done: 0, total, stepped: false, open: true });
+        self.import_active = true;
+        self.import_hide_at = None;
+        self.count_imports();
+        (self.import_batch_id, cancel)
+    }
+
+    fn count_imports(&mut self) {
+        self.import_done = self.imports.values().map(|j| j.done).sum();
+        self.import_total = self.imports.values().map(|j| j.total).sum();
+    }
+
+    fn cancel_imports(&mut self) {
+        for j in self.imports.values() {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+        self.imports.retain(|_, j| j.total > 1);
+        self.import_hide_at = Some(Instant::now());
+        if self.imports.is_empty() {
+            self.show_toast("Import stopped", false);
+        }
+    }
+
     fn start_import_paths(&mut self, paths: Vec<PathBuf>, anchor: (f32, f32)) {
         if paths.is_empty() {
             return;
         }
-        self.import_batch_id += 1;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.import_cancel = cancel.clone();
-        self.import_active = true;
-        self.import_done = 0;
-        self.import_total = paths.len();
-        self.import_hide_at = None;
-        let _ = self.worker.tx.send(WorkerCmd::ImportPaths {
-            paths,
-            anchor,
-            batch_id: self.import_batch_id,
-            cancel,
-        });
+        let (batch_id, cancel) = self.begin_import(paths.len());
+        let _ = self.worker.tx.send(WorkerCmd::ImportPaths { paths, anchor, batch_id, cancel });
     }
 
     fn open_file_picker(&mut self, anchor: (f32, f32)) {
@@ -944,17 +1156,14 @@ impl RefboardApp {
                     .write_to(&mut buf, image::ImageFormat::Png)
                     .is_ok()
                 {
-                    self.import_batch_id += 1;
-                    self.import_active = true;
-                    self.import_done = 0;
-                    self.import_total = 1;
-                    self.import_hide_at = None;
+                    let (batch_id, cancel) = self.begin_import(1);
                     let _ = self.worker.tx.send(WorkerCmd::ImportBytes {
                         name: "Pasted Reference.png".into(),
                         ext: "png".into(),
                         bytes: buf.into_inner(),
                         anchor,
-                        batch_id: self.import_batch_id,
+                        batch_id,
+                        cancel,
                     });
                     return;
                 }
@@ -962,7 +1171,7 @@ impl RefboardApp {
         }
         if let Ok(text) = cb.get_text() {
             let trimmed = text.trim();
-            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            if web_address(trimmed).is_some() && !trimmed.contains(char::is_whitespace) {
                 let lower = trimmed.to_lowercase();
                 if [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]
                     .iter()
@@ -988,17 +1197,8 @@ impl RefboardApp {
     }
 
     fn start_import_url(&mut self, url: String, note: String, anchor: (f32, f32)) {
-        self.import_batch_id += 1;
-        self.import_active = true;
-        self.import_done = 0;
-        self.import_total = 1;
-        self.import_hide_at = None;
-        let _ = self.worker.tx.send(WorkerCmd::ImportUrl {
-            url,
-            note,
-            anchor,
-            batch_id: self.import_batch_id,
-        });
+        let (batch_id, cancel) = self.begin_import(1);
+        let _ = self.worker.tx.send(WorkerCmd::ImportUrl { url, note, anchor, batch_id, cancel });
     }
 
     fn delete_selected(&mut self) -> usize {
@@ -1041,14 +1241,15 @@ impl RefboardApp {
     }
 
     fn rotate_selected(&mut self, delta: f32) {
-        if self.selected.is_empty() {
+        let sel = self.selected.clone();
+        let turns = |i: &BoardItem| sel.contains(&i.id) && !i.locked && i.r#type != "section";
+        if !self.active_board().items.iter().any(turns) {
             return;
         }
         self.push_undo();
-        let sel = self.selected.clone();
         let mut before = Vec::new();
         for it in &mut self.active_board_mut().items {
-            if sel.contains(&it.id) && !it.locked {
+            if turns(it) {
                 before.push((it.id.clone(), it.rotation));
                 it.rotation = normalize_angle(it.rotation + delta);
             }
@@ -1058,8 +1259,11 @@ impl RefboardApp {
     }
 
     fn reset_rotation_selected(&mut self) {
-        self.push_undo();
         let sel = self.selected.clone();
+        if !self.active_board().items.iter().any(|i| sel.contains(&i.id) && !i.locked && i.rotation != 0.0) {
+            return;
+        }
+        self.push_undo();
         let mut before = Vec::new();
         for it in &mut self.active_board_mut().items {
             if sel.contains(&it.id) && !it.locked {
@@ -1093,7 +1297,6 @@ impl RefboardApp {
                 }
             }
         }
-        // Renormalize z cleanly
         let mut idxs: Vec<usize> = (0..b.items.len()).collect();
         idxs.sort_by_key(|&i| b.items[i].z);
         for (rank, i) in idxs.into_iter().enumerate() {
@@ -1119,8 +1322,11 @@ impl RefboardApp {
     }
 
     fn ungroup_selected(&mut self) {
-        self.push_undo();
         let sel = self.selected.clone();
+        if !self.active_board().items.iter().any(|i| sel.contains(&i.id) && i.group_id.is_some()) {
+            return;
+        }
+        self.push_undo();
         for it in &mut self.active_board_mut().items {
             if sel.contains(&it.id) {
                 it.group_id = None;
@@ -1289,7 +1495,6 @@ impl RefboardApp {
             return None;
         };
         let b = self.active_board();
-        // If dragging a section itself, don't highlight
         if items.iter().any(|di| b.items.iter().any(|x| x.id == di.id && x.r#type == "section")) {
             return None;
         }
@@ -1358,7 +1563,6 @@ impl RefboardApp {
             None => if dir >= 0 { 0 } else { secs.len() - 1 },
         };
         let target = secs[next_idx].clone();
-        // Tab also moves egui's keyboard focus, which would take the arrow keys away from the board.
         self.drop_focus = true;
         self.selected = vec![target.id.clone()];
         let label = target.title.clone().unwrap_or_else(|| "Section".into());
@@ -1371,7 +1575,11 @@ impl RefboardApp {
         if sel.is_empty() || target_id == self.state.active_board_id {
             return;
         }
-        self.push_undo();
+        let Some(target) = self.state.boards.iter().find(|b| b.id == target_id) else { return };
+        let there = UndoSnapshot::of(target, None);
+        let mut step = UndoSnapshot::of(self.active_board(), self.undo_stack.last());
+        step.also = Some(Box::new(there));
+        self.push_step(step);
         self.show_removal(&sel);
         let moved: Vec<BoardItem> = {
             let b = self.active_board_mut();
@@ -1390,7 +1598,12 @@ impl RefboardApp {
         let count = moved.len();
         if let Some(tb) = self.state.boards.iter_mut().find(|b| b.id == target_id) {
             let name = tb.name.clone();
-            tb.items.extend(moved);
+            let top = tb.items.iter().map(|i| i.z).max().map_or(0, |z| z + 1);
+            let low = moved.iter().map(|i| i.z).min().unwrap_or(0);
+            tb.items.extend(moved.into_iter().map(|mut i| {
+                i.z += top - low;
+                i
+            }));
             tb.updated_at = now_ms();
             self.selected.clear();
             self.schedule_save();
@@ -1433,7 +1646,6 @@ impl RefboardApp {
         if pasted {
             actions.insert(0, "paste");
         }
-        // Like pasting, these arrive as events of their own, never as key presses.
         ctx.input(|i| {
             for e in &i.events {
                 match e {
@@ -1444,12 +1656,11 @@ impl RefboardApp {
             }
         });
         if !actions.iter().all(|a| matches!(*a, "eyedropper" | "zoom_in" | "zoom_out" | "fps")) {
-            self.picker = None; // What was picked is one finished step.
+            self.picker = None;
         }
         self.run_actions(ctx, actions);
     }
 
-    /// Do things by the ids in [`commands::ACTIONS`].
     fn run_actions(&mut self, ctx: &egui::Context, actions: impl IntoIterator<Item = &'static str>) {
         for act in actions {
             match act {
@@ -1477,7 +1688,7 @@ impl RefboardApp {
                 }
                 "undo" => {
                     if self.flow.toast_undo.take().is_some() {
-                        self.toast = None; // It would go on saying what was just taken back.
+                        self.toast = None;
                     }
                     self.undo();
                 }
@@ -1556,10 +1767,16 @@ impl RefboardApp {
                 "shortcuts" => self.modal = Some(Modal::Shortcuts),
                 "settings" => self.modal = Some(Modal::Settings),
                 "about" => self.open_settings("about"),
+                "global_keys" => self.open_settings("keys"),
                 "themes" => self.open_settings("appearance"),
                 "updates" => self.open_settings("updates"),
                 "backup" => self.open_settings("storage"),
                 "welcome" => self.open_welcome(),
+                "save" => match self.save_now() {
+                    Ok(()) => self.show_toast("Saved", false),
+                    Err(e) => self.show_toast(format!("Save failed: {e}"), true),
+                },
+                "quit" => self.quit(ctx),
                 "boards" => self.modal = Some(Modal::Boards { renaming: None }),
                 "new_board" => self.modal = Some(Modal::CreateBoard { name: String::new(), preset: 0, layout: None }),
                 "rename_board" => {
@@ -1627,9 +1844,6 @@ impl RefboardApp {
         }
     }
 
-    /// Ctrl+V never arrives as a V key press: egui turns it into a `Paste` event carrying the
-    /// clipboard *text*, and sends nothing at all when the clipboard only holds an image. That
-    /// second case is recognised by V being released without its press ever having been seen.
     fn ctrl_v_pressed(&mut self, ctx: &egui::Context) -> bool {
         let now = Instant::now();
         let mut hit = false;
@@ -1681,7 +1895,6 @@ impl RefboardApp {
     }
 
     fn draw_window_resize_edges(&self, ctx: &egui::Context) -> bool {
-        // macOS resizes frameless windows by their edges on its own.
         if self.maximized || cfg!(target_os = "macos") {
             return false;
         }
@@ -1741,8 +1954,6 @@ impl RefboardApp {
             self.fps_display = 0.0;
             return;
         }
-        // The app sleeps between frames it has no use for, so only frames that were asked for at
-        // once, or follow each other closely, say how fast it runs.
         if dt > 0.0 && dt < 1.5 && (dt < 0.1 || ctx.requested_repaint_last_pass()) {
             self.fps_active = now;
             self.frame_times.push_back(dt);
@@ -1764,7 +1975,6 @@ impl RefboardApp {
 
 impl eframe::App for RefboardApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Grab the window handle once and apply persisted window opacity
         if self.hwnd == 0 {
             self.hwnd = win32::extract_hwnd(frame);
             win32::set_window_icons(self.hwnd);
@@ -1776,31 +1986,44 @@ impl eframe::App for RefboardApp {
         #[cfg(target_os = "macos")]
         self.open_board_files(crate::mac::take_opened());
 
+        if self.tray.is_none() && self.hwnd != 0 {
+            let wake = ctx.clone();
+            self.tray = Tray::start(self.hwnd, &storage::data_root(), self.state.settings.close_to_tray, move || wake.request_repaint());
+        }
+        self.sync_global_keys();
+        self.tick_tray(ctx);
+        if self.in_tray {
+            self.process_worker_messages(ctx);
+            self.flush_save_if_due(false);
+            if let Some(t) = self.tray.as_ref().filter(|_| self.quitting) {
+                t.poke();
+            }
+            // far away on purpose, a hidden window that wants a repaint eats a whole core
+            ctx.request_repaint_after(Duration::from_secs(86_400));
+            return;
+        }
+
         self.start_flow();
         self.ui(ctx);
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // egui makes its glyph atlas as wide as this; at the GPU's own limit that wastes megabytes.
         raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(4096).min(4096));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.flush_save_if_due(true);
-        if self.save_queued {
-            // It may still be waiting behind other work, so write the last word here. Only when
-            // something changed: a file that could not be read must not be replaced.
+        if self.save_queued || self.unsaved || self.save_dirty_at.is_some() {
             let _ = storage::save_last(&self.state);
         }
         storage::finish_pictures(Duration::from_secs(20));
+        self.tray = None;
+        tray::release();
         self.updates.on_exit();
     }
 }
 
 impl RefboardApp {
-    /// One frame. Separate from `update` so tests can drive the app without a window.
     fn ui(&mut self, ctx: &egui::Context) {
-        // Sync maximize state with OS (e.g. Win+Up / Win+Arrow snapping)
         if let Some(m) = ctx.input(|i| i.viewport().maximized) {
             self.maximized = m;
         }
@@ -1865,7 +2088,6 @@ impl RefboardApp {
         }
         self.tick_memory(ctx);
 
-        // Subtle outer border on frameless unmaximized window
         if !self.maximized {
             let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("win_border")));
             p.rect_stroke(
@@ -1878,7 +2100,11 @@ impl RefboardApp {
     }
 }
 
-/* ==================== HELPER FUNCTIONS ==================== */
+fn web_address(s: &str) -> Option<String> {
+    let s = s.trim();
+    let scheme = s.split_once("://")?.0.to_ascii_lowercase();
+    matches!(scheme.as_str(), "http" | "https").then(|| s.to_string())
+}
 
 fn rotated_rect_corners(r: Rect, rad: f32) -> [Pos2; 4] {
     let c = r.center();
@@ -1934,7 +2160,6 @@ fn hit_resize_handle(r: Rect, rot_deg: f32, screen_pt: Pos2, is_line: bool) -> O
     if is_line {
         return None;
     }
-    // Midpoint circles
     for (pt, h) in [
         (vec2(0.0, -hh), Handle::N),
         (vec2(0.0, hh), Handle::S),
@@ -1945,7 +2170,6 @@ fn hit_resize_handle(r: Rect, rot_deg: f32, screen_pt: Pos2, is_line: bool) -> O
             return Some(h);
         }
     }
-    // Full-length invisible edge hit strips (PureRef behavior!)
     let edge = 5.5;
     if l.x.abs() <= hw - 8.0 {
         if (l.y + hh).abs() <= edge {
@@ -2212,7 +2436,6 @@ fn paint_elbow_arrow(
     pts[mid_i.saturating_sub(1)].lerp(pts[mid_i], 0.5)
 }
 
-/// The colours shown on an image, clear of a rounded corner. `None` when that leaves no room.
 fn image_swatch_rects(rect: Rect, count: usize, radius: f32) -> Option<(Rect, Vec<Rect>)> {
     let n = count.max(1);
     let chip = 14.0_f32;
