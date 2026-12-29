@@ -8,7 +8,10 @@ var failed = 0
 
 func check(_ name: String, _ ok: Bool, _ detail: Any = "") {
     print(ok ? "ok      " : "FAILED  ", name, detail)
-    if !ok { failed += 1 }
+    if !ok {
+        failed += 1
+        print("::error::\(name) \(detail)")
+    }
 }
 
 @discardableResult
@@ -97,7 +100,7 @@ try! FileManager.default.createDirectory(atPath: shots, withIntermediateDirector
 run("/usr/bin/open", ["-a", app.path, board("Cold start")])
 sleep(8)
 guard let first = window() else {
-    print("FAILED   the app has no window")
+    print("::error::the app has no window")
     exit(1)
 }
 check("the app opens a window", true, "\(first.frame) on \(NSScreen.main!.frame.size)")
