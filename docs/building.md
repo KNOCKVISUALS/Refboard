@@ -48,4 +48,4 @@ The app checks this repository's GitHub releases once a day (Settings > Updates)
 
 1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
 2. Publish a normal release, marked latest, with these files attached: `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`.
-3. In `README.md`, change the version in the Windows download link and in the line below the buttons.
+3. In `README.md`, change the version in the Windows download links (three places) and in the first line of "Install".

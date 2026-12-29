@@ -15,12 +15,12 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 
 | Path | What it is |
 | --- | --- |
-| `README.md` | Project page on GitHub: what the app does, install, main shortcuts |
+| `README.md` | Project page on GitHub: the story of a fox drawn from an old print, features, install |
 | `DESIGN.md` | Design rules; read before changing how anything looks, moves or reads |
 | `docs/building.md` | Build, installers, data folders, release steps |
 | `docs/shortcuts.md` | All shortcuts; update with `native/src/app/commands.rs` |
 | `docs/credits.md` | Sources of the page pictures and icons |
-| `docs/*.webp`, `docs/*.svg` | Pictures, logo and buttons in `README.md` |
+| `docs/*.webp`, `docs/*.svg` | Pictures, logo and buttons in `README.md`; `*-still.webp` replaces an animation for reduced motion |
 | `docs/social-preview.png` | Link preview, uploaded by hand in the repository settings |
 | `.github/workflows/mac.yml` | Tests, builds and drives the app on macOS |
 | `dist-installer/`, `test-build/` | Build outputs, not in git |

@@ -47,7 +47,7 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 - **Coral belongs to the mark.** It is never a button, a selection or a link.
 - **The mark is an R laid out like a board.** The stem is a tall reference, the bowl a pinned one, the leg a note with its corner peeled. Leave a sixth of its width clear around it. Do not recolour, outline or tilt it. The wordmark is drawn, not typed.
 - Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
-- **The pictures in `docs/` borrow the mark's layout, not the mark.** Tall piece, round piece, yellow note: source, result, key to press. Never use one as the logo or icon.
+- **The pictures in `docs/` tell one story: a fox drawn from an old print.** The fox is what a person makes with Refboard. It is not a mascot, so it never appears in the app or as the logo.
 - **Error, warning and success** appear only when that is the state. They are never decoration.
 - The other themes are choices the user makes. Each needs its own idea, and passes the contrast test in `theme.rs`.
 

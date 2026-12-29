@@ -1,78 +1,85 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo-light.svg" width="305" alt="Refboard">
+    <img src="docs/logo-light.svg" width="240" alt="Refboard">
   </picture>
 </h1>
 
-A board for your reference images. Drop them in, arrange them in one click, and keep the window on top while you paint or model.
+**To draw a fox, you look at pictures of foxes. Refboard puts them in one window and keeps it in front while you draw.**
 
 <a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
-Version 3.7.0. The Mac version needs macOS 11 or later. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
+Free for Windows and Mac. The Mac version needs macOS 11 or later.
 
-<br>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-still.webp">
+  <img src="docs/hero.webp" width="830" alt="Pictures of foxes, a moon and a robe lie over an empty drawing. They move into the Refboard window and form a tidy block. Beside it, a red fox under the moon gets drawn.">
+</picture>
 
-<img src="docs/hero.webp" width="830" alt="Refboard with a board of Japanese moon prints laid out like its R logo: a tall print of geese, a round-edged moon, and a yellow note that asks 'Moonlight or lantern?'. One more print is being dragged in.">
+On the left, a drawing in any art program. On the right, Refboard.
 
-## Arrange a pile of images in one click
+It works the same for a game character, a tattoo, a costume, a 3D model or a room you want to paint. Artists call these pictures references, and a board full of them a reference board or moodboard.
 
-Drop in as many images as you like, then press <kbd>Ctrl</kbd>+<kbd>P</kbd>. Refboard sizes them into one clean block, for the whole board or only the images you selected.
+## Put in every picture you find
+
+Drag picture files in, or copy a picture in your browser and paste it. Then press **Auto-arrange**, and the pile becomes one tidy block.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/arrange-still.webp">
-  <img src="docs/arrange.webp" width="830" alt="Twelve pictures in a loose pile on the left, and the same twelve in one tidy block on the right. A yellow note reads Ctrl+P, Auto-arrange.">
+  <img src="docs/arrange.webp" width="830" alt="Twelve loose pictures move into one tidy block.">
 </picture>
 
-## Check your values
+<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes, <kbd>Ctrl</kbd>+<kbd>P</kbd> arranges.
 
-Press <kbd>Shift</kbd>+<kbd>G</kbd> to see the whole board in grayscale, or <kbd>G</kbd> for the selected images. Press it again to bring the colour back.
+## Keep it in front of your work
 
-<img src="docs/values.webp" width="830" alt="One board of prints, in colour on the left and in grayscale on the right. A yellow note reads Shift+G, Value check.">
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. In a wide window, you can also press the pin in the top bar.
 
-## Crop without changing the file
+To draw on what is below, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Your clicks then pass through Refboard. Press the same keys to stop.
 
-Press <kbd>Shift</kbd>+<kbd>C</kbd>, drag the edges, then press <kbd>Enter</kbd>. The original file stays as it was, so you can change the crop later.
+## Crop to the part you need
 
-<img src="docs/crop.webp" width="830" alt="A wide print with a tall crop frame around the moon, and the cropped picture beside it. A yellow note reads Shift+C, Crop.">
+There are foxes in this print, under the tree. Crop to them and the rest is out of your way. The picture file does not change, so you can move the crop later.
 
-## Keep it beside your work
+<img src="docs/find.webp" width="830" alt="A dark print of a tree with tiny foxes at its roots, and a large crop that shows the foxes.">
 
-- **Always on top** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>, over Photoshop, Blender or anything else.
-- **Click-through** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Clicks go to the program below, and the same keys turn it off.
-- **Paste from any program** on Windows with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd>. The clipboard lands on your board, even while Refboard is in the tray.
-- **Pick a colour anywhere** on the Windows desktop with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd>. A click copies the HEX code.
+Select a picture, then press <kbd>Shift</kbd>+<kbd>C</kbd>.
 
-## Work on the board
+## Look at light and colour
 
-- **Flip** with <kbd>Shift</kbd>+<kbd>H</kbd> or <kbd>Shift</kbd>+<kbd>V</kbd>.
-- **Write on it** with sticky notes, text, frames, shapes and colour swatches.
-- **Look closer.** Double-click an image to compare it with another or take a palette from it.
-- **Share a board** as one `.refb` file with <kbd>Ctrl</kbd>+<kbd>E</kbd>, or as a PNG or JPG with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.
+<img src="docs/light.webp" width="385" alt="A drawing of a fox, half in colour and half in grey."> <img src="docs/colour.webp" width="385" alt="A magnifier over an orange flame in a print, with the colour code below it.">
 
-Your boards are saved on your computer.
+**Light and dark.** Turn the colour off and see if the fox still stands out from the night. Press <kbd>Shift</kbd>+<kbd>G</kbd> for the whole board, or select one picture and press <kbd>G</kbd>.
 
-## Shortcuts
+**Colour.** Press <kbd>E</kbd>, point at a picture and click to copy its colour. On Windows, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> does this anywhere on the screen.
 
-| Action | Keys |
-| --- | --- |
-| Find any action | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
-| Import images | <kbd>Ctrl</kbd>+<kbd>I</kbd> |
-| Auto-arrange | <kbd>Ctrl</kbd>+<kbd>P</kbd> |
-| Fit on screen | <kbd>F</kbd> |
-| Pan | <kbd>Space</kbd>+drag |
-| Zoom | <kbd>Ctrl</kbd>+wheel |
-| Crop | <kbd>Shift</kbd>+<kbd>C</kbd> |
-| Flip horizontal | <kbd>Shift</kbd>+<kbd>H</kbd> |
-| Value check | <kbd>Shift</kbd>+<kbd>G</kbd> |
-| Eyedropper | <kbd>E</kbd> |
-| Note | <kbd>N</kbd> |
-| Always on top | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
+## What are you drawing?
 
-On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>Alt</kbd>. [All shortcuts](docs/shortcuts.md)
+<img src="docs/finish.webp" width="830" alt="The finished drawing: a red fox looks at the moon. A small print beside it shows a fox in the same pose.">
+
+The fox sits like the one in the old print. The moon came from another print.
+
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
+<a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
+
+<details>
+<summary>More that Refboard can do</summary>
+
+- Flip a picture to see it with fresh eyes: <kbd>Shift</kbd>+<kbd>H</kbd> or <kbd>Shift</kbd>+<kbd>V</kbd>.
+- Add notes, text, frames, shapes and colour swatches.
+- Double-click a picture to see it large, compare it with another or take a palette from it.
+- On Windows, copy a picture in any program and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> to put it on your board.
+- Save a board as one `.refb` file to share, or as a PNG or JPG.
+- Your boards are saved on your computer.
+
+</details>
+
+[All shortcuts](docs/shortcuts.md). On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>Alt</kbd>.
 
 ## Install
+
+Version 3.7.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
 
 **Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
@@ -92,4 +99,4 @@ Refboard is written in Rust. [Building Refboard](docs/building.md) covers the bu
 
 ## Credits
 
-The prints and objects in the pictures are public domain works from The Metropolitan Museum of Art. The icons are from Solar and Vadivam. [Full credits](docs/credits.md)
+The old prints and objects in the pictures are public domain works from The Metropolitan Museum of Art. The icons are from Solar and Vadivam. [Full credits](docs/credits.md)
