@@ -7,6 +7,8 @@ mod crop;
 mod fonts;
 #[cfg(test)]
 mod design_rules;
+#[cfg(windows)]
+mod drops;
 mod gl_gray;
 mod icons;
 #[cfg(target_os = "macos")]
