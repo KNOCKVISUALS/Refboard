@@ -4,6 +4,8 @@
 
 The prints and objects are from [The Metropolitan Museum of Art](https://www.metmuseum.org/), which marks each of them as public domain under [Open Access (CC0)](https://creativecommons.org/publicdomain/zero/1.0/). They are cropped to fit the pictures.
 
+The fox drawing is original. Its pose comes from "New Year's Eve Foxfires at the Changing Tree, Ōji".
+
 | Work | Artist | Date |
 | --- | --- | --- |
 | [Wild Geese Flying under the Full Moon](https://www.metmuseum.org/art/collection/search/36742) | Utagawa Hiroshige | ca. 1833 |

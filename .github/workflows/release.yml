@@ -1,0 +1,84 @@
+name: Build and release
+
+# builds both apps for every pull request and change to the code. a tag like v3.8.0 also publishes them
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['native/**', '.github/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        name: The version is the same everywhere
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' native/Cargo.toml | head -1)
+          installer=$(sed -n 's/^#define AppVersion "\([^"]*\)".*/\1/p' native/installer.iss)
+          echo "app $version, installer $installer, tag $GITHUB_REF_NAME"
+          test "$version" = "$installer"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: version
+    uses: ./.github/workflows/mac.yml
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --locked
+        working-directory: native
+      - run: cargo build --release --locked
+        working-directory: native
+      - name: Make the installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp native\installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install it
+        run: |
+          $p = Start-Process "dist-installer\Refboard-Setup-$env:VERSION.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "the installer stopped with $($p.ExitCode)" }
+          $exe = Get-Item "$env:LOCALAPPDATA\Programs\Refboard\refboard-native.exe"
+          "installed $($exe.VersionInfo.ProductVersion) in $($exe.DirectoryName)"
+          if ($exe.VersionInfo.ProductVersion -ne $env:VERSION) { throw 'the wrong version was installed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Refboard-Windows
+          path: dist-installer/*.exe
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Refboard-*
+          path: files
+          merge-multiple: true
+      - name: Publish the release
+        run: |
+          cd files
+          gh release create "v$VERSION" --verify-tag --latest --title "Refboard $VERSION" --notes-file ../docs/release-notes.md \
+            "Refboard-Setup-$VERSION.exe" "Refboard-Mac-$VERSION.pkg" "Refboard-Mac-$VERSION.dmg" "Refboard-Mac-$VERSION.zip" install-mac.sh

@@ -48,6 +48,20 @@ SH
 chmod +x "$work/scripts/postinstall"
 pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
   --identifier com.refboard.desktop --version "$version" --install-location /Applications \
-  "$out/Refboard-Mac-$version.pkg"
+  "$work/app.pkg"
+# without hostArchitectures the installer can ask for Rosetta on apple silicon
+cat > "$work/distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Refboard</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
+  <choices-outline><line choice="app"/></choices-outline>
+  <choice id="app" title="Refboard"><pkg-ref id="com.refboard.desktop"/></choice>
+  <pkg-ref id="com.refboard.desktop" version="$version">app.pkg</pkg-ref>
+</installer-gui-script>
+XML
+productbuild --distribution "$work/distribution.xml" --package-path "$work" "$out/Refboard-Mac-$version.pkg"
 cp macos/install.sh "$out/install-mac.sh"
 ls -lh "$out"

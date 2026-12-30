@@ -40,12 +40,15 @@ This makes four things in `dist-installer`, for Apple silicon and Intel (macOS 1
 - `Refboard-Mac-x.y.z.dmg`, to drag from
 - `Refboard-Mac-x.y.z.zip`, for the updater in the app
 
-The "Mac app" workflow on GitHub does the same and keeps the files with the run. Build releases there, or on macOS 26: an app built with an older SDK behaves differently on new Macs.
+The "Mac app" workflow on GitHub does the same, then installs and uses the app on two Macs. Build releases there, or on macOS 26: an app built with an older SDK behaves differently on new Macs.
 
 ## Releasing an update
 
 The app checks this repository's GitHub releases once a day (Settings > Updates). To ship version `x.y.z`:
 
-1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, then build both.
-2. Publish a normal release, marked latest, with these files attached: `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`.
-3. In `README.md`, change the version in the Windows download link and in the line below the buttons.
+1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, and run `cargo check` to update `Cargo.lock`.
+2. Write what is new in `docs/release-notes.md`.
+3. Commit, then push a tag: `git tag vx.y.z` and `git push origin vx.y.z`.
+4. In `README.md`, change the version in the Windows download links (three places) and in the first line of "Install".
+
+The tag starts the "Build and release" workflow. It tests and builds the Windows installer and the Mac files, installs both, and then publishes the release with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`. If one step fails, nothing is published. Pull requests run the same steps without the release.

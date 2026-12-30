@@ -58,7 +58,7 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 - **The mark is an R laid out like a board.** The stem is a tall reference, the bowl a pinned one, the leg a note with its corner peeled. Leave a sixth of its width clear around it. Do not outline or tilt it. The wordmark is drawn, not typed.
 - **The mark has two sets of colours and no others:** the master for dark surfaces, and a deeper one for light surfaces, where the marigold would fade away. The theme picks the set, never the accent. The pin is paper in both. App icons and installer art always use the master, because nobody knows what they will stand on.
 - Mark, wordmark and their colours live in `native/src/brand.rs`. After changing them, rebuild the icon and installer art from `native/` with `cargo test --release brand_assets -- --ignored`.
-- **The pictures in `docs/` borrow the mark's layout, not the mark.** Tall piece, round piece, yellow note: source, result, key to press. Never use one as the logo or icon.
+- **The pictures in `docs/` tell one story: a fox drawn from an old print.** The fox is what a person makes with Refboard. It is not a mascot, so it never appears in the app or as the logo.
 - **Error, warning and success** appear only when that is the state. They are never decoration.
 - **There are ten themes. A new one replaces an old one.** Each has its own idea and is known from its small card without the name. The first row of the picker is quiet, the second is colour.
 - **In a theme the accent carries the character, not the surfaces.** Their tint stays under about 0.05 chroma in OKLCH.
