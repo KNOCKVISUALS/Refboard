@@ -1,7 +1,16 @@
 use super::*;
 
-pub(super) const ON_DARK: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xEC);
-pub(super) const ON_DARK_SEC: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xAA);
+pub(super) const ON_DARK: Color32 = Color32::from_gray(0xE8);
+
+/// The accent for marks on a board, which can be lighter or darker than the theme.
+pub(super) fn accent_on(t: &crate::theme::Theme, bg: &str) -> Color32 {
+    match (is_light_bg(bg), t.light) {
+        (false, false) => t.accent,
+        (false, true) => lerp_color(t.accent, Color32::WHITE, 0.45),
+        (true, true) => t.accent_bright,
+        (true, false) => lerp_color(t.accent, Color32::BLACK, if bg == "bg-slate" { 0.6 } else { 0.45 }),
+    }
+}
 
 impl RefboardApp {
     pub(super) fn draw_canvas(&mut self, ctx: &egui::Context, top_pad: f32, rail_anim: f32, insp_anim: f32) {
@@ -253,17 +262,16 @@ impl RefboardApp {
                 if let Some(cur) = ptr_pos {
                     let lbl = format!("{}°", it.rotation.round() as i32);
                     let pos = pos2(cur.x + 18.0, cur.y - 24.0);
-                    let g = p.layout_no_wrap(lbl, FontId::monospace(11.0), th().text);
-                    let br = Rect::from_min_size(pos, g.size() + vec2(12.0, 6.0));
-                    p.rect_filled(br, 4.0, th().elevated);
-                    p.rect_stroke(br, 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(38)), StrokeKind::Inside);
-                    p.galley(br.min + vec2(6.0, 3.0), g, th().text);
+                    let g = p.layout_no_wrap(lbl, ty::value(), th().text);
+                    let br = Rect::from_min_size(pos, g.size() + vec2(16.0, 8.0));
+                    p.add(panel(br, R_XS, th().elevated, Lift::Float));
+                    p.galley(br.min + vec2(8.0, 4.0), g, th().text);
                 }
             }
         }
 
         if sorted_idx.is_empty() {
-            self.draw_empty_state(ctx, light);
+            self.draw_empty_state(ctx);
         }
 
         if self.has_tools() && self.tool == Tool::Arrow && self.interaction.is_none() {
@@ -273,8 +281,8 @@ impl RefboardApp {
                         let (ap, norm) = item_anchor_world(target, side);
                         let sp = self.world_to_screen(ap) + norm * 16.0;
                         p.circle_filled(sp, 8.5, th().elevated);
-                        p.circle_stroke(sp, 8.5, Stroke::new(1.2_f32, th().accent_bright));
-                        icons::draw(&p, Rect::from_center_size(sp, vec2(10.0, 10.0)), Icon::Plus, Color32::WHITE);
+                        p.circle_stroke(sp, 8.5, Stroke::new(1.5_f32, th().accent_bright));
+                        icons::draw(&p, Rect::from_center_size(sp, vec2(10.0, 10.0)), Icon::Plus, th().text);
                     }
                 }
             }
@@ -285,7 +293,7 @@ impl RefboardApp {
                 let (wa, _, wb, _) = arrow_endpoints_world(&self.active_board().items, it);
                 for ep in [self.world_to_screen(wa), self.world_to_screen(wb)] {
                     p.circle_filled(ep, 6.0, Color32::WHITE);
-                    p.circle_stroke(ep, 6.0, Stroke::new(2.0_f32, th().accent));
+                    p.circle_stroke(ep, 6.0, Stroke::new(2.0_f32, self.board_accent()));
                 }
             }
         }
@@ -293,11 +301,11 @@ impl RefboardApp {
         if space_held || (self.has_tools() && self.tool == Tool::Pan) {
             let br = Rect::from_min_size(
                 pos2(self.canvas_rect.left() + 12.0 + RAIL_W * rail_anim, self.canvas_rect.top() + 12.0 + top_pad),
-                vec2(92.0, 26.0),
+                vec2(62.0, ROW),
             );
-            p.rect_filled(br, 4.0, th().accent);
-            icons::draw(&p, Rect::from_center_size(pos2(br.left() + 15.0, br.center().y), vec2(13.0, 13.0)), Icon::Hand, Color32::WHITE);
-            p.text(pos2(br.left() + 27.0, br.center().y), Align2::LEFT_CENTER, "Pan", FontId::proportional(11.0), Color32::WHITE);
+            p.rect_filled(br, R_SM, th().accent);
+            icons::draw(&p, Rect::from_center_size(pos2(br.left() + 16.0, br.center().y), Vec2::splat(16.0)), Icon::Hand, th().on_accent);
+            p.text(pos2(br.left() + 29.0, br.center().y), Align2::LEFT_CENTER, "Pan", ty::small(), th().on_accent);
         }
 
         if let Some((cp, ang)) = custom_rotate_cursor {
@@ -315,6 +323,8 @@ impl RefboardApp {
     }
 
     pub(super) fn paint_item(&self, p: &Painter, item: &BoardItem, light: bool) {
+        let tone = Tone::of(&self.active_board().background);
+        let item = &*ink::inked(&self.active_board().items, item, tone);
         // pictures and text turn themselves, everything else gets spun after the fact
         let spin = item.rotation.abs() > 0.01 && matches!(item.r#type.as_str(), "shape" | "separator" | "swatch" | "palette" | "link" | "stroke");
         if !spin {
@@ -356,16 +366,15 @@ impl RefboardApp {
                     if let Some(tex) = tex {
                         self.paint_board_image(p, item, tex, rect);
                     } else {
-                        p.add(egui::Shape::convex_polygon(
-                            rounding::outline(rect, corner, rot),
-                            Color32::from_rgb(0x22, 0x22, 0x28),
-                            Stroke::new(1.0_f32, Color32::from_white_alpha(20)),
-                        ));
+                        // its own first colour until it is loaded, so the board does not flash grey
+                        let first = self.asset_by_id(aid).and_then(|a| parse_hex(a.palette.first()?));
+                        let fill = first.unwrap_or(Color32::from_gray(if light { 0xE4 } else { 0x2A }));
+                        p.add(egui::Shape::convex_polygon(rounding::outline(rect, corner, rot), fill, Stroke::NONE));
                     }
                     if let Some(ref cap) = item.caption {
                         if !cap.is_empty() && sz.x > 60.0 && rot.abs() < 0.01 {
                             let cr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 20.0), rect.right_bottom());
-                            let shade = Color32::from_rgba_unmultiplied(14, 14, 17, 210);
+                            let shade = veil(15, 210);
                             rounding::fill_band(p, rect, corner, cr.top(), cr.bottom(), shade);
                             let inset = 6.0 + rounding::clear_of_curve(corner, 4.0);
                             let cp = p.with_clip_rect(cr.intersect(p.clip_rect()));
@@ -374,7 +383,7 @@ impl RefboardApp {
                                 pos2(cr.left() + inset, cr.center().y),
                                 Align2::LEFT_CENTER,
                                 cap,
-                                FontId::proportional(11.0),
+                                ty::small(),
                                 ON_DARK,
                                 (cr.width() - 2.0 * inset).max(0.0),
                             );
@@ -384,8 +393,8 @@ impl RefboardApp {
                         if let Some(asset) = self.asset_by_id(aid) {
                             let at = image_swatch_rects(rect, asset.palette.len(), corner);
                             if let Some((pill, chips)) = at.filter(|_| !asset.palette.is_empty()) {
-                                p.rect_filled(pill, 4.0, Color32::from_rgba_unmultiplied(16, 16, 18, 215));
-                                p.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(38)), StrokeKind::Inside);
+                                p.rect_filled(pill, 4.0, veil(16, 215));
+                                p.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, veil(255, EDGE)), StrokeKind::Inside);
                                 for (cr, hx) in chips.iter().zip(asset.palette.iter()) {
                                     if let Some(col) = parse_hex(hx) {
                                         p.rect_filled(*cr, 2.5, col);
@@ -398,9 +407,10 @@ impl RefboardApp {
                 }
             }
             "section" => {
+                let quiet = Tone::of(&self.active_board().background).quiet();
                 let is_drop_target = self.hovered_drop_section_id().as_deref() == Some(item.id.as_str());
                 let border = if is_drop_target {
-                    th().accent_bright
+                    self.board_accent()
                 } else {
                     parse_hex(item.border_color.as_deref().unwrap_or("#454552"))
                         .unwrap_or(Color32::from_gray(80))
@@ -410,7 +420,7 @@ impl RefboardApp {
                 } else if light {
                     Color32::from_black_alpha(10)
                 } else {
-                    Color32::from_white_alpha(3)
+                    veil(255, 14)
                 };
                 let draw_r = if item.collapsed {
                     Rect::from_min_size(rect.min, vec2(rect.width(), 24.0))
@@ -431,12 +441,12 @@ impl RefboardApp {
                 if self.picture_ids.is_some() {
                     chev_r.max.x = rect.left() - 5.0;
                 } else {
-                    p.rect_filled(chev_r, 3.0, Color32::from_rgba_unmultiplied(34, 34, 34, 180));
+                    p.rect_filled(chev_r, 3.0, if light { veil(0, 24) } else { veil(34, 180) });
                     icons::draw(
                         p,
                         chev_r.shrink(2.0),
                         if item.collapsed { Icon::Plus } else { Icon::Minus },
-                        if light { Color32::from_gray(60) } else { ON_DARK_SEC },
+                        if light { Color32::from_gray(60) } else { quiet },
                     );
                 }
                 let title = item.title.as_deref().unwrap_or("Frame").to_string();
@@ -446,13 +456,13 @@ impl RefboardApp {
                     pos2(chev_r.right() + 5.0, chev_r.center().y),
                     Align2::LEFT_CENTER,
                     &format!("{title}{suffix}"),
-                    FontId::proportional((10.5 * self.vp.zoom).clamp(9.0, 14.0)),
+                    FontId::proportional((12.0 * self.vp.zoom).clamp(12.0, 14.0)),
                     if is_drop_target {
-                        th().accent_bright
+                        self.board_accent()
                     } else if light {
                         Color32::from_gray(50)
                     } else {
-                        ON_DARK_SEC
+                        quiet
                     },
                     (rect.width() - 28.0).max(0.0),
                 );
@@ -465,7 +475,7 @@ impl RefboardApp {
                 let lz = label * self.vp.zoom;
                 let meta_h = (38.0 * lz).min(rect.height() * 0.42);
                 let chip = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - meta_h));
-                let st = Stroke::new(1.0_f32, Color32::from_white_alpha(28));
+                let st = Stroke::new(1.0_f32, th().ink(EDGE));
                 if set.is_some() {
                     rounding::fill(p, rect, corner, th().elevated);
                     rounding::fill_band(p, rect, corner, chip.top(), chip.bottom(), col);
@@ -506,7 +516,7 @@ impl RefboardApp {
                         pos2(rect.left() + pad_x, rect.top() + hdr_h * 0.5),
                         Align2::LEFT_CENTER,
                         &title,
-                        FontId::proportional((9.5 * self.vp.zoom).clamp(7.0, 13.0)),
+                        FontId::proportional((12.0 * self.vp.zoom).clamp(7.0, 13.0)),
                         th().text_sec,
                         title_max_w,
                     );
@@ -521,7 +531,8 @@ impl RefboardApp {
                                 pos2(rect.left() + i as f32 * cw, rect.top() + hdr_h),
                                 pos2(rect.left() + (i + 1) as f32 * cw, rect.bottom()),
                             );
-                            if let Some(c) = parse_hex(hx) {
+                            let fill = parse_hex(hx);
+                            if let Some(c) = fill {
                                 let rad = CornerRadius {
                                     nw: 0,
                                     ne: 0,
@@ -530,28 +541,28 @@ impl RefboardApp {
                                 };
                                 cp.rect_filled(cr, rad, c);
                             }
-                            if cw > 44.0 {
+                            if cw > 46.0 {
                                 paint_text_truncated(
                                     &cp,
                                     pos2(cr.center().x, cr.bottom() - 8.0),
                                     Align2::CENTER_BOTTOM,
-                                    hx,
-                                    FontId::monospace(9.0),
-                                    Color32::WHITE,
+                                    if cw < 56.0 { hx.trim_start_matches('#') } else { hx },
+                                    ty::value(),
+                                    on_color(fill.unwrap_or(Color32::BLACK)),
                                     (cw - 4.0).max(0.0),
                                 );
                             }
                         }
                     }
                 }
-                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(28)), StrokeKind::Inside);
+                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, th().ink(EDGE)), StrokeKind::Inside);
             }
             "link" => {
                 p.rect_filled(rect, 5.0, th().elevated);
                 let cp = p.with_clip_rect(rect.intersect(p.clip_rect()));
                 let max_w = (rect.width() - 20.0).max(0.0);
                 let dom = extract_domain(item.source_url.as_deref().unwrap_or(""));
-                paint_text_truncated(&cp, rect.min + vec2(10.0, 10.0), Align2::LEFT_TOP, &dom, FontId::monospace(10.0), th().accent_bright, max_w);
+                paint_text_truncated(&cp, rect.min + vec2(10.0, 10.0), Align2::LEFT_TOP, &dom, ty::small(), th().accent_bright, max_w);
                 paint_text_truncated(
                     &cp,
                     rect.min + vec2(10.0, 28.0),
@@ -562,10 +573,10 @@ impl RefboardApp {
                     max_w,
                 );
                 if let Some(ref t) = item.text {
-                    let g = cp.layout(t.into(), FontId::proportional(11.0), th().text_sec, max_w.max(20.0));
+                    let g = cp.layout(t.into(), ty::small(), th().text_sec, max_w.max(20.0));
                     cp.galley(rect.min + vec2(10.0, 50.0), g, th().text_sec);
                 }
-                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(28)), StrokeKind::Inside);
+                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, th().ink(EDGE)), StrokeKind::Inside);
             }
             "separator" => {
                 let col = parse_hex(item.color.as_deref().unwrap_or("#6B6B7A")).unwrap_or(Color32::from_gray(110));
@@ -623,7 +634,7 @@ impl RefboardApp {
                 };
                 if let Some(ref lbl) = item.text {
                     if !lbl.trim().is_empty() {
-                        let g = p.layout_no_wrap(lbl.trim().to_string(), FontId::proportional(11.0), th().text);
+                        let g = p.layout_no_wrap(lbl.trim().to_string(), ty::small(), th().text);
                         let br = Rect::from_center_size(mid, g.size() + vec2(12.0, 6.0));
                         p.rect_filled(br, 4.0, th().elevated);
                         p.rect_stroke(br, 4.0, Stroke::new(1.0_f32, col.gamma_multiply(0.75)), StrokeKind::Inside);
@@ -648,12 +659,7 @@ impl RefboardApp {
     }
 
     pub(super) fn board_accent(&self) -> Color32 {
-        let a = th().accent;
-        if is_light_bg(&self.active_board().background) && on_color(a) != Color32::WHITE {
-            lerp_color(a, Color32::BLACK, 0.45)
-        } else {
-            a
-        }
+        accent_on(&th(), &self.active_board().background)
     }
 
     pub(super) fn paint_sel_box(&self, p: &Painter, item: &BoardItem, selected: bool, handles: bool, light: bool) {
@@ -758,7 +764,8 @@ impl RefboardApp {
                         for side in 0..4u8 {
                             let (ap, _) = item_anchor_world(target, side);
                             let sp = self.world_to_screen(ap);
-                            p.circle_filled(sp, 3.5, if side == snap.1 { th().accent_bright } else { Color32::from_white_alpha(180) });
+                            p.circle_filled(sp, 3.5, if side == snap.1 { self.board_accent() } else { Color32::from_white_alpha(180) });
+                            p.circle_stroke(sp, 4.0, Stroke::new(1.0_f32, Color32::from_black_alpha(140)));
                         }
                     }
                 }

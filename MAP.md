@@ -67,7 +67,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 
 | File | What it is |
 | --- | --- |
-| `theme.rs` | Colour themes, read through `th()` |
+| `theme.rs` | Colour themes, read through `th()`; strengths for lines and fills |
 | `fonts.rs` | Interface and board fonts |
 | `icons.rs` | Interface icons |
 | `brand.rs` | Mark, wordmark, their colours, icon and installer art |
@@ -87,7 +87,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `shell.rs` | Top bar, tool rail, context bar, bottom HUDs |
 | `inspector.rs` | Right-hand panel |
 | `overlays.rs` | Popups, dialogs, focus view, toasts |
-| `widgets.rs` | Shared widgets, menus, motion, radius and shadow values |
+| `widgets.rs` | Shared widgets, menus, motion; text roles (`ty`), radius, spacing and shadow values |
 | `picker.rs` | Colour picker |
 | `appearance.rs` | Themes in Settings, window shape |
 | `about.rs` | About section |

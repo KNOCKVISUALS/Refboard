@@ -3,9 +3,20 @@
 
 use super::extras::item_rect;
 use super::*;
+use std::borrow::Cow;
 
-const LIGHT_INK: &str = "#ECECEF";
-const DARK_INK: &str = "#1E1E1E";
+pub(super) const LIGHT_INK: &str = "#ECECEF";
+pub(super) const DARK_INK: &str = "#1E1E1E";
+/// The inks the app picks by itself, on a dark board and on a light one.
+// words, quiet words and lines, for each `Tone` of the board
+pub(super) const INKS: [[&str; 4]; 3] = [
+    [LIGHT_INK, LIGHT_INK, DARK_INK, DARK_INK],
+    ["#A0A0AA", "#D8D8DE", "#44444E", "#5B5B66"],
+    ["#5A5A68", "#9292A0", "#70707C", "#858591"],
+];
+// chosen on purpose, so they never change with the board
+const WHITE: &str = "#FFFFFF";
+const BLACK: &str = "#000000";
 const PENS: [(&str, &str); 3] = [("Red", "#DE3B3B"), ("Green", "#239A52"), ("Blue", "#2B84DE")];
 const MARKERS: [(&str, &str); 4] = [("Yellow", "#FFD400"), ("Green", "#3DDC6B"), ("Blue", "#35B5FF"), ("Pink", "#FF5FA8")];
 const BRUSH_SIZES: [f32; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
@@ -162,6 +173,42 @@ pub(super) fn touches(item: &BoardItem, at: Pos2, reach: f32) -> bool {
     }
 }
 
+/// The item as it shows on this board: an ink the app picked turns dark on a light board and light on a dark one.
+/// What lies on a picture or another filled item keeps its ink, because the board is not behind it.
+pub(super) fn inked<'a>(items: &[BoardItem], item: &'a BoardItem, tone: Tone) -> Cow<'a, BoardItem> {
+    let turn = |hex: &Option<String>| -> Option<String> {
+        let (ink, rest) = hex.as_deref()?.split_at_checked(7)?;
+        let to = INKS.iter().find(|i| [i[0], i[3]].iter().any(|k| k.eq_ignore_ascii_case(ink)))?[tone as usize];
+        (!to.eq_ignore_ascii_case(ink)).then(|| format!("{to}{rest}"))
+    };
+    let new = [turn(&item.color), turn(&item.stroke), turn(&item.fill), turn(&item.border_color)];
+    if is_sticky(item) || new.iter().all(|c| c.is_none()) {
+        return Cow::Borrowed(item);
+    }
+    let c = item_rect(item).center();
+    let under = |h: &BoardItem| {
+        let filled = match h.r#type.as_str() {
+            "image" | "swatch" | "palette" | "link" => true,
+            "shape" => h.fill.as_deref().is_some_and(|f| parse_hex(f).is_some_and(|f| f.a() > 128)),
+            _ => is_sticky(h),
+        };
+        filled && h.z <= item.z && h.id != item.id && {
+            let d = world_to_local(item_rect(h), h.rotation, c);
+            d.x.abs() <= h.w * 0.5 && d.y.abs() <= h.h * 0.5
+        }
+    };
+    if items.iter().any(under) {
+        return Cow::Borrowed(item);
+    }
+    let mut out = item.clone();
+    for (slot, new) in [&mut out.color, &mut out.stroke, &mut out.fill, &mut out.border_color].into_iter().zip(new) {
+        if new.is_some() {
+            *slot = new;
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// The picture or note that each stroke lies on, as (stroke, host).
 pub(super) fn riders(items: &[BoardItem]) -> Vec<(&BoardItem, &BoardItem)> {
     let hosts: Vec<&BoardItem> = items.iter().filter(|i| i.r#type == "image" || is_sticky(i)).collect();
@@ -177,6 +224,12 @@ pub(super) fn riders(items: &[BoardItem]) -> Vec<(&BoardItem, &BoardItem)> {
 }
 
 impl RefboardApp {
+    /// An item of the open board with the inks it shows.
+    pub(super) fn shown<'a>(&self, item: &'a BoardItem) -> Cow<'a, BoardItem> {
+        let b = self.active_board();
+        inked(&b.items, item, Tone::of(&b.background))
+    }
+
     pub(super) fn has_tools(&self) -> bool {
         self.workspace != Workspace::Reference
     }
@@ -235,10 +288,7 @@ impl RefboardApp {
         if tool == Tool::Highlighter {
             return MARKERS.to_vec();
         }
-        let mut both = [("White", LIGHT_INK), ("Black", DARK_INK)];
-        if self.default_text_color() == DARK_INK {
-            both.reverse();
-        }
+        let both = if self.default_text_color() == DARK_INK { [("Black", DARK_INK), ("White", WHITE)] } else { [("White", LIGHT_INK), ("Black", BLACK)] };
         both.into_iter().chain(PENS).collect()
     }
 
@@ -480,19 +530,12 @@ impl RefboardApp {
         let tool = self.tool;
         let colors = self.colors(tool);
         let area = self.open_canvas();
-        let want = (colors.len() + 1) as f32 * 24.0 + if widths { 9.0 + SIZE_W } else { 0.0 } + 14.0;
+        let want = (colors.len() + 1) as f32 * 24.0 + if widths { 9.0 + SIZE_W } else { 0.0 } + 12.0;
         let x = (self.canvas_rect.center().x - want * 0.5).min(area.right() - want - 6.0).max(area.left() + 6.0);
-        let at = pos2(x, self.canvas_rect.top() + 10.0 + top_pad - (1.0 - alpha) * 10.0);
-        let room = (area.right() - x - 20.0).max(100.0);
+        let at = pos2(x, self.canvas_rect.top() + 10.0 + top_pad - (1.0 - alpha) * 6.0);
+        let room = (area.right() - x - 18.0).max(100.0);
         let shown = egui::Area::new(Id::new("ink_bar_area")).order(Order::Foreground).fixed_pos(at).constrain(false).show(ctx, |ui| {
-            ui.set_opacity(alpha);
-            egui::Frame::NONE
-                .fill(th().elevated)
-                .stroke(rim())
-                .corner_radius(CornerRadius::same(R_MD as u8))
-                .inner_margin(egui::Margin::symmetric(6, 4))
-                .shadow(shadow_lg())
-                .show(ui, |ui| {
+            float(ui, egui::Margin { left: 6, right: 4, top: 4, bottom: 4 }, alpha, |ui| {
                     ui.set_max_width(room);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -507,7 +550,8 @@ impl RefboardApp {
                         let hex = [now.color, now.other].into_iter().find(|d| matches!(d, Dab::Own(_)));
                         let dot = ink_dot(ui, "Custom color", &self.hex(tool, hex.unwrap_or(now.color)), own);
                         if hex.is_none() {
-                            let line = Stroke::new(3.0_f32, th().elevated);
+                            let own = parse_hex(&self.hex(tool, now.color)).unwrap_or(Color32::GRAY);
+                            let line = Stroke::new(1.5_f32, on_color(own));
                             let c = dot.rect.center();
                             ui.painter().line_segment([c - vec2(4.0, 0.0), c + vec2(4.0, 0.0)], line);
                             ui.painter().line_segment([c - vec2(0.0, 4.0), c + vec2(0.0, 4.0)], line);
@@ -532,10 +576,11 @@ impl RefboardApp {
     }
 
     pub(super) fn stroke_color_button(&mut self, ui: &mut egui::Ui, item: &BoardItem) {
+        let item = &self.shown(item).into_owned();
         let col = parse_hex(item.color.as_deref().unwrap_or(LIGHT_INK)).unwrap_or(Color32::GRAY);
-        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(ROW), Sense::click());
         ui.painter().circle_filled(r.center(), 8.0, col);
-        ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.5_f32, th().ink(if resp.hovered() { 160 } else { 70 })));
+        ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.0_f32, if resp.hovered() { th().text } else { th().text_muted }));
         if resp.has_focus() {
             focus_ring(ui.painter(), r, R_SM);
         }
@@ -571,9 +616,6 @@ impl RefboardApp {
 
 fn ink_dot(ui: &mut egui::Ui, name: &str, hex: &str, on: bool) -> egui::Response {
     let resp = dot_btn(ui, parse_hex(hex).unwrap_or(Color32::GRAY), on);
-    if hex == LIGHT_INK || hex == DARK_INK {
-        ui.painter().circle_stroke(resp.rect.center(), 7.0, Stroke::new(1.0_f32, th().text_muted));
-    }
     named(ui, resp, name, on)
 }
 

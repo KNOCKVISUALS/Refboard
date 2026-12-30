@@ -318,9 +318,9 @@ impl RefboardApp {
                 !items.iter().any(|i| i.group_id.is_some() && self.selected.contains(&i.id)),
                 "Select a group first",
             ),
-            "group" => why(n < 2, "Select two or more first"),
-            a if a.starts_with("al_") => why(n < 2, "Select two or more first"),
-            "dist_h" | "dist_v" => why(n < 3, "Select three or more first"),
+            "group" => why(n < 2, "Select two or more items first"),
+            a if a.starts_with("al_") => why(n < 2, "Select two or more items first"),
+            "dist_h" | "dist_v" => why(n < 3, "Select three or more items first"),
             "flip_h" | "flip_v" => why(!image(), "Select an image first"),
             "crop" | "view_image" | "palette_of" => why(n != 1 || !image(), "Select one image first"),
             "sel_all" | "fit_all" | "pack" | "export" | "picture" => why(items.is_empty(), "This board is empty"),
@@ -453,11 +453,11 @@ impl RefboardApp {
         let list_h = (ROW * 9.5).min(sr.height() - top - 100.0).max(ROW);
         let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO);
 
-        let dismissed = self.overlay(ctx, "palette", 540.0, Some(top), true, 8, |_, ui, first| {
+        let dismissed = self.overlay(ctx, "palette", 560.0, Some(top), true, 8, |_, ui, first| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-            paint_search(ui.painter(), Rect::from_center_size(pos2(bar.left() + 18.0, bar.center().y), Vec2::splat(15.0)), th().text_sec);
-            let field = Rect::from_min_max(pos2(bar.left() + 36.0, bar.top() + 9.0), pos2(bar.right() - 44.0, bar.bottom() - 4.0));
+            paint_search(ui.painter(), Rect::from_center_size(pos2(bar.left() + 20.0, bar.center().y), Vec2::splat(16.0)), th().text_sec);
+            let field = Rect::from_min_max(pos2(bar.left() + 34.0, bar.top() + 9.0), pos2(bar.right() - 44.0, bar.bottom() - 4.0));
             let resp = ui.put(
                 field,
                 egui::TextEdit::singleline(&mut st.query)
@@ -477,20 +477,20 @@ impl RefboardApp {
             keycaps(ui.painter(), pos2(bar.right() - 6.0, bar.center().y), "Esc", 1.0);
             inspector_sep(ui);
             if hits.is_empty() {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
-                let p = ui.painter();
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+                let (p, x, room) = (ui.painter(), r.left() + 38.0, r.width() - 48.0);
                 let msg = format!("Nothing called \"{}\"", st.query.trim());
-                paint_text_truncated(p, r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, &msg, FontId::proportional(13.0), th().text, r.width() - 20.0);
-                p.text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Try another word, like \"tidy\" or \"mirror\".", FontId::proportional(11.5), th().text_sec);
+                paint_text_truncated(p, pos2(x, r.top() + 16.0), Align2::LEFT_CENTER, &msg, ty::body(), th().text, room);
+                paint_text_truncated(p, pos2(x, r.top() + 36.0), Align2::LEFT_CENTER, "Try another word, like \"tidy\" or \"mirror\".", ty::small(), th().text_sec, room);
                 return;
             }
-            egui::ScrollArea::vertical().id_salt("palette_list").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+            scroll_area(ui, "palette_list", list_h, th().elevated, |ui| {
                 let w = ui.available_width();
                 let (list, _) = ui.allocate_exact_size(vec2(w, ROW * hits.len() as f32), Sense::hover());
                 let row = |i: f32| Rect::from_min_size(pos2(list.left(), list.top() + i * ROW), vec2(w, ROW)).shrink2(vec2(2.0, 1.0));
                 let at = if first { st.at as f32 } else { spring(ui.ctx(), Id::new("palette_slide"), st.at as f32) };
                 let p = ui.painter().clone();
-                p.rect_filled(row(at.clamp(0.0, last as f32)), R_SM, th().accent.gamma_multiply(0.24));
+                paint_highlight(&p, row(at.clamp(0.0, last as f32)), R_SM);
                 for (i, h) in hits.iter().enumerate() {
                     let r = row(i as f32);
                     if !ui.is_rect_visible(r) {
@@ -542,11 +542,11 @@ impl RefboardApp {
         const COL: f32 = 226.0;
         const GAP: f32 = 30.0;
         let sr = ctx.screen_rect();
-        let width = (sr.width() - 20.0).min(COL * 4.0 + GAP * 3.0 + 46.0);
+        let width = (sr.width() - 20.0).min(COL * 4.0 + GAP * 3.0 + 40.0);
         let mut close = false;
-        let dismissed = self.overlay(ctx, "shortcuts", width, None, true, 18, |app, ui, _| {
+        let dismissed = self.overlay(ctx, "shortcuts", width, None, true, 20, |app, ui, _| {
             close = overlay_title(ui, "Keyboard shortcuts", "Plain letters work whenever you're not typing.");
-            let w = ui.available_width() - 8.0;
+            let w = ui.available_width();
             let cols = (((w + GAP) / (COL + GAP)).floor() as usize).clamp(1, 4);
             let cw = (w - GAP * (cols - 1) as f32) / cols as f32;
             let mut groups: Vec<(&str, Vec<(String, String)>)> = Vec::new();
@@ -565,9 +565,9 @@ impl RefboardApp {
                 groups.push(("In any program", anywhere));
             }
             groups.push(("Mouse", MOUSE.iter().map(|m| (m.0.into(), m.1.into())).collect()));
-            const ROW: f32 = 21.5;
-            const HEAD: f32 = 22.0;
-            const AFTER: f32 = 13.0;
+            const ROW: f32 = 23.0;
+            const HEAD: f32 = 24.0;
+            const AFTER: f32 = 14.0;
             let mut heights = [0.0_f32; 4];
             let mut placed = Vec::new();
             for (g, rows) in groups {
@@ -576,17 +576,17 @@ impl RefboardApp {
                 heights[c] += HEAD + ROW * placed.last().map_or(0, |p| p.3.len()) as f32 + AFTER;
             }
             let tall = heights.iter().copied().fold(0.0, f32::max) - AFTER;
-            egui::ScrollArea::vertical().max_height((sr.height() - 110.0).max(60.0)).show(ui, |ui| {
+            scroll_area(ui, "shortcuts", (sr.height() - 122.0).max(60.0), th().elevated, |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(w, tall), Sense::hover());
                 let p = ui.painter();
                 for (c, y, g, rows) in placed {
                     let x = r.left() + c as f32 * (cw + GAP);
                     let y = r.top() + y;
-                    p.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, g, FontId::proportional(12.0), th().accent_bright);
+                    p.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, g, ty::label(), th().text);
                     for (i, (name, keys)) in rows.iter().enumerate() {
                         let cy = y + HEAD + ROW * (i as f32 + 0.5);
                         let kw = keycaps(p, pos2(x + cw, cy), keys, 1.0);
-                        paint_text_truncated(p, pos2(x, cy), Align2::LEFT_CENTER, name, FontId::proportional(12.0), th().text, cw - kw - 8.0);
+                        paint_text_truncated(p, pos2(x, cy), Align2::LEFT_CENTER, name, ty::small(), th().text, cw - kw - 8.0);
                     }
                 }
             });
@@ -599,26 +599,24 @@ fn paint_hit(p: &Painter, r: Rect, h: &Hit, current: bool) {
     let dim = if h.blocked.is_some() { 0.55 } else { 1.0 };
     let c = pos2(r.left() + 18.0, r.center().y);
     let col = if current { th().accent_bright } else { th().text_sec }.gamma_multiply(dim);
-    match h.icon {
-        Some(i) => icons::draw(p, Rect::from_center_size(c, Vec2::splat(14.0)), i, col),
-        None => {
-            p.circle_filled(c, 2.0, col);
-        }
+    if let Some(i) = h.icon {
+        icons::draw(p, Rect::from_center_size(c, Vec2::splat(16.0)), i, col);
     }
     let mut right = r.right() - 10.0;
     if let Some(k) = &h.keys {
         right -= keycaps(p, pos2(right, r.center().y), k, dim) + 10.0;
     }
     let side = h.blocked.unwrap_or(&h.group);
-    let g = p.layout_no_wrap(side.into(), FontId::proportional(11.0), th().text_sec);
-    let name_w = p.layout_no_wrap(h.name.clone(), FontId::proportional(13.0), th().text).size().x;
+    let quiet = if current { th().text } else if h.blocked.is_some() { th().text_sec } else { th().text_muted };
+    let g = p.layout_no_wrap(side.into(), ty::small(), Color32::PLACEHOLDER);
+    let name_w = p.layout_no_wrap(h.name.clone(), ty::body(), th().text).size().x;
     let left = r.left() + 36.0;
     if left + name_w.min(110.0) + g.size().x + 14.0 < right {
         right -= g.size().x;
-        p.galley(pos2(right, r.center().y - g.size().y * 0.5), g, th().text_sec);
+        p.galley(pos2(right, r.center().y - g.size().y * 0.5), g, quiet);
         right -= 12.0;
     }
-    paint_text_truncated(p, pos2(left, r.center().y), Align2::LEFT_CENTER, &h.name, FontId::proportional(13.0), th().text.gamma_multiply(dim), right - left);
+    paint_text_truncated(p, pos2(left, r.center().y), Align2::LEFT_CENTER, &h.name, ty::body(), th().text.gamma_multiply(dim), right - left);
 }
 
 #[cfg(test)]

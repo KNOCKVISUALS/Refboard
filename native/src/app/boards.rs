@@ -50,16 +50,17 @@ pub(super) enum Mini {
     Flat(Color32),
 }
 
-pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool, pic: impl Fn(&BoardItem) -> Option<Mini>) {
+pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], tone: Tone, pic: impl Fn(&BoardItem) -> Option<Mini>) {
     let Some(b) = RefboardApp::bounds_of_items(items) else { return };
     let k = (r.width() / b.width().max(1.0)).min(r.height() / b.height().max(1.0)).min(0.5);
     let at = |x: f32, y: f32| r.center() + (pos2(x, y) - b.center()) * k;
     let p = p.with_clip_rect(r.expand(2.0).intersect(p.clip_rect()));
     let mut order: Vec<&BoardItem> = items.iter().collect();
     order.sort_by_key(|i| (i.r#type != "section", i.z));
-    let faint = |a: u8| if light { Color32::from_black_alpha(a) } else { Color32::from_white_alpha(a) };
+    let faint = |a: u8| veil(if tone.light() { 0 } else { 255 }, a);
     let round = |i: &BoardItem, usual: f32| i.radius.map_or(usual, |r| r.max(0.0) * k);
     for it in order {
+        let it = &*ink::inked(items, it, tone);
         let q = Rect::from_min_max(at(it.x, it.y), at(it.x + it.w, it.y + it.h));
         let hex = |h: &Option<String>, or: Color32| h.as_deref().and_then(parse_hex).unwrap_or(or);
         match it.r#type.as_str() {
@@ -83,12 +84,12 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
                     rounding::fill(&p, q, round(it, 1.5), c);
                 }
                 None => {
-                    rounding::fill(&p, q, round(it, 1.5), faint(40));
+                    rounding::fill(&p, q, round(it, 1.5), faint(48));
                 }
             },
             "section" => {
-                rounding::fill(&p, q, round(it, 1.5), faint(if light { 14 } else { 3 }));
-                rounding::edge(&p, q, round(it, 1.5), Stroke::new(1.0_f32, faint(if light { 60 } else { 26 })));
+                rounding::fill(&p, q, round(it, 1.5), faint(14));
+                rounding::edge(&p, q, round(it, 1.5), Stroke::new(1.0_f32, faint(48)));
             }
             "sticky" => {
                 p.rect_filled(q, 1.0, hex(&it.bg, Color32::from_rgb(0xFF, 0xE2, 0x99)));
@@ -109,7 +110,7 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
                 let chars = it.text.as_deref().unwrap_or("").chars().count() as f32;
                 let rows = (q.height() / (fs * 1.35).max(1.0)).round().clamp(1.0, 6.0) as usize;
                 let len = (chars * fs * 0.5 / rows as f32).min(q.width());
-                let c = hex(&it.color, faint(160)).gamma_multiply(0.75);
+                let c = hex(&it.color, faint(180)).gamma_multiply(0.75);
                 for i in 0..rows {
                     let y = q.top() + q.height() * (i as f32 + 0.5) / rows as f32;
                     let w = if rows > 1 && i == rows - 1 { len * 0.6 } else { len };
@@ -155,7 +156,7 @@ enum Do {
 
 impl RefboardApp {
     pub(super) fn draw_boards(&mut self, ctx: &egui::Context, renaming: &mut Option<(String, String)>) -> bool {
-        const GAP: f32 = 12.0;
+        const GAP: f32 = 16.0;
         let sr = ctx.screen_rect();
         // two boards in a huge box look lost
         let cards = (self.state.boards.len() + 1).clamp(3, 4) as f32;
@@ -164,13 +165,13 @@ impl RefboardApp {
         let mut act = None;
         let mut close = false;
         let was_renaming = renaming.is_some();
-        let dismissed = self.overlay(ctx, "boards", width, None, true, 18, |app, ui, _| {
-            close = overlay_title(ui, "Boards", &count(app.state.boards.len(), "board"));
-            let w = ui.available_width() - 8.0;
+        let dismissed = self.overlay(ctx, "boards", width, None, true, 20, |app, ui, _| {
+            close = overlay_title(ui, "Boards", "");
+            let w = ui.available_width();
             let cols = (((w + GAP) / (165.0 + GAP)).floor() as usize).max(1);
             let cw = ((w - GAP * (cols - 1) as f32) / cols as f32).floor();
-            let size = vec2(cw, (cw * 0.6).round() + 46.0);
-            egui::ScrollArea::vertical().max_height((sr.height() - 160.0).max(80.0)).show(ui, |ui| {
+            let size = vec2(cw, (cw * 0.6).round() + NAME_H);
+            scroll_area(ui, "boards", (sr.height() - 160.0).max(80.0), th().elevated, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                 let n = app.state.boards.len();
                 for row in (0..=n).collect::<Vec<_>>().chunks(cols) {
@@ -187,13 +188,10 @@ impl RefboardApp {
                     });
                 }
             });
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if ui_pill_btn(ui, "Open board file…", 130.0, false, true).on_hover_text(tip("open", "Open a .refb file as a new board")).clicked() {
-                    act = Some(Do::File);
-                }
-            });
+            ui.add_space(16.0);
+            if text_btn(ui, "Open board file…").on_hover_text(tip("open", "Open a .refb file as a new board")).clicked() {
+                act = Some(Do::File);
+            }
         });
         match act {
             Some(Do::Open(id)) => {
@@ -229,20 +227,17 @@ impl RefboardApp {
         let mut act = None;
         let over = ui.rect_contains_pointer(r);
         let ht = ease(ui.ctx(), Id::new(("board_card", &b.id)), over || resp.has_focus(), T_STATE);
-        let r = r.translate(vec2(0.0, -2.0 * ht));
         let p = ui.painter().clone();
-        if ht > 0.01 {
-            p.add(shadow_sm().as_shape(r, R_MD));
-        }
-        p.rect_filled(r, R_MD, lerp_color(th().button, th().button_hover, ht));
-        let pic = Rect::from_min_max(r.min + vec2(5.0, 5.0), pos2(r.right() - 5.0, r.bottom() - 44.0));
-        let light = is_light_bg(&b.background);
-        p.rect_filled(pic, R_SM - 1.0, bg_color(&b.background));
+        let cell = thumb_rect(r);
+        // the ring of the open board takes its room from the picture, so the edges of all cards stay in line
+        let pic = cell.shrink(if current { 4.0 } else { 0.0 } + 1.2 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on()));
+        let round = if current { R_SM } else { R_MD };
+        let tone = Tone::of(&b.background);
+        p.rect_filled(pic, round, bg_color(&b.background));
         if b.items.is_empty() {
-            let c = if light { Color32::from_gray(90) } else { ON_DARK_SEC };
-            p.text(pic.center(), Align2::CENTER_CENTER, "Empty", FontId::proportional(11.5), c);
+            p.text(pic.center(), Align2::CENTER_CENTER, "Empty", ty::small(), tone.quiet());
         } else {
-            paint_mini(&p, pic.shrink(8.0), &b.items, light, |it| {
+            paint_mini(&p, pic.shrink(10.0), &b.items, tone, |it| {
                 let id = it.asset_id.as_deref()?;
                 if let Some(t) = self.flow.previews.tex.get(id).or_else(|| self.tex(id)) {
                     return Some(Mini::Tex(t.id(), t.size_vec2()));
@@ -251,23 +246,28 @@ impl RefboardApp {
                 parse_hex(first).map(Mini::Flat)
             });
         }
-        let edge = if current { th().accent_bright } else { th().ink((22.0 + 36.0 * ht) as u8) };
-        p.rect_stroke(r, R_MD, Stroke::new(if current { 2.0_f32 } else { 1.0 }, edge), StrokeKind::Inside);
+        p.rect_stroke(pic, round, Stroke::new(1.0_f32, lerp_color(th().ink(LINE), th().ink(STRONG), ht)), StrokeKind::Inside);
+        if current {
+            p.rect_stroke(cell, R_MD, Stroke::new(2.0_f32, th().accent_bright), StrokeKind::Inside);
+        }
+        if resp.has_focus() {
+            focus_ring(&p, cell.expand(2.5), R_MD + 2.5);
+        }
 
-        let text = Rect::from_min_max(pos2(r.left() + 11.0, pic.bottom() + 4.0), r.max - vec2(8.0, 6.0));
+        let text = Rect::from_min_max(pos2(r.left(), cell.bottom() + 6.0), r.max);
         let name_y = text.top() + 10.0;
         if let Some((_, name)) = renaming.as_mut().filter(|n| n.0 == b.id) {
-            let field = Rect::from_min_max(pos2(text.left() - 6.0, text.top() - 1.0), pos2(text.right(), text.top() + 22.0));
+            let field = Rect::from_min_max(pos2(text.left(), text.top() - 3.0), pos2(text.right(), text.top() + 21.0));
             let id = Id::new(("board_name", &b.id));
             let fresh = !ui.memory(|m| m.has_focus(id)) && egui::TextEdit::load_state(ui.ctx(), id).is_none();
             let e = ui.put(
                 field,
                 egui::TextEdit::singleline(name)
                     .id(id)
-                    .font(FontId::proportional(12.5))
+                    .font(ty::body())
                     .text_color(th().text)
                     .background_color(th().well)
-                    .margin(egui::Margin::symmetric(5, 3)),
+                    .margin(egui::Margin::symmetric(6, 3)),
             );
             if fresh {
                 e.request_focus();
@@ -283,30 +283,28 @@ impl RefboardApp {
                 ui.ctx().data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
             }
         } else {
-            let buttons = 3.0 * 24.0 * ht;
-            let f = FontId::proportional(12.5);
-            let dot = parse_hex(&b.color).unwrap_or(th().accent);
-            p.circle_filled(pos2(text.left() + 3.5, name_y), 3.5, dot);
-            paint_text_truncated(&p, pos2(text.left() + 13.0, name_y), Align2::LEFT_CENTER, &b.name, f, th().text, text.width() - 13.0 - buttons);
+            p.circle_filled(pos2(text.left() + 4.0, name_y), 4.0, parse_hex(&b.color).unwrap_or(th().accent));
+            paint_text_truncated(&p, pos2(text.left() + 14.0, name_y), Align2::LEFT_CENTER, &b.name, ty::label(), th().text, text.width() - 14.0);
         }
         let changed = b.updated_at.max(b.created_at);
         let meta = format!("{}, {}", count(b.items.len(), "item"), ago(changed, now_ms()));
-        paint_text_truncated(&p, pos2(text.left(), name_y + 17.0), Align2::LEFT_CENTER, &meta, FontId::proportional(10.5), th().text_sec, text.width());
+        paint_text_truncated(&p, pos2(text.left(), name_y + 18.0), Align2::LEFT_CENTER, &meta, ty::small(), th().text_sec, text.width());
 
         if ht > 0.05 && renaming.as_ref().is_none_or(|n| n.0 != b.id) {
             let last = self.state.boards.len() < 2;
-            for (i, (icon, what, danger)) in
-                [(Icon::Trash, "Delete", true), (Icon::Copy, "Duplicate", false), (Icon::Type, "Rename", false)].into_iter().enumerate()
-            {
-                if danger && last {
-                    continue;
-                }
-                let slot = Rect::from_center_size(pos2(text.right() - 10.0 - i as f32 * 24.0, name_y), Vec2::splat(22.0));
+            let tools = [(Icon::Type, "Rename", false), (Icon::Copy, "Duplicate", false), (Icon::Trash, "Delete", true)];
+            let n = if last { 2 } else { 3 };
+            let chip = Rect::from_min_max(pos2(pic.right() - 6.0 - 24.0 * n as f32 - 4.0, pic.top() + 6.0), pos2(pic.right() - 6.0, pic.top() + 34.0));
+            let mut over_pic = p.clone();
+            over_pic.multiply_opacity(ht);
+            over_pic.add(panel(chip, R_SM, th().elevated, Lift::Small));
+            for (i, (icon, what, danger)) in tools.into_iter().take(n).enumerate() {
+                let slot = Rect::from_min_size(chip.min + vec2(2.0 + i as f32 * 24.0, 2.0), Vec2::splat(24.0));
                 let mut b_ui = ui.new_child(egui::UiBuilder::new().max_rect(slot).id_salt(("board_btn", &b.id, i)));
-                b_ui.set_opacity(ht);
-                if ui_icon_btn(&mut b_ui, icon, 12.5, 22.0, false, danger, what).clicked() {
+                b_ui.multiply_opacity(ht);
+                if ui_icon_btn(&mut b_ui, icon, 14.0, 24.0, false, danger, what).clicked() {
                     act = Some(match i {
-                        0 => Do::Delete(b.id.clone()),
+                        2 => Do::Delete(b.id.clone()),
                         1 => Do::Copy(b.id.clone()),
                         _ => {
                             *renaming = Some((b.id.clone(), b.name.clone()));
@@ -324,7 +322,7 @@ impl RefboardApp {
 
     fn request_previews(&mut self) {
         let mut want: Vec<String> = Vec::new();
-        for b in self.state.boards.iter().filter(|b| b.id != self.state.active_board_id) {
+        for b in &self.state.boards {
             let ids = b.items.iter().filter(|i| i.r#type == "image").filter_map(|i| i.asset_id.as_ref());
             want.extend(ids.take(MINI_PER_BOARD).cloned());
         }
@@ -362,7 +360,7 @@ impl RefboardApp {
             name: if name.trim().is_empty() { "Untitled".into() } else { name.trim().into() },
             preset: pid.into(),
             color: col.into(),
-            background: "bg-charcoal".into(),
+            background: BG_THEME.into(),
             grayscale: false,
             viewport: Viewport::default(),
             created_at: now_ms(),
@@ -416,7 +414,7 @@ impl RefboardApp {
 
     pub(super) fn delete_board(&mut self, id: &str) {
         if self.state.boards.len() < 2 {
-            self.show_toast("The last board can't be deleted", false);
+            self.show_toast("This is your only board. Add another one before you delete it.", false);
             return;
         }
         let Some(at) = self.state.boards.iter().position(|b| b.id == id) else { return };
@@ -441,8 +439,7 @@ impl RefboardApp {
     }
 
     pub(super) fn new_board_form(ui: &mut egui::Ui, preset: &mut usize, layout: &mut Option<usize>) {
-        ui.label(egui::RichText::new("Start with").size(11.5).color(th().text_sec));
-        ui.add_space(4.0);
+        overlays::field_label(ui, "Start with");
         let options = [("blank", "Blank board"), ("layout", "A layout")];
         if let Some(o) = segmented_control(ui, Id::new("new_board_kind"), &options, if layout.is_some() { "layout" } else { "blank" }) {
             *layout = (o == "layout").then_some(0);
@@ -451,20 +448,17 @@ impl RefboardApp {
             ui.add_space(8.0);
             let cols = if ui.available_width() > 380.0 { 4 } else { 2 };
             ui.scope(|ui| {
-                if let Some(i) = layout_picker(ui, cols, *layout) {
+                if let Some(i) = layout_picker(ui, cols, *layout, true) {
                     *layout = Some(i);
                 }
             });
-            if let Some(l) = layout {
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(flow::LAYOUTS[*l].about).size(11.5).color(th().text_sec));
-            }
         }
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Label color").size(11.5).color(th().text_sec));
-        ui.add_space(4.0);
+        ui.add_space(8.0);
+        overlays::field_label(ui, "Label color");
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            // the dot, not its hover box, starts at the left edge
+            ui.add_space(-5.0);
             for (i, (_, _, hex)) in BOARD_PRESETS.iter().enumerate() {
                 let c = parse_hex(hex).unwrap_or(th().accent);
                 if dot_btn(ui, c, *preset == i).clicked() {
@@ -476,15 +470,26 @@ impl RefboardApp {
     }
 }
 
+/// Under a picture: the name of the board, then its size and age.
+const NAME_H: f32 = 44.0;
+
+fn thumb_rect(card: Rect) -> Rect {
+    Rect::from_min_max(card.min, card.max - vec2(0.0, NAME_H))
+}
+
 fn new_card(ui: &mut egui::Ui, size: Vec2) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_STATE);
+    let r = thumb_rect(r).shrink(1.2 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on()));
     let p = ui.painter();
-    p.rect_filled(r, R_MD, th().accent.gamma_multiply(0.14 * ht));
-    icons::draw_dashed_rect(p, r.shrink(1.0), 5.0, 4.0, Stroke::new(1.0_f32, lerp_color(th().ink(64), th().accent_bright, ht)));
+    p.rect_filled(r, R_MD, th().ink((HOVER as f32 * ht) as u8));
+    p.rect_stroke(r, R_MD, Stroke::new(1.0_f32, lerp_color(th().ink(EDGE), th().ink(STRONG), ht)), StrokeKind::Inside);
     let col = lerp_color(th().text_sec, th().text, ht);
-    icons::draw(p, Rect::from_center_size(r.center() - vec2(0.0, 12.0), Vec2::splat(20.0 + 2.0 * ht)), Icon::Plus, col);
-    p.text(r.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, "New board", FontId::proportional(12.5), col);
+    icons::draw(p, Rect::from_center_size(r.center() - vec2(0.0, 12.0), Vec2::splat(20.0)), Icon::Plus, col);
+    p.text(r.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, "New board", ty::body(), col);
+    if resp.has_focus() {
+        focus_ring(p, r.expand(2.5), R_MD + 2.5);
+    }
     resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip("new_board", ""))
 }
 

@@ -68,6 +68,9 @@ pub struct Settings {
     pub motion: String,
     #[serde(default)]
     pub welcomed: bool,
+    /// Boards made before a board could follow the theme have moved over.
+    #[serde(default)]
+    pub boards_follow: bool,
     #[serde(default)]
     pub show_fps: bool,
     #[serde(default = "default_true")]
@@ -86,6 +89,21 @@ pub struct Settings {
     pub key_eyedropper: String,
 }
 
+impl AppState {
+    /// Boards that still have the old default background take the one of the theme, once.
+    pub fn follow_theme(&mut self) {
+        if std::mem::replace(&mut self.settings.boards_follow, true) {
+            return;
+        }
+        for b in &mut self.boards {
+            let sample = b.background == "bg-graphite" && b.preset == "brand-identity";
+            if b.background == "bg-charcoal" || sample {
+                b.background = BG_THEME.into();
+            }
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -99,6 +117,7 @@ impl Default for Settings {
             auto_update: true,
             motion: default_motion(),
             welcomed: false,
+            boards_follow: true,
             show_fps: false,
             close_to_tray: true,
             tray_told: false,
@@ -235,7 +254,7 @@ fn default_accent_hex() -> String {
     "#3892BA".into()
 }
 fn default_bg() -> String {
-    "bg-charcoal".into()
+    BG_THEME.into()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -486,6 +505,9 @@ pub enum Tool {
     Eraser,
 }
 
+/// The background that takes its colour from the theme. The others stay as they are in every theme.
+pub const BG_THEME: &str = "bg-theme";
+
 pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
     ("bg-pure-dark", "Pure Black", Color32::from_rgb(0x00, 0x00, 0x00)),
     ("bg-charcoal", "Charcoal", Color32::from_rgb(0x1D, 0x1D, 0x1D)),
@@ -496,6 +518,9 @@ pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
 ];
 
 pub fn bg_color(id: &str) -> Color32 {
+    if id == BG_THEME {
+        return crate::theme::th().board;
+    }
     for (bid, _, col) in PS_BACKGROUNDS {
         if *bid == id {
             return *col;
@@ -504,8 +529,38 @@ pub fn bg_color(id: &str) -> Color32 {
     Color32::from_rgb(0x1D, 0x1D, 0x1D)
 }
 
+/// How light a board is. The two greys in the middle need stronger inks than the ends.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tone {
+    Dark,
+    Medium,
+    Gray,
+    Light,
+}
+
+impl Tone {
+    pub fn of(id: &str) -> Self {
+        match id {
+            "bg-warm-dark" => Self::Medium,
+            "bg-slate" => Self::Gray,
+            "bg-studio-light" => Self::Light,
+            BG_THEME if crate::theme::th().light => Self::Light,
+            _ => Self::Dark,
+        }
+    }
+
+    pub fn light(self) -> bool {
+        matches!(self, Self::Gray | Self::Light)
+    }
+
+    /// The colour of quiet words that lie on the bare board.
+    pub fn quiet(self) -> Color32 {
+        Color32::from_gray([0xA8, 0xD8, 0x44, 0x54][self as usize])
+    }
+}
+
 pub fn is_light_bg(id: &str) -> bool {
-    id == "bg-slate" || id == "bg-studio-light"
+    Tone::of(id).light()
 }
 
 pub const STICKY_TONES: &[(&str, &str, &str, &str)] = &[
@@ -648,7 +703,7 @@ pub fn default_state() -> AppState {
                 name: "Studio References".into(),
                 preset: "art-direction".into(),
                 color: "#3892BA".into(),
-                background: "bg-charcoal".into(),
+                background: BG_THEME.into(),
                 grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,
@@ -660,7 +715,7 @@ pub fn default_state() -> AppState {
                 name: "Brand Direction 01".into(),
                 preset: "brand-identity".into(),
                 color: "#D8A04A".into(),
-                background: "bg-graphite".into(),
+                background: BG_THEME.into(),
                 grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,

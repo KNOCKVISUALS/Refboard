@@ -1,3 +1,4 @@
+use super::overlays::{dialog_btn, Look};
 use super::*;
 use crate::screen_pick;
 
@@ -106,9 +107,13 @@ impl RefboardApp {
         let k = (rect.width() / sz.x.max(1e-3)).min(rect.height() / sz.y.max(1e-3));
         let dst = Rect::from_center_size(rect.center(), sz * k);
         let Some(tex) = self.full_textures.get(aid).or_else(|| self.tex(aid)) else {
-            p.rect_filled(dst, 8.0, th().button.gamma_multiply(0.6 * alpha));
-            let what = if self.failed_tex.get(aid) == Some(&0) { "The image file is missing" } else { "Loading…" };
-            p.text(dst.center(), Align2::CENTER_CENTER, what, FontId::proportional(12.5), th().text_sec.gamma_multiply(alpha));
+            p.rect_filled(dst, 0.0, th().button.gamma_multiply(0.6 * alpha));
+            let missing = self.failed_tex.get(aid) == Some(&0);
+            // a word that flashes past says less than none
+            if missing || self.overlay_age(p.ctx()) > 0.4 {
+                let what = if missing { "The image file is missing" } else { "Loading…" };
+                p.text(dst.center(), Align2::CENTER_CENTER, what, ty::body(), th().text_sec.gamma_multiply(alpha));
+            }
             return dst;
         };
         let uvs = crop::corner_uvs(region, item.flip_h, item.flip_v);
@@ -177,7 +182,7 @@ impl RefboardApp {
 
     fn gray_ready(&mut self) -> bool {
         if self.gray.is_none() && !cfg!(test) {
-            self.show_toast("Grayscale is not supported by this graphics driver", true);
+            self.show_toast("Grayscale is not available. Update your graphics driver, then restart Refboard.", true);
             return false;
         }
         true
@@ -329,13 +334,13 @@ impl RefboardApp {
             self.paint_quad(p, self.canvas_rect, tex, quad(FULL), uvs(FULL), 0.28, gray);
             self.paint_quad(p, self.canvas_rect, tex, pts, uvs(c.shown), 1.0, gray);
         }
-        p.add(egui::Shape::closed_line(quad(FULL).to_vec(), Stroke::new(1.0_f32, Color32::from_white_alpha(60))));
+        p.add(egui::Shape::closed_line(quad(FULL).to_vec(), Stroke::new(1.0_f32, veil(255, 110))));
         for k in [1.0 / 3.0, 2.0 / 3.0] {
-            let st = Stroke::new(1.0_f32, Color32::from_white_alpha(if c.drag.is_some() { 90 } else { 45 }));
+            let st = Stroke::new(1.0_f32, veil(255, if c.drag.is_some() { 150 } else { 80 }));
             p.line_segment([pts[0].lerp(pts[1], k), pts[3].lerp(pts[2], k)], st);
             p.line_segment([pts[0].lerp(pts[3], k), pts[1].lerp(pts[2], k)], st);
         }
-        p.add(egui::Shape::closed_line(pts.to_vec(), Stroke::new(1.5_f32, th().accent_bright)));
+        p.add(egui::Shape::closed_line(pts.to_vec(), Stroke::new(1.5_f32, self.board_accent())));
         let bar = |a: Pos2, b: Pos2| {
             p.line_segment([a, b], Stroke::new(6.0_f32, Color32::from_black_alpha(150)));
             p.line_segment([a, b], Stroke::new(3.5_f32, Color32::WHITE));
@@ -368,16 +373,16 @@ impl RefboardApp {
             .pivot(Align2::CENTER_TOP)
             .fixed_pos(pos2(self.canvas_rect.center().x, self.canvas_rect.top() + 10.0 + top_pad))
             .show(ctx, |ui| {
-                menu_frame().show(ui, |ui| {
+                float(ui, egui::Margin::same(4), 1.0, |ui| {
                     ui.horizontal(|ui| {
-                        ui.set_min_height(27.0);
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(size).size(11.0).color(th().text_sec));
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        // as wide for any size, so the buttons stay under the pointer
+                        let (r, _) = ui.allocate_exact_size(vec2(112.0, ROW), Sense::hover());
+                        ui.painter().text(r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, size, ty::value(), th().text_sec);
                         ctx_sep(ui);
-                        reset = ui_pill_btn(ui, "Reset", 54.0, false, true).on_hover_text("Show the whole image").clicked();
-                        cancel = ui_pill_btn(ui, "Cancel", 58.0, false, true).on_hover_text("Esc").clicked();
-                        apply = ui_pill_btn(ui, "Apply", 58.0, false, true).on_hover_text("Enter, or click outside").clicked();
+                        reset = text_btn(ui, "Reset").on_hover_text("Show the whole image").clicked();
+                        cancel = text_btn(ui, "Cancel").on_hover_text("Esc").clicked();
+                        apply = dialog_btn(ui, "Apply", Look::Primary, ROW).on_hover_text("Enter, or click outside").clicked();
                     });
                 });
             });
@@ -603,8 +608,7 @@ impl RefboardApp {
             Rect::from_min_size(pos2(x, y), size)
         };
         let frame = |r: Rect| {
-            p.rect_filled(r, 6.0, th().elevated);
-            p.rect_stroke(r, 6.0, Stroke::new(1.0_f32, th().ink(45)), StrokeKind::Inside);
+            p.add(panel(r, R_SM, th().elevated, Lift::Float));
         };
         let Some(col) = self.sampled(0, 0) else {
             let msg = match &e.target {
@@ -613,7 +617,7 @@ impl RefboardApp {
                 Some(t) if e.pixels.iter().any(|x| x.0 == t.asset_id) => "Original file is missing",
                 Some(_) => "Reading pixels…",
             };
-            let g = p.layout_no_wrap(msg.into(), FontId::proportional(11.0), th().text_sec);
+            let g = p.layout_no_wrap(msg.into(), ty::small(), th().text_sec);
             let r = place(g.size() + vec2(16.0, 10.0));
             frame(r);
             p.galley(r.min + vec2(8.0, 5.0), g, th().text_sec);
@@ -637,13 +641,13 @@ impl RefboardApp {
         p.rect_stroke(cell(0, 0).expand(1.0), 0.0, Stroke::new(1.5_f32, Color32::WHITE), StrokeKind::Outside);
         let y = o.y + grid + 7.0;
         p.rect_filled(Rect::from_min_size(pos2(o.x, y), vec2(28.0, 34.0)), 3.0, col);
-        p.text(pos2(o.x + 34.0, y), Align2::LEFT_TOP, color_to_hex(col), FontId::monospace(12.0), th().text);
+        p.text(pos2(o.x + 34.0, y), Align2::LEFT_TOP, color_to_hex(col), ty::value(), th().text);
         let value = (value_of([col.r(), col.g(), col.b()]) * 100.0).round();
         p.text(
             pos2(o.x + 34.0, y + 19.0),
             Align2::LEFT_TOP,
             format!("Value {value}%"),
-            FontId::proportional(10.5),
+            ty::small(),
             th().text_sec,
         );
     }
@@ -659,7 +663,7 @@ impl RefboardApp {
             None => {
                 let own = if self.hwnd != 0 { ReleaseHotkey::register(move || wake.request_repaint()) } else { None };
                 let Some(own) = own else {
-                    self.show_toast("Click-through unavailable: its release hotkeys are in use by another program", true);
+                    self.show_toast("Click-through did not turn on, because another program uses its shortcut. Change it in Settings, Shortcuts.", true);
                     return;
                 };
                 ClickThrough { exit_keys: own.label.into(), hotkey: Some(own) }
@@ -703,16 +707,15 @@ impl RefboardApp {
         let p = ctx.layer_painter(LayerId::new(Order::Middle, Id::new("status_badges")));
         let mut y = self.canvas_rect.top() + 12.0 + top_pad;
         for (icon, text, bg, fg) in badges {
-            let g = p.layout_no_wrap(text, FontId::proportional(11.0), fg);
+            let g = p.layout_no_wrap(text, ty::small(), fg);
             let r = Rect::from_min_size(
-                pos2(self.canvas_rect.right() - g.size().x - 46.0, y),
-                vec2(g.size().x + 34.0, 24.0),
+                pos2(self.canvas_rect.right() - g.size().x - 50.0, y),
+                vec2(g.size().x + 38.0, ROW),
             );
-            p.rect_filled(r, 12.0, bg);
-            p.rect_stroke(r, 12.0, Stroke::new(1.0_f32, th().ink(36)), StrokeKind::Inside);
-            icons::draw(&p, Rect::from_center_size(pos2(r.left() + 14.0, r.center().y), vec2(13.0, 13.0)), icon, fg);
-            p.galley(pos2(r.left() + 26.0, r.center().y - g.size().y * 0.5), g, fg);
-            y += 28.0;
+            p.add(panel(r, R_SM, bg, Lift::Float));
+            icons::draw(&p, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), Vec2::splat(16.0)), icon, fg);
+            p.galley(pos2(r.left() + 29.0, r.center().y - g.size().y * 0.5), g, fg);
+            y += ROW + 6.0;
         }
         if self.click_through.is_some() {
             p.rect_stroke(ctx.screen_rect(), self.window_radius(), Stroke::new(2.0_f32, th().accent), StrokeKind::Inside);
@@ -723,20 +726,20 @@ impl RefboardApp {
         let mut hit = false;
         let on = |f: fn(&BoardItem) -> bool| single.is_some_and(f);
         if let Some(it) = single {
-            if ui_icon_btn(ui, Icon::Crop, 14.0, 26.0, crop::is_cropped(it), false, &tip("crop", "")).clicked() {
+            if ui_icon_btn(ui, Icon::Crop, 16.0, ROW, crop::is_cropped(it), false, &tip("crop", "")).clicked() {
                 self.start_crop(&it.id);
                 hit = true;
             }
         }
-        if ui_icon_btn(ui, Icon::FlipH, 14.0, 26.0, on(|i| i.flip_h), false, &tip("flip_h", "")).clicked() {
+        if ui_icon_btn(ui, Icon::FlipH, 16.0, ROW, on(|i| i.flip_h), false, &tip("flip_h", "")).clicked() {
             self.flip_selected(true);
             hit = true;
         }
-        if ui_icon_btn(ui, Icon::FlipV, 14.0, 26.0, on(|i| i.flip_v), false, &tip("flip_v", "")).clicked() {
+        if ui_icon_btn(ui, Icon::FlipV, 16.0, ROW, on(|i| i.flip_v), false, &tip("flip_v", "")).clicked() {
             self.flip_selected(false);
             hit = true;
         }
-        if ui_icon_btn(ui, Icon::Contrast, 14.0, 26.0, on(|i| i.grayscale), false, &tip("gray", "")).clicked() {
+        if ui_icon_btn(ui, Icon::Contrast, 16.0, ROW, on(|i| i.grayscale), false, &tip("gray", "")).clicked() {
             self.toggle_gray_selected();
             hit = true;
         }
@@ -800,7 +803,7 @@ impl RefboardApp {
         self.fit_all();
         self.schedule_save();
         if o.missing > 0 {
-            self.show_toast(format!("Opened {name}, but {} image(s) were missing or unreadable", o.missing), true);
+            self.show_toast(format!("Opened {name}. {} could not be read.", flow::count(o.missing, "image")), true);
         } else {
             self.show_toast(format!("Opened {name}"), false);
         }

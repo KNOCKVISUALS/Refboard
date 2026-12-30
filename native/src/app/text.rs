@@ -414,7 +414,7 @@ impl RefboardApp {
     }
 
     pub(super) fn default_text_color(&self) -> &'static str {
-        if is_light_bg(&self.active_board().background) { "#1E1E1E" } else { "#ECECEF" }
+        if is_light_bg(&self.active_board().background) { ink::DARK_INK } else { ink::LIGHT_INK }
     }
 
     pub(super) fn add_note_with_text(&mut self, text: String, center: (f32, f32)) {
@@ -839,6 +839,7 @@ impl RefboardApp {
             return;
         }
 
+        item = self.shown(&item).into_owned();
         item.rotation = 0.0;
         let zoom = self.vp.zoom;
         let rect = self.item_screen_rect(&item);
@@ -981,7 +982,7 @@ impl RefboardApp {
             if prop == "heading" && is_sticky(it) {
                 continue;
             }
-            if ui_icon_btn(ui, icon, 13.0, 26.0, on, false, tip).clicked() {
+            if ui_icon_btn(ui, icon, 16.0, ROW, on, false, tip).clicked() {
                 self.toggle_text_prop(&it.id, prop, ui.painter());
             }
         }
@@ -989,12 +990,12 @@ impl RefboardApp {
 
     pub(super) fn sticky_color_buttons(&mut self, ui: &mut egui::Ui, item: &BoardItem) {
         let col = |hex: &str| parse_hex(hex).unwrap_or(Color32::LIGHT_YELLOW);
-        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(ROW), Sense::click());
         ui.painter().circle_filled(r.center(), 8.0, col(item.bg.as_deref().unwrap_or("#E6DEC8")));
         if lined::is_lined(item) {
             lined::paint_chip(ui.painter(), r.center(), 8.0);
         }
-        ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.5_f32, th().ink(if resp.hovered() { 160 } else { 70 })));
+        ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.0_f32, th().ink(if resp.hovered() { 140 } else { STRONG })));
         let resp = resp.on_hover_text("Note color");
         let popup = ui.make_persistent_id("sticky_colors");
         if resp.clicked() {
@@ -1009,7 +1010,7 @@ impl RefboardApp {
                     for (i, (id, name, bg, _)) in STICKY_TONES.iter().enumerate().skip(row * 5).take(5) {
                         let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                         let on = item.tone.as_deref() == Some(*id);
-                        let ring = if on { Stroke::new(2.0_f32, th().accent) } else { Stroke::new(1.0_f32, th().ink(60)) };
+                        let ring = if on { Stroke::new(2.0_f32, th().accent_bright) } else { Stroke::new(1.0_f32, th().ink(STRONG)) };
                         ui.painter().circle_filled(r.center(), if resp.hovered() { 11.0 } else { 9.5 }, col(bg));
                         ui.painter().circle_stroke(r.center(), if on || resp.hovered() { 11.5 } else { 9.5 }, ring);
                         if *id == lined::TONE {

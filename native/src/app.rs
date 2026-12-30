@@ -1,8 +1,8 @@
 use crate::icons::{self, Icon};
 use crate::model::{
     bg_color, color_to_hex, is_light_bg, normalize_angle, normalize_hex, now_ms, parse_hex, uid,
-    AppState, Asset, Board, BoardItem, Tool, UndoSnapshot, Viewport, Workspace,
-    BOARD_PRESETS, MAX_HISTORY, PS_BACKGROUNDS, STICKY_TONES,
+    AppState, Asset, Board, BoardItem, Tone, Tool, UndoSnapshot, Viewport, Workspace,
+    BG_THEME, BOARD_PRESETS, MAX_HISTORY, PS_BACKGROUNDS, STICKY_TONES,
 };
 use crate::pins::ADDRESS;
 use crate::storage::{self, BgWorker, WorkerCmd, WorkerMsg};
@@ -54,18 +54,18 @@ mod tests;
 use extras::{ClickThrough, CropMode, Eyedropper};
 use streaming::TexSlot;
 use text::*;
-use canvas::{ON_DARK, ON_DARK_SEC};
+use canvas::ON_DARK;
 use commands::{action, action_row, keys, tip};
 use flow::count;
 use widgets::*;
-use crate::theme::th;
+use crate::theme::{self, th, veil, EDGE, HOVER, LINE, SELECT, STRONG};
 use crate::gl_gray::GrayPass;
 use crate::refb;
 use crate::storage::THUMB_EDGE;
 
 const MIN_ZOOM: f32 = 0.08;
 const MAX_ZOOM: f32 = 5.0;
-const TOPBAR_H: f32 = 34.0;
+const TOPBAR_H: f32 = 40.0;
 const RAIL_W: f32 = 48.0;
 const INSPECTOR_W: f32 = 244.0;
 
@@ -195,7 +195,7 @@ enum Modal {
     CreateBoard { name: String, preset: usize, layout: Option<usize> },
     RenameBoard { board_id: String, name: String },
     DeleteBoardConfirm { board_id: String, name: String },
-    AddUrl { is_image: bool, url: String, title: String, note: String, anchor: (f32, f32) },
+    AddUrl { is_image: bool, url: String, title: String, note: String, anchor: (f32, f32), wrong: Option<&'static str> },
     Settings,
     Welcome { seen: (usize, usize) },
     Palette(commands::PaletteState),
@@ -272,6 +272,7 @@ pub struct RefboardApp {
     full_screen: bool,
     /// The window size before full screen, to keep the middle of the board in the middle.
     was_size: Option<Vec2>,
+    window_title: String,
     maximized: bool,
 
     vp: Viewport,
@@ -353,6 +354,17 @@ impl RefboardApp {
         let (state, found) = storage::load_state();
         crate::theme::set(*crate::theme::by_id(&state.settings.theme));
         cc.egui_ctx.set_visuals(th().visuals());
+        cc.egui_ctx.all_styles_mut(|s| {
+            use egui::TextStyle::*;
+            s.text_styles.extend([(Body, ty::body()), (Button, ty::body()), (Small, ty::small()), (Monospace, ty::value())]);
+            s.drag_value_text_style = Monospace;
+            s.spacing.tooltip_width = 280.0;
+            s.spacing.scroll.floating_allocated_width = 0.0;
+            s.spacing.scroll.bar_outer_margin = 2.0;
+            s.spacing.scroll.bar_width = 8.0;
+            s.spacing.scroll.floating_width = 4.0;
+            s.spacing.scroll.dormant_handle_opacity = 0.5;
+        });
         // Ctrl with plus, minus and 0 belongs to the board
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::fonts::install(&cc.egui_ctx);
@@ -408,6 +420,7 @@ impl RefboardApp {
             panels_told: false,
             full_screen: false,
             was_size: None,
+            window_title: String::new(),
             maximized: false,
             vp,
             vp_target: None,
@@ -480,6 +493,7 @@ impl RefboardApp {
             storage::Loaded::FromBackup => app.show_toast("Your boards were read from the backup, because the latest file was damaged.", false),
             storage::Loaded::Damaged => {
                 app.show_toast("Your saved boards could not be read. The damaged file is kept in your library folder.", true);
+                app.flow.toast_undo = Some(flow::ToastUndo::Folder);
             }
         }
         app
@@ -508,7 +522,7 @@ impl RefboardApp {
 
     fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
         let now = Instant::now();
-        let shown = if is_error { 5000 } else { 2900 };
+        let shown = if is_error { 8000 } else { 2900 };
         self.toast = Some((msg.into(), is_error, now, now + Duration::from_millis(shown)));
         self.flow.toast_undo = None;
     }
@@ -595,7 +609,7 @@ impl RefboardApp {
         }
         if self.save_dirty_at.is_some() {
             if let Err(e) = self.save_now() {
-                self.show_toast(format!("Not closed, because saving failed: {e}"), true);
+                self.show_toast(format!("Refboard stays open. {}", overlays::save_trouble(&e)), true);
                 return;
             }
         }
@@ -666,7 +680,7 @@ impl RefboardApp {
         if let Some(due) = self.save_dirty_at {
             if force {
                 if let Err(e) = self.save_now() {
-                    self.show_toast(format!("Save failed: {e}"), true);
+                    self.show_toast(overlays::save_trouble(&e), true);
                 }
             } else if Instant::now() >= due {
                 self.save_dirty_at = None;
@@ -995,9 +1009,9 @@ impl RefboardApp {
                     self.schedule_save();
                     self.show_toast(
                         if target_palette_id.is_some() {
-                            "Refreshed image swatches"
+                            "Palette updated"
                         } else {
-                            "Added color swatches to image"
+                            "Palette added"
                         },
                         false,
                     );
@@ -1204,7 +1218,7 @@ impl RefboardApp {
                     item.source_url = Some(trimmed.into());
                     item.text = Some(trimmed.into());
                     self.add_item(item, true);
-                    self.show_toast("Pasted link reference", false);
+                    self.show_toast("Link pasted", false);
                 }
             } else if !trimmed.is_empty() {
                 let text = trimmed.chars().take(600).collect();
@@ -1509,7 +1523,7 @@ impl RefboardApp {
                 target_palette_id: None,
                 seed: 0,
             });
-            self.show_toast("Extracting colors…", false);
+            self.show_toast("Reading the colors…", false);
         }
     }
 
@@ -1534,7 +1548,7 @@ impl RefboardApp {
                 target_palette_id: resolved_target,
                 seed: self.palette_seed,
             });
-            self.show_toast("Shuffling colors from image…", false);
+            self.show_toast("Reading other colors…", false);
         }
     }
 
@@ -1829,7 +1843,7 @@ impl RefboardApp {
                 "welcome" => self.open_welcome(),
                 "save" => match self.save_now() {
                     Ok(()) => self.show_toast("Saved", false),
-                    Err(e) => self.show_toast(format!("Save failed: {e}"), true),
+                    Err(e) => self.show_toast(overlays::save_trouble(&e), true),
                 },
                 "quit" => self.quit(ctx),
                 "boards" => self.modal = Some(Modal::Boards { renaming: None }),
@@ -1850,7 +1864,7 @@ impl RefboardApp {
                 "add_image_url" | "add_link" => {
                     let anchor = self.viewport_center_world();
                     let is_image = act == "add_image_url";
-                    self.modal = Some(Modal::AddUrl { is_image, url: String::new(), title: String::new(), note: String::new(), anchor });
+                    self.modal = Some(Modal::AddUrl { is_image, url: String::new(), title: String::new(), note: String::new(), anchor, wrong: None });
                 }
                 "group" => self.group_selected(),
                 "ungroup" => self.ungroup_selected(),
@@ -2102,6 +2116,12 @@ impl RefboardApp {
 
         self.tick_motion(ctx);
         self.tick_theme(ctx);
+        theme::set_over_light_board(is_light_bg(&self.active_board().background));
+        let title = format!("{} - Refboard", self.active_board().name);
+        if title != self.window_title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
         self.tick_click_through(ctx);
         self.tick_updates(ctx);
         self.process_worker_messages(ctx);
@@ -2174,7 +2194,7 @@ impl RefboardApp {
             p.rect_stroke(
                 ctx.screen_rect(),
                 self.window_radius(),
-                Stroke::new(1.0_f32, th().ink(if th().light { 48 } else { 26 })),
+                Stroke::new(1.0_f32, th().ink(EDGE)),
                 StrokeKind::Inside,
             );
         }

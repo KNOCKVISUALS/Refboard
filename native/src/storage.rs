@@ -102,6 +102,7 @@ fn load_state_from(base: &Path) -> (AppState, Loaded) {
             if !s.boards.iter().any(|b| b.id == s.active_board_id) {
                 s.active_board_id = s.boards[0].id.clone();
             }
+            s.follow_theme();
             return (s, if name == BAK_FILE { Loaded::FromBackup } else { Loaded::Fine });
         }
         damaged = true;

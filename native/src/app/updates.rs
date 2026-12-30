@@ -1,3 +1,4 @@
+use super::overlays::{dialog_btn, save_trouble, toggle_row, Look};
 use super::*;
 use crate::updater::{self, Kind, Package, Release};
 use std::sync::Mutex;
@@ -143,7 +144,7 @@ impl RefboardApp {
         self.commit_crop();
         self.sync_vp_to_board();
         if let Err(e) = self.save_now() {
-            self.show_toast(format!("Not updating, because saving failed: {e}"), true);
+            self.show_toast(format!("The update waits. {}", save_trouble(&e)), true);
             return;
         }
         let result = if !updater::verified(&path, &package) {
@@ -189,15 +190,15 @@ impl RefboardApp {
             .pivot(Align2::RIGHT_BOTTOM)
             .fixed_pos(self.canvas_rect.right_bottom() - vec2(16.0, 44.0))
             .show(ctx, |ui| {
-                menu_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                float(ui, egui::Margin::same(14), 1.0, |ui| {
                     ui.set_width(236.0);
-                    ui.label(egui::RichText::new(format!("Refboard {} is ready", r.version)).size(13.0).strong().color(th().text));
-                    ui.label(egui::RichText::new("Your boards are saved first.").size(11.0).color(th().text_sec));
-                    ui.add_space(6.0);
+                    ui.label(say(format!("Refboard {} is ready", r.version), ty::head(), th().text));
+                    ui.label(say("Your boards are saved first.", ty::small(), th().text_sec));
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        go = ui_pill_btn(ui, "Restart & update", 150.0, false, true).clicked();
-                        later = ui_pill_btn(ui, "Later", 80.0, false, true).clicked();
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        go = dialog_btn(ui, "Restart & update", Look::Primary, ROW).clicked();
+                        later = dialog_btn(ui, "Later", Look::Plain, ROW).clicked();
                     });
                 });
             });
@@ -210,16 +211,13 @@ impl RefboardApp {
 
     pub(super) fn update_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let small = |s: &str, c: Color32| egui::RichText::new(s).size(11.0).color(c);
-        ui.label(format!("Refboard {}", updater::CURRENT));
-        if ui
-            .checkbox(&mut self.state.settings.auto_update, "Update automatically")
-            .on_hover_text("Looks for a new version once a day and downloads it. You choose when to restart.")
-            .changed()
-        {
+        let small = |s: &str, c: Color32| say(s, ty::small(), c);
+        let about = "Looks for a new version once a day and downloads it. You choose when to restart.";
+        if toggle_row(ui, "Update automatically", about, &mut self.state.settings.auto_update) {
             self.schedule_save();
         }
-        ui.add_space(4.0);
+        group_sep(ui);
+        ui.label(say(format!("Refboard {}", updater::CURRENT), ty::body(), th().text));
 
         let status = self.updates.status();
         let release = match &status {
@@ -264,32 +262,31 @@ impl RefboardApp {
                 ui.label(small(&r.notes, th().text_sec));
             });
         }
-        ui.add_space(4.0);
+        ui.add_space(8.0);
 
-        let w = ui.available_width();
         match status {
             Status::Ready(..) => {
-                if ui_pill_btn(ui, "Restart & update", w, false, true).clicked() {
+                if dialog_btn(ui, "Restart & update", Look::Primary, ROW).clicked() {
                     self.restart_and_update(&ctx);
                 }
             }
             Status::Available(r) if r.package.is_ok() => {
-                if ui_pill_btn(ui, "Download update", w, false, true).clicked() {
+                if dialog_btn(ui, "Download update", Look::Primary, ROW).clicked() {
                     self.updates.download(&ctx, r);
                 }
             }
             Status::Available(_) => {
-                if ui_pill_btn(ui, "Open release page", w, false, true).clicked() {
+                if text_btn(ui, "Open release page").clicked() {
                     let _ = open::that(updater::RELEASES_PAGE);
                 }
             }
             _ => {
+                let w = btn_width(ui, "Check now");
                 if ui_pill_btn(ui, "Check now", w, false, !self.updates.busy()).clicked() {
                     self.updates.check(&ctx, self.state.settings.auto_update, false);
                 }
             }
         }
-        inspector_sep(ui);
     }
 }
 

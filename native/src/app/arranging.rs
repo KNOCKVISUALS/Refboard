@@ -132,7 +132,7 @@ impl RefboardApp {
             units = into_units(&targets, false);
         }
         if units.len() < 2 {
-            self.show_toast("Need at least two unlocked items to arrange", false);
+            self.show_toast("Select two or more unlocked items first", false);
             return;
         }
 
@@ -300,15 +300,14 @@ impl RefboardApp {
 
     pub(super) fn arrange_buttons(&mut self, ui: &mut egui::Ui) -> bool {
         let mut hit = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        icon_row(ui, |ui| {
             for (layout, icon, tip) in [
                 (Layout::Pack, Icon::Pack, "Pack tightly, keep sizes"),
                 (Layout::Grid, Icon::Grid, "Even grid"),
                 (Layout::Rows, Icon::Rows, "Rows of equal height"),
                 (Layout::Columns, Icon::Columns, "Columns of equal width"),
             ] {
-                if ui_icon_btn(ui, icon, 15.0, 28.0, false, false, tip).clicked() {
+                if ui_icon_btn(ui, icon, 16.0, ROW, false, false, tip).clicked() {
                     self.arrange_items(layout);
                     hit = true;
                 }
@@ -318,25 +317,20 @@ impl RefboardApp {
     }
 
     pub(super) fn respace_slider(&mut self, ui: &mut egui::Ui) {
-        if self.gap_slider(ui) {
+        if self.gap_slider(ui, say("Spacing", ty::small(), th().text_sec)) {
             self.arrange_with(self.last_layout, true);
         }
     }
 
-    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) -> bool {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Spacing").size(11.0).color(th().text_sec));
-            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(60.0);
-            let slider = egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0).fixed_decimals(0);
-            let r = ui.add(slider);
-            if r.changed() {
-                self.gap_changed = true;
-                self.schedule_save();
-            }
-            let typing = ui.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
-            !r.dragged() && !typing && std::mem::take(&mut self.gap_changed)
-        })
-        .inner
+    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui, label: egui::RichText) -> bool {
+        let gap = &mut self.state.settings.arrange_gap;
+        let r = slide_row_as(ui, label, gap, 0.0..=80.0, false, "px");
+        if r.changed() {
+            *gap = gap.round();
+            self.gap_changed = true;
+            self.schedule_save();
+        }
+        !r.dragged() && !commands::typing(ui.ctx()) && std::mem::take(&mut self.gap_changed)
     }
 }
 

@@ -91,7 +91,7 @@ impl RefboardApp {
         match of {
             Of::Swatch(_) => Some(it.hex.clone().unwrap_or_else(|| "#3892BA".into())),
             Of::Palette(_, n) => it.colors.as_ref()?.get(*n).cloned(),
-            _ => Some(it.color.clone().unwrap_or_else(|| "#ECECEF".into())),
+            _ => Some(self.shown(it).color.clone().unwrap_or_else(|| "#ECECEF".into())),
         }
     }
 
@@ -188,7 +188,7 @@ impl RefboardApp {
 
     pub(super) fn color_button(&mut self, ui: &mut egui::Ui, of: Of, width: f32) {
         let Some(hex) = self.color_of(&of) else { return };
-        let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
         let open = self.picker.as_ref().is_some_and(|k| k.of == of);
         if let Some(b) = self.picker.as_mut().filter(|_| open).and_then(|k| k.button.as_mut()) {
             *b = r;
@@ -196,7 +196,7 @@ impl RefboardApp {
         let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus() || open, T_HOVER);
         let p = ui.painter();
         p.rect_filled(r, R_SM, parse_hex(&hex).unwrap_or(th().accent));
-        p.rect_stroke(r, R_SM, Stroke::new(1.0 + 0.5 * ht, th().ink((44.0 + 60.0 * ht) as u8)), StrokeKind::Inside);
+        p.rect_stroke(r, R_SM, Stroke::new(1.0_f32, lerp_color(th().ink(EDGE), th().ink(140), ht)), StrokeKind::Inside);
         if resp.has_focus() || open {
             focus_ring(p, r, R_SM);
         }
@@ -306,7 +306,7 @@ impl RefboardApp {
             ui.set_opacity(age.clamp(0.0, 1.0));
             let (r, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
             let p = ui.painter().clone();
-            paint_card(&p, r, R_LG, th().elevated);
+            paint_card(&p, r, R_MD, th().elevated);
             let mut y = r.top() + PAD;
             let (x0, w) = (r.left() + PAD, W - PAD * 2.0);
             let mut line = |h: f32, gap: f32| {
@@ -333,7 +333,7 @@ impl RefboardApp {
             let row = line(28.0, 10.0);
             let chip = Rect::from_min_size(row.min, Vec2::splat(28.0));
             p.rect_filled(chip, R_SM, cur);
-            p.rect_stroke(chip, R_SM, Stroke::new(1.0_f32, th().ink(44)), StrokeKind::Inside);
+            p.rect_stroke(chip, R_SM, Stroke::new(1.0_f32, th().ink(EDGE)), StrokeKind::Inside);
             let slot = |i: f32| Rect::from_min_size(pos2(row.right() - 28.0 - i * 30.0, row.top()), Vec2::splat(28.0));
             let id = Id::new("picker_hex");
             if !ui.memory(|m| m.has_focus(id)) {
@@ -341,7 +341,7 @@ impl RefboardApp {
             }
             let hex = egui::TextEdit::singleline(&mut k.typed)
                 .id(id)
-                .font(FontId::monospace(12.0))
+                .font(ty::value())
                 .text_color(th().text)
                 .background_color(th().well)
                 .vertical_align(egui::Align::Center)
@@ -365,21 +365,24 @@ impl RefboardApp {
             done = hex.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let mut tool = |i: f32, icon: Icon, tip: &str| {
                 let mut b = ui.new_child(egui::UiBuilder::new().max_rect(slot(i)).id_salt(("picker_tool", i as u8)));
-                ui_icon_btn(&mut b, icon, 14.0, 28.0, false, false, tip).clicked()
+                ui_icon_btn(&mut b, icon, 16.0, ROW, false, false, tip).clicked()
             };
             copy = tool(1.0, Icon::Copy, "Copy hex");
             sample = tool(0.0, Icon::Eyedropper, "Eyedropper tool");
 
             if others > 0.0 {
                 let l = line(16.0, 4.0);
-                p.text(l.left_center(), Align2::LEFT_CENTER, "On this board", FontId::proportional(11.0), th().text_sec);
+                p.text(l.left_center(), Align2::LEFT_CENTER, "On this board", ty::small(), th().text_sec);
                 for (i, c) in k.others.iter().enumerate() {
                     let at = l.left_bottom() + vec2((i % PER_ROW) as f32 * 26.0, 4.0 + (i / PER_ROW) as f32 * 26.0);
                     let b = Rect::from_min_size(at, Vec2::splat(22.0));
                     let resp = ui.interact(b, Id::new(("picker_other", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
                     let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
-                    p.rect_filled(b, R_SM - 2.0, *c);
-                    p.rect_stroke(b, R_SM - 2.0, Stroke::new(1.0 + 0.5 * ht, th().ink((40.0 + 90.0 * ht) as u8)), StrokeKind::Inside);
+                    p.rect_filled(b, R_XS, *c);
+                    p.rect_stroke(b, R_XS, Stroke::new(1.0_f32, lerp_color(th().ink(EDGE), th().ink(140), ht)), StrokeKind::Inside);
+                    if resp.has_focus() {
+                        focus_ring(&p, b.expand(2.0), R_SM);
+                    }
                     if *c == cur {
                         p.rect_stroke(b.expand(2.0), R_SM, Stroke::new(1.5_f32, th().accent_bright), StrokeKind::Inside);
                     }

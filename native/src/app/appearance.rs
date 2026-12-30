@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{self, Theme, THEMES};
+use crate::theme::{Theme, THEMES};
 
 const FADE: f32 = 0.25;
 
@@ -30,12 +30,12 @@ impl RefboardApp {
 
     pub(super) fn appearance_section(&mut self, ui: &mut egui::Ui) {
         self.motion_row(ui);
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("Theme").size(11.5).color(th().text_sec));
-        ui.add_space(4.0);
-        const GAP: f32 = 8.0;
-        let avail = ui.available_width().min(420.0);
-        let cols = ((avail + GAP) / (104.0 + GAP)).floor().clamp(1.0, 3.0) as usize;
+        group_sep(ui);
+        overlays::setting_name(ui, "Theme");
+        ui.add_space(2.0);
+        const GAP: f32 = 10.0;
+        let avail = ui.available_width();
+        let cols = ((avail + GAP) / (84.0 + GAP)).floor().clamp(1.0, 5.0) as usize;
         let w = (avail - GAP * (cols - 1) as f32) / cols as f32;
         let current = theme::by_id(&self.state.settings.theme).id;
         let mut picked = None;
@@ -54,19 +54,17 @@ impl RefboardApp {
         if let Some(id) = picked {
             self.set_theme(id);
         }
-        ui.add_space(10.0);
     }
 
     fn motion_row(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Motion").size(11.5).color(th().text_sec));
-        ui.add_space(3.0);
+        overlays::setting_name(ui, "Motion");
         let now = self.state.settings.motion.clone();
         let options = [("full", "Full"), ("subtle", "Subtle"), ("off", "Off")];
         if let Some(m) = segmented_control(ui, Id::new("set_motion"), &options, &now) {
             self.state.settings.motion = m.into();
             self.schedule_save();
         }
-        ui.add_space(3.0);
+        ui.add_space(2.0);
         let about = match self.state.settings.motion.as_str() {
             "off" => "Nothing moves by itself. Changes appear at once.",
             "subtle" => "Short fades, nothing bends or bounces.",
@@ -76,7 +74,7 @@ impl RefboardApp {
             ),
             _ => "Notes peel like paper, and items settle where you put them.",
         };
-        ui.label(egui::RichText::new(about).size(10.5).color(th().text_muted));
+        ui.label(say(about, ty::small(), th().text_sec));
     }
 
     pub(super) fn sync_window_corners(&mut self, reapply: bool) {
@@ -93,56 +91,46 @@ impl RefboardApp {
 }
 
 fn theme_card(ui: &mut egui::Ui, t: &Theme, w: f32, selected: bool) -> egui::Response {
-    let prev_h = (w * 0.48).round();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, prev_h + 20.0), Sense::click());
+    let prev_h = (w * 0.64).round();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, prev_h + 22.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, t.name));
-    let ease = egui::emath::easing::cubic_out;
-    let ht = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("hov"), resp.hovered() || resp.has_focus(), motion::secs(0.14), ease);
-    let st = ui.ctx().animate_bool_with_time_and_easing(resp.id.with("sel"), selected, motion::secs(0.2), ease);
-    let press = if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+    let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
+    let st = ease(ui.ctx(), resp.id.with("sel"), selected, T_STATE);
     let p = ui.painter();
 
-    let card = Rect::from_min_size(r.min, vec2(w, prev_h)).shrink(2.0).translate(vec2(0.0, press - ht * 1.5));
-    if ht > 0.01 {
-        p.add(
-            egui::epaint::Shadow {
-                offset: [0, 3],
-                blur: 10,
-                spread: 0,
-                color: Color32::from_black_alpha((ht * if th().light { 45.0 } else { 110.0 }) as u8),
-            }
-            .as_shape(card, 7.0),
-        );
-    }
-    p.rect_filled(card, 7.0, t.well);
+    let card = Rect::from_min_size(r.min, vec2(w, prev_h)).shrink(1.2 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on()));
+    p.rect_filled(card, 7.0, t.board);
     let bar_h = (card.height() * 0.19).max(9.0);
     let bar = Rect::from_min_size(card.min, vec2(card.width(), bar_h));
     p.rect_filled(bar, CornerRadius { nw: 7, ne: 7, sw: 0, se: 0 }, t.chrome);
     p.rect_filled(Rect::from_min_size(bar.min + vec2(7.0, bar_h * 0.5 - 1.5), vec2(w * 0.24, 3.0)), 1.5, t.text);
-    for (i, c) in [t.text_muted, t.text_muted, t.danger].into_iter().enumerate() {
+    for (i, c) in [t.text_muted; 3].into_iter().enumerate() {
         p.circle_filled(pos2(bar.right() - 21.0 + i as f32 * 7.0, bar.center().y), 2.0, c);
     }
     let rail = Rect::from_min_max(pos2(card.left(), bar.bottom()), pos2(card.left() + 11.0, card.bottom()));
     p.rect_filled(rail, CornerRadius { nw: 0, ne: 0, sw: 7, se: 0 }, t.chrome);
     for (i, c) in [t.accent_bright, t.text_sec, t.text_sec].into_iter().enumerate() {
-        p.circle_filled(pos2(rail.center().x, rail.top() + 7.0 + i as f32 * 8.0), 2.0, c);
+        p.circle_filled(pos2(rail.center().x, rail.top() + 7.0 + i as f32 * 8.0), if i == 0 { 2.5 } else { 2.0 }, c);
     }
     let body = Rect::from_min_max(pos2(rail.right() + 6.0, bar.bottom() + 6.0), card.max - vec2(6.0, 6.0));
     p.rect_filled(body, 4.0, t.elevated);
-    p.rect_stroke(body, 4.0, Stroke::new(1.0_f32, t.ink(28)), StrokeKind::Inside);
+    p.rect_stroke(body, 4.0, Stroke::new(1.0_f32, t.ink(EDGE)), StrokeKind::Inside);
     let line = |y: f32, frac: f32, c: Color32| {
         p.rect_filled(Rect::from_min_size(body.min + vec2(6.0, y), vec2((body.width() - 12.0) * frac, 3.0)), 1.5, c);
     };
     line(6.0, 0.75, t.text);
-    line(12.0, 0.5, t.text_sec);
-    let pill = Rect::from_min_max(pos2(body.right() - body.width() * 0.45, body.bottom() - 13.0), body.max - vec2(5.0, 5.0));
+    line(12.0, 0.4, t.text_sec);
+    let pill = Rect::from_min_max(pos2(body.right() - body.width() * 0.45, body.bottom() - 15.0), body.max - vec2(5.0, 5.0));
     p.rect_filled(pill, 4.0, t.accent);
 
-    p.rect_stroke(card, 7.0, Stroke::new(1.0_f32, th().ink((28.0 + ht * 40.0) as u8)), StrokeKind::Outside);
+    p.rect_stroke(card, 7.0, Stroke::new(1.0_f32, lerp_color(th().ink(EDGE), th().ink(STRONG), ht)), StrokeKind::Inside);
+    if resp.has_focus() {
+        focus_ring(p, card.expand(2.5), 9.5);
+    }
     if st > 0.01 {
-        p.rect_stroke(card, 7.0, Stroke::new(2.0_f32, th().accent_bright.gamma_multiply(st)), StrokeKind::Outside);
-        let c = card.right_bottom() - vec2(2.0, 2.0);
+        p.rect_stroke(card, 7.0, Stroke::new(2.0_f32, th().accent_bright.gamma_multiply(st)), StrokeKind::Inside);
+        let c = card.right_bottom() - vec2(6.0, 6.0);
         p.circle_filled(c, 7.0 * st, th().accent);
         let tick = [c + vec2(-3.0, 0.2) * st, c + vec2(-0.8, 2.4) * st, c + vec2(3.2, -2.2) * st];
         p.add(egui::Shape::line(tick.to_vec(), Stroke::new(1.5 * st, th().on_accent)));
@@ -152,7 +140,7 @@ fn theme_card(ui: &mut egui::Ui, t: &Theme, w: f32, selected: bool) -> egui::Res
         pos2(r.center().x, r.bottom() - 8.0),
         Align2::CENTER_CENTER,
         t.name,
-        FontId::proportional(11.0),
+        ty::small(),
         lerp_color(th().text_sec, th().text, ht.max(st)),
         w,
     );

@@ -5,6 +5,7 @@ const BOARD: &str = "board";
 const STRONG: &str = "strong";
 const REGULAR: &str = "system-regular";
 const HEAVIER: &str = "system-heavier";
+const FIXED: &str = "system-fixed";
 
 pub fn board(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOARD.into()))
@@ -32,6 +33,10 @@ fn definitions() -> FontDefinitions {
         d.font_data.insert(HEAVIER.into(), Arc::new(f));
         strong.insert(0, HEAVIER.into());
     }
+    if let Some(f) = fixed_font() {
+        d.font_data.insert(FIXED.into(), Arc::new(f));
+        d.families.entry(FontFamily::Monospace).or_default().insert(0, FIXED.into());
+    }
     d.families.insert(FontFamily::Proportional, ui);
     d.families.insert(FontFamily::Name(STRONG.into()), strong);
     d.families.insert(FontFamily::Name(BOARD.into()), bundled);
@@ -55,6 +60,16 @@ fn interface_fonts() -> [Option<FontData>; 2] {
         ab_glyph::FontRef::try_from_slice_and_index(bytes, index).ok()?;
         Some(FontData { index, ..FontData::from_static(bytes) })
     })
+}
+
+// both mark the zero, so it is never an O in a HEX code
+fn fixed_font() -> Option<FontData> {
+    if cfg!(target_os = "macos") {
+        return system_font("Menlo.ttc").map(FontData::from_static);
+    }
+    // puts its digits on the baseline of the labels beside them
+    let tweak = eframe::egui::FontTweak { y_offset_factor: 0.16, ..Default::default() };
+    system_font("consola.ttf").map(|f| FontData::from_static(f).tweak(tweak))
 }
 
 #[cfg(windows)]
