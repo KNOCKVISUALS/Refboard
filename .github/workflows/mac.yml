@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  # github has few arm machines, so only the app job waits for one
   test:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - run: cargo test --locked
@@ -66,7 +67,7 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
-  # an older system on an intel machine. macos-15 on arm often has no free machine and stops the run
+  # an older system, on an intel mac
   older-mac:
     needs: app
     runs-on: macos-15-intel

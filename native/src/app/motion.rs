@@ -107,7 +107,8 @@ impl RefboardApp {
     pub(super) fn tick_motion(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
         if self.stage.windows_animates.is_none() || focused {
-            self.stage.windows_animates = Some(win32::animations_enabled());
+            // a test gives the same result on a computer with animations turned off
+            self.stage.windows_animates = Some(cfg!(test) || win32::animations_enabled());
         }
         let now = match self.state.settings.motion.as_str() {
             "off" => Level::Off,
