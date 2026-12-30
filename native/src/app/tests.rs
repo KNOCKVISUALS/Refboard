@@ -2206,6 +2206,8 @@ fn the_view_switch_lights_up_with_its_thumb() {
     for (motion, quick) in [("full", false), ("subtle", false), ("off", true)] {
         let mut r = Rig::new();
         r.screen = vec2(1400.0, 800.0);
+        // it hides by the real clock, which a slow computer reaches in the middle of the test
+        r.app.state.settings.pin_topbar = true;
         r.app.state.settings.motion = motion.into();
         r.settle();
         let (dim, lit) = (th().faint(0.0), th().text);
