@@ -51,4 +51,4 @@ The app checks this repository's GitHub releases once a day (Settings > Updates)
 3. Commit, then push a tag: `git tag vx.y.z` and `git push origin vx.y.z`.
 4. In `README.md`, change the version in the Windows download links (three places) and in the first line of "Install".
 
-The tag starts the "Build and release" workflow. It tests and builds the Windows installer and the Mac files, installs both, and then publishes the release with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`. If one step fails, nothing is published. Pull requests run the same steps without the release.
+The tag starts the "Build and release" workflow. It tests and builds the Windows installer and the Mac files, installs both, and then publishes the release with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`. If one step fails, nothing is published. If GitHub had no free Mac ("The job was not acquired by Runner"), choose "Re-run failed jobs" on the page of the run. Pull requests run the same steps without the release.
