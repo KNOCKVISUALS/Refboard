@@ -53,7 +53,7 @@ impl RefboardApp {
             .map(|p| p.y <= 14.0 || (self.topbar_visible && p.y <= TOPBAR_H + 10.0))
             .unwrap_or(false);
 
-        if self.state.settings.pin_topbar
+        if (self.state.settings.pin_topbar && !self.panels_hidden)
             || in_top_trigger
             || menu_open
             || self.topbar_dragging_opacity
@@ -64,7 +64,7 @@ impl RefboardApp {
         } else if self.topbar_visible && now.duration_since(self.topbar_last_active) > Duration::from_millis(240) {
             self.topbar_visible = false;
         }
-        if !self.state.settings.pin_topbar {
+        if !self.state.settings.pin_topbar || self.panels_hidden {
             if self.topbar_visible && now < self.launch_peek_until {
                 ctx.request_repaint_after(Duration::from_millis(100));
             } else if self.topbar_visible && !in_top_trigger && !menu_open && !self.topbar_dragging_opacity {
@@ -131,9 +131,20 @@ impl RefboardApp {
                     self.close_window(ctx);
                 }
                 let r = take(&mut rx, chip.x);
-                if button(ui, r, "win_max", Icon::WinMax, false, false, if self.maximized { "Restore" } else { "Maximise" }) {
-                    self.maximized = !self.maximized;
-                    ctx.send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+                let what = if self.full_screen {
+                    tip("full_screen", "Exit full screen")
+                } else if self.maximized {
+                    "Restore".into()
+                } else {
+                    "Maximize".into()
+                };
+                if button(ui, r, "win_max", Icon::WinMax, false, false, &what) {
+                    if self.full_screen {
+                        self.toggle_full_screen(ctx);
+                    } else {
+                        self.maximized = !self.maximized;
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+                    }
                 }
                 let r = take(&mut rx, chip.x);
                 if button(ui, r, "win_min", Icon::WinMin, false, false, "Minimize") {
@@ -159,9 +170,9 @@ impl RefboardApp {
                 divider(&mut rx);
 
                 let r = take(&mut rx, chip.x);
-                let what = if self.inspector_open { "Hide details" } else { "Details of the board or selection" };
+                let what = if self.inspector_open { "Hide properties" } else { "Properties of the board or selection" };
                 if button(ui, r, "top_insp", Icon::Sidebar, self.inspector_open, false, &tip("insp", what)) {
-                    self.inspector_open = !self.inspector_open;
+                    self.run_actions(ctx, ["insp"]);
                 }
                 let add_open = matches!(self.popup, Some(Popup::AddMenu));
                 let add_label = if bar.width() >= 860.0 { "Add" } else { "" };
@@ -173,17 +184,18 @@ impl RefboardApp {
                 self.arrange_button(ui, &p, ico, |w| take(&mut rx, w), chip.x, bar.width() >= 760.0);
                 divider(&mut rx);
 
-                let named = bar.width() >= 960.0;
+                let named = bar.width() >= 1054.0;
                 let tab_w = if named { 94.0 } else { chip.x };
-                let r = take(&mut rx, tab_w * 2.0 + 4.0);
+                let r = take(&mut rx, tab_w * 3.0 + 4.0);
                 p.rect_filled(r, R_SM + 1.0, th().well);
                 p.rect_stroke(r, R_SM + 1.0, Stroke::new(1.0_f32, th().ink(14)), StrokeKind::Inside);
                 let tab = |i: f32| Rect::from_min_size(r.min + vec2(2.0 + i * tab_w, 2.0), vec2(tab_w, chip.y - 4.0));
-                let mood = self.workspace == Workspace::Moodboard;
-                paint_highlight(&p, tab(spring(ctx, Id::new("tab_slide"), mood as u8 as f32).clamp(0.0, 1.0)), R_SM - 1.0);
+                let on = self.workspace as u8 as f32;
+                paint_highlight(&p, tab(spring(ctx, Id::new("tab_slide"), on).clamp(0.0, 2.0)), R_SM - 1.0);
                 for (i, ws, icon, id, act, label, what) in [
                     (0.0, Workspace::Reference, Icon::Canvas, "tab_ref", "ws_ref", "Reference", "Reference: only your images, no tools in the way"),
                     (1.0, Workspace::Moodboard, Icon::Moodboard, "tab_mood", "ws_mood", "Moodboard", "Moodboard: tools for notes, text, swatches and frames"),
+                    (2.0, Workspace::Whiteboard, Icon::Whiteboard, "tab_white", "ws_white", "Whiteboard", "Whiteboard: tools to draw and explain"),
                 ] {
                     let resp = ui.interact(tab(i), Id::new(id), Sense::click());
                     let at = ease(ctx, resp.id.with("act"), self.workspace == ws, T_STATE);
@@ -197,8 +209,7 @@ impl RefboardApp {
                         p.text(pos2(tab(i).left() + 26.0, c.y), Align2::LEFT_CENTER, label, FontId::proportional(11.5), col);
                     }
                     if resp.on_hover_text(tip(act, what)).clicked() {
-                        self.workspace = ws;
-                        self.tool = Tool::Select;
+                        self.open_view(ws);
                     }
                 }
 
@@ -401,21 +412,53 @@ impl RefboardApp {
         if anim <= 0.01 {
             return;
         }
-        let tools: &[(Tool, Icon, &str)] = &[
-            (Tool::Select, Icon::Pointer, "Selection tool (V)"),
-            (Tool::Pan, Icon::Hand, "Hand tool (H, or hold Space)"),
-            (Tool::Text, Icon::Type, "Type tool (T)"),
-            (Tool::Sticky, Icon::Sticky, "Note tool (N)"),
-            (Tool::Swatch, Icon::Swatch, "Swatch tool (C)"),
-            (Tool::Section, Icon::Section, "Frame tool (S)"),
+        // the tools as in the toolbar of an Adobe program, a divider before each inner list
+        const DRAW: [&[(Tool, &str)]; 4] = [
+            &[(Tool::Select, "t_select")],
+            &[(Tool::Brush, "t_brush"), (Tool::Highlighter, "t_highlighter"), (Tool::Eraser, "t_eraser")],
+            &[(Tool::Text, "t_text"), (Tool::Sticky, "t_sticky"), (Tool::Shape, "t_shape_group")],
+            &[(Tool::Pan, "t_pan"), (Tool::Zoom, "t_zoom")],
         ];
+        const COLLECT: [&[(Tool, &str)]; 4] = [
+            &[(Tool::Select, "t_select")],
+            &[(Tool::Section, "t_section"), (Tool::Swatch, "t_swatch")],
+            &[(Tool::Text, "t_text"), (Tool::Sticky, "t_sticky"), (Tool::Shape, "t_shape_group")],
+            &[(Tool::Pan, "t_pan"), (Tool::Zoom, "t_zoom")],
+        ];
+        if self.has_tools() && self.ink.rail != self.workspace {
+            self.ink.rail = self.workspace;
+            self.ink.switched = ctx.input(|i| i.time);
+        }
         const PAD: f32 = 5.0;
         const DIVIDER: f32 = 9.0;
         let sr = ctx.screen_rect();
-        let slots = tools.len() as f32 + 1.0;
-        let room = sr.height() - top_pad - 16.0;
-        let cell = ((room - PAD * 2.0 - DIVIDER) / slots).clamp(16.0, 36.0);
-        let size = vec2(RAIL_W - 6.0, cell * slots + DIVIDER + PAD * 2.0);
+        let room = sr.height() - top_pad - 16.0 - PAD * 2.0;
+        let mut parts: &[&[(Tool, &str)]] = if self.ink.rail == Workspace::Whiteboard { &DRAW } else { &COLLECT };
+        let cell_for = |parts: &[&[(Tool, &str)]]| {
+            let tools = parts.iter().map(|g| g.len()).sum::<usize>() as f32;
+            ((room - DIVIDER * (parts.len() as f32 - 1.0)) / tools).clamp(16.0, 36.0)
+        };
+        // Space and the wheel do the work of the last two
+        if cell_for(parts) < 24.0 {
+            parts = &parts[..parts.len() - 1];
+        }
+        let cell = cell_for(parts);
+        let mut tools: Vec<(Tool, &str, f32)> = Vec::new();
+        let mut at = 0.0;
+        for (n, part) in parts.iter().enumerate() {
+            at += if n > 0 { DIVIDER } else { 0.0 };
+            for (tool, id) in part.iter() {
+                tools.push((*tool, id, at));
+                at += cell;
+            }
+        }
+        let full = spring(ctx, Id::new("rail_height"), at + PAD * 2.0);
+        let since = (ctx.input(|i| i.time) - self.ink.switched) as f32;
+        let fresh = (since / motion::secs(T_HOVER).max(1e-4)).clamp(0.0, 1.0);
+        if fresh < 1.0 {
+            ctx.request_repaint();
+        }
+        let size = vec2(RAIL_W - 6.0, full);
         let y = sr.top() + top_pad + ((sr.height() - top_pad - size.y) * 0.5).max(4.0);
         let x = sr.left() + 6.0 - (RAIL_W + 14.0) * (1.0 - anim);
 
@@ -429,80 +472,94 @@ impl RefboardApp {
                 let p = ui.painter().clone();
                 paint_card(&p, rail, R_LG, th().chrome);
 
-                let slot = |i: usize| i as f32 * cell + if i >= 2 { DIVIDER } else { 0.0 };
                 let btn = |off: f32| {
                     let c = pos2(rail.center().x, rail.top() + PAD + cell * 0.5 + off);
                     Rect::from_center_size(c, vec2(size.x - PAD * 2.0, cell - 2.0))
                 };
                 let ico = (cell * 0.46).clamp(10.0, 16.0);
-                let div_y = rail.top() + PAD + cell * 2.0 + DIVIDER * 0.5;
-                p.line_segment(
-                    [pos2(rail.center().x - 9.0, div_y), pos2(rail.center().x + 9.0, div_y)],
-                    Stroke::new(1.0_f32, th().ink(26)),
-                );
+                for w in tools.windows(2).filter(|w| w[1].2 - w[0].2 > cell + 1.0) {
+                    let y = rail.top() + PAD + w[1].2 - DIVIDER * 0.5;
+                    p.line_segment([pos2(rail.center().x - 9.0, y), pos2(rail.center().x + 9.0, y)], Stroke::new(1.0_f32, th().ink(26)));
+                }
 
-                let space = ctx.input(|i| i.key_down(Key::Space)) && self.editing_id.is_none();
-                let shown = if space { Tool::Pan } else { self.tool };
-                let current = tools.iter().position(|t| t.0 == shown).unwrap_or(tools.len());
-                let pos = spring(ctx, Id::new("rail_slide"), slot(current) / cell) * cell;
-                paint_highlight(&p, btn(pos.clamp(0.0, slot(tools.len()))), R_SM + 1.5);
+                let (space, m) = ctx.input(|i| (i.key_down(Key::Space), i.modifiers));
+                let held = if m.ctrl || m.command { Tool::Zoom } else { Tool::Pan };
+                let shape = SHAPES.iter().any(|s| s.0 == self.tool);
+                let shown = if space && self.editing_id.is_none() && tools.iter().any(|t| t.0 == held) {
+                    held
+                } else if shape {
+                    Tool::Shape
+                } else {
+                    self.tool
+                };
+                let current = tools.iter().position(|t| t.0 == shown);
+                if let Some(c) = current {
+                    let pos = spring(ctx, Id::new("rail_slide"), tools[c].2 / cell) * cell;
+                    paint_highlight(&p, btn(pos.clamp(0.0, at - cell)), R_SM + 1.5);
+                }
 
-                let paint = |r: Rect, icon: Icon, resp: &egui::Response, active: bool| {
+                for (i, (tool, id, off)) in tools.iter().enumerate() {
+                    let r = btn(*off);
+                    let group = *tool == Tool::Shape;
+                    let (tool, name) = if group {
+                        SHAPES.into_iter().find(|s| s.0 == self.shape_group_tool).unwrap_or(SHAPES[0])
+                    } else {
+                        (*tool, *id)
+                    };
+                    let icon = action(name).icon.unwrap_or(Icon::Pointer);
+                    let resp = ui.interact(r, Id::new(("tool", *id)), Sense::click());
                     let ht = ease(ctx, resp.id.with("hov"), resp.hovered(), T_HOVER);
-                    let at = ease(ctx, resp.id.with("act"), active, T_STATE);
-                    let pt = ctx.animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on(), motion::secs(0.07));
+                    let at = ease(ctx, resp.id.with("act"), current == Some(i), T_STATE);
+                    let pt = press(ctx, resp.id, resp.is_pointer_button_down_on());
                     p.rect_filled(r.shrink(pt), R_SM + 1.5, th().ink((ht * (1.0 - at) * 20.0) as u8));
                     let col = lerp_color(lerp_color(th().ink(190), th().text, ht), th().accent_bright, at);
-                    let s = ico * (1.0 + 0.10 * ht - 0.14 * pt);
-                    icons::draw(&p, Rect::from_center_size(r.center(), Vec2::splat(s)), icon, col);
-                    ht.max(at)
-                };
-                for (i, (tool, icon, tip)) in tools.iter().enumerate() {
-                    let r = btn(slot(i));
-                    let resp = ui.interact(r, Id::new(("tool", *tip)), Sense::click());
-                    paint(r, *icon, &resp, i == current);
-                    if resp.on_hover_text(*tip).clicked() {
-                        self.tool = *tool;
+                    icons::draw(&p, Rect::from_center_size(r.center(), Vec2::splat(ico * (1.0 + 0.10 * ht - 0.14 * pt))), icon, col.gamma_multiply(fresh));
+                    if group {
+                        let k = r.right_bottom() - vec2(4.0, 4.0);
+                        let col = lerp_color(th().text_muted, th().text, ht.max(at));
+                        p.add(egui::Shape::convex_polygon(vec![k - vec2(4.0, 0.0), k, k - vec2(0.0, 4.0)], col, Stroke::NONE));
                     }
-                }
-
-                let (icon, tip) = match self.shape_group_tool {
-                    Tool::Separator => (Icon::Minus, "Line tool (U). Right-click for shape and arrow"),
-                    Tool::Arrow => (Icon::Arrow, "Arrow tool (U). Right-click for line and shape"),
-                    _ => (Icon::Square, "Shape tool (U). Right-click for line and arrow"),
-                };
-                let r = btn(slot(tools.len()));
-                let resp = ui.interact(r, Id::new("tool_shape_group"), Sense::click());
-                let lit = paint(r, icon, &resp, current == tools.len());
-                let k = r.right_bottom() - vec2(4.0, 4.0);
-                p.add(egui::Shape::convex_polygon(
-                    vec![k - vec2(4.0, 0.0), k, k - vec2(0.0, 4.0)],
-                    lerp_color(th().text_muted, th().text, lit),
-                    Stroke::NONE,
-                ));
-                let resp = resp.on_hover_text(tip);
-                if resp.clicked() {
-                    self.tool = self.shape_group_tool;
-                }
-                if resp.secondary_clicked() {
-                    self.popup_opened_at = Instant::now();
-                    self.popup = Some(Popup::ShapeToolMenu { pos: pos2(rail.right() + 6.0, r.top()) });
+                    let text = match *id {
+                        "t_shape_group" => format!("{} (U). Right-click for more shapes", action(name).name),
+                        "t_pan" => format!("{}. Double-click fits the board on screen", tip(id, "")),
+                        "t_zoom" => format!("{}. Double-click for 100%", tip(id, "")),
+                        "t_eraser" => format!("{}. Removes whole brush strokes", tip(id, "")),
+                        _ => tip(id, ""),
+                    };
+                    let resp = resp.on_hover_text(text);
+                    if resp.clicked() {
+                        self.use_tool(tool);
+                    }
+                    if resp.double_clicked() {
+                        match tool {
+                            Tool::Pan => self.fit_on_screen(),
+                            Tool::Zoom => self.reset_zoom(),
+                            _ => {}
+                        }
+                    }
+                    if group && resp.secondary_clicked() {
+                        self.popup_opened_at = Instant::now();
+                        self.popup = Some(Popup::ShapeToolMenu { pos: pos2(rail.right() + 6.0, r.top()) });
+                    }
                 }
             });
     }
 
     fn rail_inset(&self, ctx: &egui::Context) -> f32 {
-        RAIL_W * ease(ctx, Id::new("rail_inset"), self.workspace == Workspace::Moodboard, T_STATE)
+        RAIL_W * ease(ctx, Id::new("rail_inset"), self.has_tools() && !self.panels_hidden, T_STATE)
     }
 
     pub(super) fn draw_context_bar(&mut self, ctx: &egui::Context, top_pad: f32) {
         // no room for both, the panel has the same buttons anyway
         let squeezed = self.inspector_open && self.canvas_rect.width() < 260.0;
-        let show = !self.selected.is_empty() && !squeezed && self.click_through.is_none() && self.modal.is_none() && self.lightbox.is_none() && !self.tool_mode_active();
+        let show = !self.selected.is_empty() && !self.panels_hidden && !squeezed && self.click_through.is_none() && self.modal.is_none() && self.lightbox.is_none() && !self.tool_mode_active();
         let alpha = ease(ctx, Id::new("ctx_bar_anim"), show, T_STATE);
+        let inks = self.draw_ink_bar(ctx, top_pad);
         if !show || alpha <= 0.01 {
-            self.context_bar_rect = Rect::NOTHING;
-            self.fx.track(ctx, overlays::Slot::Bar, None);
+            if inks.is_none() {
+                self.context_bar_rect = Rect::NOTHING;
+            }
+            self.fx.track(ctx, overlays::Slot::Bar, inks);
             return;
         }
         let n = self.selected.len();
@@ -561,7 +618,7 @@ impl RefboardApp {
                 ui.set_opacity(alpha);
                 egui::Frame::NONE
                     .fill(th().elevated)
-                    .stroke(Stroke::new(1.0_f32, th().ink(28)))
+                    .stroke(rim())
                     .corner_radius(CornerRadius::same(R_MD as u8))
                     .inner_margin(egui::Margin::symmetric(6, 4))
                     .shadow(shadow_lg())
@@ -626,7 +683,7 @@ impl RefboardApp {
                                         26.0,
                                         is_cover,
                                         false,
-                                        if is_cover { "Show the whole image" } else { "Fill the frame" },
+                                        if is_cover { "Show the whole image" } else { "Fill the box" },
                                     )
                                     .clicked()
                                     {
@@ -641,7 +698,7 @@ impl RefboardApp {
                                             self.request_extract_palette(aid);
                                         }
                                     }
-                                    if ui_icon_btn(ui, Icon::Shuffle, 14.0, 26.0, false, false, "Try other colours from this image").clicked() {
+                                    if ui_icon_btn(ui, Icon::Shuffle, 14.0, 26.0, false, false, "Try other colors from this image").clicked() {
                                         if let Some(ref aid) = it.asset_id {
                                             self.request_shuffle_palette(aid, None);
                                         }
@@ -653,7 +710,7 @@ impl RefboardApp {
                                     }
                                 } else if it.r#type == "palette" {
                                     if let Some(ref aid) = it.asset_id {
-                                        if ui_icon_btn(ui, Icon::Shuffle, 14.0, 26.0, false, false, "Try other colours from this image").clicked() {
+                                        if ui_icon_btn(ui, Icon::Shuffle, 14.0, 26.0, false, false, "Try other colors from this image").clicked() {
                                             self.request_shuffle_palette(aid, Some(it.id.clone()));
                                         }
                                         ctx_sep(ui);
@@ -664,6 +721,9 @@ impl RefboardApp {
                                 } else if it.r#type == "sticky" {
                                     self.sticky_color_buttons(ui, it);
                                     self.text_style_buttons(ui, it);
+                                    ctx_sep(ui);
+                                } else if ink::is_stroke(it) {
+                                    self.stroke_color_button(ui, it);
                                     ctx_sep(ui);
                                 } else if it.r#type == "swatch" {
                                     if let Some(ref hx) = it.hex {
@@ -785,7 +845,7 @@ impl RefboardApp {
                         resp.on_hover_text(tip).clicked()
                     };
                     let mid = self.canvas_rect.center();
-                    if button(slot(28.0), "z_out", Icon::Minus, "Zoom out (-)") {
+                    if button(slot(28.0), "z_out", Icon::Minus, &tip("zoom_out", "")) {
                         self.zoom_at(mid, 1.0 / 1.2);
                     }
                     let r = slot(46.0);
@@ -794,10 +854,10 @@ impl RefboardApp {
                     p.rect_filled(r, R_SM, th().ink((ht * 20.0) as u8));
                     let pct = format!("{}%", (self.vp.zoom * 100.0).round() as i32);
                     p.text(r.center(), Align2::CENTER_CENTER, pct, FontId::monospace(11.0), th().text);
-                    if resp.on_hover_text("Zoom to 100% (0)").clicked() {
+                    if resp.on_hover_text(tip("zoom_100", "Zoom to 100%")).clicked() {
                         self.reset_zoom();
                     }
-                    if button(slot(28.0), "z_in", Icon::Plus, "Zoom in (+)") {
+                    if button(slot(28.0), "z_in", Icon::Plus, &tip("zoom_in", "")) {
                         self.zoom_at(mid, 1.2);
                     }
                     let r = slot(5.0);
@@ -805,10 +865,10 @@ impl RefboardApp {
                         [pos2(r.center().x, r.center().y - 7.0), pos2(r.center().x, r.center().y + 7.0)],
                         Stroke::new(1.0_f32, th().ink(30)),
                     );
-                    if button(slot(28.0), "z_fit", Icon::Fit, "Fit board to window (F)") {
+                    if button(slot(28.0), "z_fit", Icon::Fit, &tip("fit_all", "")) {
                         self.fit_on_screen();
                     }
-                    if button(slot(28.0), "z_sel", Icon::Target, "Zoom to selection (Shift+F)") {
+                    if button(slot(28.0), "z_sel", Icon::Target, &tip("fit_sel", "")) {
                         self.fit_selection();
                     }
                 });
@@ -865,7 +925,7 @@ impl RefboardApp {
                 let cancel = Rect::from_center_size(pos2(cr.right() - 23.0, track.center().y), vec2(22.0, 22.0));
                 let resp = ui.interact(cancel, Id::new("imp_cancel"), Sense::click());
                 draw_icon_btn(ctx, &p, resp.id, cancel, Icon::X, 12.0, false, resp.hovered(), false);
-                if resp.on_hover_text("Cancel import").clicked() {
+                if resp.on_hover_text("Stop").clicked() {
                     self.cancel_imports();
                 }
             });

@@ -30,16 +30,15 @@ pub struct AppState {
     pub active_board_id: String,
     #[serde(default)]
     pub settings: Settings,
-    #[serde(default)]
-    pub collections: Vec<Collection>,
-    #[serde(default)]
-    pub palettes: Vec<SavedPalette>,
+    /// Lists from older versions. Nothing shows them, they only stay in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palettes: Vec<serde_json::Value>,
     #[serde(default)]
     pub assets: Vec<Asset>,
     #[serde(default)]
     pub boards: Vec<Board>,
-    #[serde(default, rename = "_v12Clean")]
-    pub v12_clean: bool,
 }
 
 fn default_version() -> u32 {
@@ -53,8 +52,6 @@ pub struct Settings {
     pub grid_mode: String,
     #[serde(default = "default_true")]
     pub snap_enabled: bool,
-    #[serde(default = "default_true")]
-    pub show_captions: bool,
     #[serde(default = "default_true")]
     pub auto_save: bool,
     #[serde(default = "default_one")]
@@ -94,7 +91,6 @@ impl Default for Settings {
         Self {
             grid_mode: default_grid(),
             snap_enabled: true,
-            show_captions: true,
             auto_save: true,
             canvas_opacity: 1.0,
             pin_topbar: false,
@@ -144,28 +140,6 @@ fn default_key_eyedropper() -> String {
 }
 fn default_theme() -> String {
     "studio".into()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Collection {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub created_at: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedPalette {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub colors: Vec<String>,
-    #[serde(default)]
-    pub source_asset_id: Option<String>,
-    #[serde(default)]
-    pub created_at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -365,6 +339,11 @@ pub struct BoardItem {
     pub y2: Option<f32>,
     #[serde(default)]
     pub thickness: Option<f32>,
+    /// The path of a stroke, as parts of its width and height.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
     #[serde(default)]
     pub start_item_id: Option<String>,
     #[serde(default)]
@@ -439,6 +418,8 @@ impl BoardItem {
             x2: None,
             y2: None,
             thickness: None,
+            points: Vec::new(),
+            opacity: None,
             start_item_id: None,
             start_side: None,
             end_item_id: None,
@@ -483,6 +464,7 @@ impl UndoSnapshot {
 pub enum Workspace {
     Reference,
     Moodboard,
+    Whiteboard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,7 +478,12 @@ pub enum Tool {
     Section,
     Separator,
     Shape,
+    Ellipse,
     Arrow,
+    Zoom,
+    Brush,
+    Highlighter,
+    Eraser,
 }
 
 pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
@@ -652,18 +639,7 @@ pub fn default_state() -> AppState {
         version: 1,
         active_board_id: ref_id.clone(),
         settings: Settings::default(),
-        collections: vec![
-            Collection {
-                id: "col_inspiration".into(),
-                name: "General Inspiration".into(),
-                created_at: t,
-            },
-            Collection {
-                id: "col_type".into(),
-                name: "Typography & Print".into(),
-                created_at: t,
-            },
-        ],
+        collections: vec![],
         palettes: vec![],
         assets: vec![],
         boards: vec![
@@ -692,7 +668,6 @@ pub fn default_state() -> AppState {
                 items: vec![sec, hdg, txt, sep, st, sw1, sw2, sw3],
             },
         ],
-        v12_clean: true,
     }
 }
 

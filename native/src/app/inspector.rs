@@ -37,7 +37,7 @@ impl RefboardApp {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(title).size(14.0).strong().color(th().text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui_icon_btn(ui, Icon::X, 12.0, 22.0, false, false, "Hide (I)").clicked() {
+                            if ui_icon_btn(ui, Icon::X, 12.0, 22.0, false, false, &tip("insp", "Hide")).clicked() {
                                 self.inspector_open = false;
                             }
                         });
@@ -103,11 +103,11 @@ impl RefboardApp {
         field_label(ui, "Value check");
         ui.add_space(3.0);
         let gray_cur = if self.active_board().grayscale { "on" } else { "off" };
-        if segmented_control(ui, Id::new("seg_gray"), &[("off", "Colour"), ("on", "Grayscale")], gray_cur).is_some() {
+        if segmented_control(ui, Id::new("seg_gray"), &[("off", "Color"), ("on", "Grayscale")], gray_cur).is_some() {
             self.toggle_board_gray();
         }
         ui.add_space(8.0);
-        field_label(ui, "Arrange");
+        field_label(ui, "Layout");
         ui.add_space(3.0);
         self.arrange_buttons(ui);
         self.respace_slider(ui);
@@ -120,10 +120,10 @@ impl RefboardApp {
             ui.spacing_mut().item_spacing.x = 6.0;
             let can_u = !self.undo_stack.is_empty();
             let can_r = !self.redo_stack.is_empty();
-            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text(on_mac("Ctrl+Z", "Cmd+Z")).clicked() {
+            if ui_pill_btn(ui, "Undo", hw, false, can_u).on_hover_text(tip("undo", "")).clicked() {
                 self.undo();
             }
-            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text(on_mac("Ctrl+Y", "Cmd+Y")).clicked() {
+            if ui_pill_btn(ui, "Redo", hw, false, can_r).on_hover_text(tip("redo", "")).clicked() {
                 self.redo();
             }
         });
@@ -144,7 +144,7 @@ impl RefboardApp {
     }
 
     pub(super) fn draw_multi_inspector(&mut self, ui: &mut egui::Ui) {
-        field_label(ui, "Arrange");
+        field_label(ui, "Layout");
         self.arrange_buttons(ui);
         self.respace_slider(ui);
         ui.add_space(6.0);
@@ -173,15 +173,15 @@ impl RefboardApp {
             }
         });
         ui.add_space(6.0);
-        field_label(ui, if self.selected.len() >= 3 { "Space evenly" } else { "Space evenly (three or more)" });
+        field_label(ui, if self.selected.len() >= 3 { "Distribute spacing" } else { "Distribute spacing (three or more)" });
         let can = self.selected.len() >= 3;
         let hw = (ui.available_width() - 6.0) * 0.5;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if ui_pill_btn(ui, "Across", hw, false, can).clicked() {
+            if ui_pill_btn(ui, "Horizontal", hw, false, can).clicked() {
                 self.distribute_selected(true);
             }
-            if ui_pill_btn(ui, "Down", hw, false, can).clicked() {
+            if ui_pill_btn(ui, "Vertical", hw, false, can).clicked() {
                 self.distribute_selected(false);
             }
         });
@@ -216,7 +216,7 @@ impl RefboardApp {
             ui.label(egui::RichText::new("Locked. Unlock it to make changes.").size(11.0).color(th().text_sec));
             ui.add_space(6.0);
             if let Some(hx) = item.hex.as_deref().filter(|_| item.r#type == "swatch") {
-                if ui_pill_btn(ui, "Copy code", ui.available_width(), false, true).clicked() {
+                if ui_pill_btn(ui, "Copy hex", ui.available_width(), false, true).clicked() {
                     self.copy_text(hx, &format!("Copied {hx}"));
                 }
                 ui.add_space(6.0);
@@ -250,10 +250,10 @@ impl RefboardApp {
                             .color(th().text_muted),
                     );
                     ui.add_space(6.0);
-                    field_label(ui, "In its frame");
+                    field_label(ui, "Fitting");
                     ui.add_space(3.0);
                     let fit = item.fit.as_deref().unwrap_or("contain");
-                    if let Some(m) = segmented_control(ui, Id::new("seg_fit"), &[("contain", "Show all"), ("cover", "Fill")], if fit == "cover" { "cover" } else { "contain" }) {
+                    if let Some(m) = segmented_control(ui, Id::new("seg_fit"), &[("contain", "Fit"), ("cover", "Fill")], if fit == "cover" { "cover" } else { "contain" }) {
                         let mut c = item.clone();
                         c.fit = Some(m.into());
                         changed_item = Some(c);
@@ -328,7 +328,7 @@ impl RefboardApp {
                             extract_for = Some(aid.clone());
                         }
                         if ui_pill_btn(ui, "Shuffle", shuf_w, false, true)
-                            .on_hover_text("Try other colours from this image")
+                            .on_hover_text("Try other colors from this image")
                             .clicked()
                         {
                             shuffle_for = Some((aid.clone(), None));
@@ -352,7 +352,7 @@ impl RefboardApp {
                 ui.add_space(6.0);
             }
             if let Some(ref aid) = item.asset_id {
-                if ui_pill_btn(ui, "Try other colours", ui.available_width(), false, true).clicked() {
+                if ui_pill_btn(ui, "Try other colors", ui.available_width(), false, true).clicked() {
                     shuffle_for = Some((aid.clone(), Some(item.id.clone())));
                 }
             }
@@ -369,7 +369,7 @@ impl RefboardApp {
                 self.swatch_hex_id = item.id.clone();
                 self.swatch_hex_buf = item.hex.clone().unwrap_or_else(|| "#3892BA".into());
             }
-            field_label(ui, "Colour code");
+            field_label(ui, "Hex");
             if text_box(ui, &mut self.swatch_hex_buf, "#RRGGBB", false).changed() {
                 if let Some(norm) = normalize_hex(&self.swatch_hex_buf) {
                     let mut c = item.clone();
@@ -379,7 +379,7 @@ impl RefboardApp {
             }
             self.color_button(ui, picker::Of::Swatch(item.id.clone()), ui.available_width());
             ui.add_space(4.0);
-            if ui_pill_btn(ui, "Copy code", ui.available_width(), false, true).clicked() {
+            if ui_pill_btn(ui, "Copy hex", ui.available_width(), false, true).clicked() {
                 copy_hex = Some(item.hex.clone().unwrap_or_else(|| "#3892BA".into()));
             }
             inspector_sep(ui);
@@ -460,7 +460,7 @@ impl RefboardApp {
             });
             ui.add_space(4.0);
             let cur_align = item.align.as_deref().unwrap_or("left");
-            if let Some(m) = segmented_control(ui, Id::new("seg_talign"), &[("left", "Left"), ("center", "Centre"), ("right", "Right")], cur_align) {
+            if let Some(m) = segmented_control(ui, Id::new("seg_talign"), &[("left", "Left"), ("center", "Center"), ("right", "Right")], cur_align) {
                 let mut c = item.clone();
                 c.align = Some(m.into());
                 changed_item = Some(c);
@@ -473,7 +473,7 @@ impl RefboardApp {
                 auto_fit_text_item(&mut c, ui.painter());
                 changed_item = Some(c);
             }
-            field_label(ui, "Colour");
+            field_label(ui, "Color");
             self.color_button(ui, picker::Of::Text(item.id.clone()), ui.available_width());
             inspector_sep(ui);
         } else if item.r#type == "arrow" {
@@ -497,7 +497,7 @@ impl RefboardApp {
             }
             inspector_sep(ui);
         } else if item.r#type == "section" {
-            let mut title = item.title.clone().unwrap_or_else(|| "Section".into());
+            let mut title = item.title.clone().unwrap_or_else(|| "Frame".into());
             if text_box(ui, &mut title, "Title", false).changed() {
                 let mut c = item.clone();
                 c.title = Some(title);
@@ -513,9 +513,25 @@ impl RefboardApp {
             inspector_sep(ui);
         } else if item.r#type == "shape" {
             let is_circle = item.shape_kind.as_deref() == Some("circle");
-            if let Some(m) = segmented_control(ui, Id::new("seg_shape"), &[("rect", "Rectangle"), ("circle", "Circle")], if is_circle { "circle" } else { "rect" }) {
+            if let Some(m) = segmented_control(ui, Id::new("seg_shape"), &[("rect", "Rectangle"), ("circle", "Ellipse")], if is_circle { "circle" } else { "rect" }) {
                 let mut c = item.clone();
                 c.shape_kind = Some(m.into());
+                changed_item = Some(c);
+            }
+            inspector_sep(ui);
+        } else if ink::is_stroke(&item) {
+            field_label(ui, "Color");
+            self.color_button(ui, picker::Of::Text(item.id.clone()), ui.available_width());
+            ui.add_space(4.0);
+            let (mut width, mut seen) = (ink::width_of(&item), item.opacity.unwrap_or(1.0) * 100.0);
+            if ui.add(egui::Slider::new(&mut width, 0.2..=200.0).logarithmic(true).text("Size")).changed() {
+                let mut c = item.clone();
+                c.thickness = Some(width);
+                changed_item = Some(c);
+            }
+            if ui.add(egui::Slider::new(&mut seen, 10.0..=100.0).integer().suffix("%").text("Opacity")).changed() {
+                let mut c = item.clone();
+                c.opacity = (seen < 100.0).then_some(seen / 100.0);
                 changed_item = Some(c);
             }
             inspector_sep(ui);
@@ -535,7 +551,7 @@ impl RefboardApp {
         }
 
         ui.add_space(4.0);
-        section_title(ui, "Position and size");
+        section_title(ui, "Transform");
         ui.add_space(3.0);
         let (mut gx, mut gy, mut gw, mut gh, mut gr) = (item.x, item.y, item.w, item.h, item.rotation);
         let mut geo_changed = false;
@@ -547,15 +563,15 @@ impl RefboardApp {
             w.inactive.bg_stroke = Stroke::NONE;
             let any = f32::MIN..=f32::MAX;
             ui.horizontal(|ui| {
-                geo_changed |= num_box(ui, "X", &mut gx, any.clone(), "", bw);
-                geo_changed |= num_box(ui, "Y", &mut gy, any, "", bw);
+                geo_changed |= num_box(ui, "X", &mut gx, any.clone(), "", bw).changed();
+                geo_changed |= num_box(ui, "Y", &mut gy, any, "", bw).changed();
             });
             ui.horizontal(|ui| {
-                geo_changed |= num_box(ui, "W", &mut gw, 20.0..=10000.0, "", bw);
-                geo_changed |= num_box(ui, "H", &mut gh, 12.0..=10000.0, "", bw);
+                geo_changed |= num_box(ui, "W", &mut gw, 20.0..=10000.0, "", bw).changed();
+                geo_changed |= num_box(ui, "H", &mut gh, 12.0..=10000.0, "", bw).changed();
             });
             if item.r#type != "section" {
-                geo_changed |= num_box(ui, "Turn", &mut gr, -180.0..=180.0, "°", bw);
+                geo_changed |= num_box(ui, "Rotate", &mut gr, -180.0..=180.0, "°", bw).changed();
             }
         });
         if geo_changed {
@@ -629,13 +645,14 @@ fn kind_name(kind: &str) -> &'static str {
         "image" => "Image",
         "palette" => "Palette",
         "swatch" => "Swatch",
-        "sticky" => "Sticky note",
+        "sticky" => "Note",
         "heading" => "Heading",
         "text" => "Text",
         "arrow" => "Arrow",
         "separator" => "Line",
-        "section" => "Section",
+        "section" => "Frame",
         "shape" => "Shape",
+        "stroke" => "Brush stroke",
         "link" => "Link",
         _ => "Item",
     }
@@ -652,15 +669,14 @@ fn text_box(ui: &mut egui::Ui, value: &mut String, hint: &str, lines: bool) -> e
     )
 }
 
-fn num_box(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, w: f32) -> bool {
+pub(super) fn num_box(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, w: f32) -> egui::Response {
     let (r, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     ui.painter().rect_filled(r, R_SM - 1.0, th().well);
     ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(11.0), th().text_sec);
     let x = r.left() + 14.0 + 7.0 * label.chars().count().max(1) as f32;
     let field = Rect::from_min_max(pos2(x, r.top() + 2.0), r.max - vec2(2.0, 2.0));
     ui.put(field, egui::DragValue::new(v).range(range).clamp_existing_to_range(false).speed(1.0).suffix(suffix).max_decimals(0))
-        .on_hover_text("Drag to change, or click to type")
-        .changed()
+        .on_hover_text(if label == "Size" { "Brush size ([ and ])" } else { "Drag to change, or click to type" })
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {

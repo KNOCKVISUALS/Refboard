@@ -1,6 +1,6 @@
 [package]
 name = "refboard-native"
-version = "3.7.0"
+version = "3.8.0"
 description = "Refboard — pure native Rust GPU reference & moodboard app (zero WebView2)"
 edition = "2021"
 build = "build.rs"

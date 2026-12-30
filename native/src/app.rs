@@ -1,9 +1,10 @@
 use crate::icons::{self, Icon};
 use crate::model::{
     bg_color, color_to_hex, is_light_bg, normalize_angle, normalize_hex, now_ms, parse_hex, uid,
-    AppState, Asset, Board, BoardItem, SavedPalette, Tool, UndoSnapshot, Viewport, Workspace,
+    AppState, Asset, Board, BoardItem, Tool, UndoSnapshot, Viewport, Workspace,
     BOARD_PRESETS, MAX_HISTORY, PS_BACKGROUNDS, STICKY_TONES,
 };
+use crate::pins::ADDRESS;
 use crate::storage::{self, BgWorker, WorkerCmd, WorkerMsg};
 use crate::tray::{self, Tray, TrayEvent};
 use crate::win32::{self, on_mac};
@@ -31,6 +32,7 @@ mod extras;
 mod flow;
 mod global_keys;
 mod groups;
+mod ink;
 mod inspector;
 mod lined;
 mod launch;
@@ -173,6 +175,20 @@ enum Interaction {
         from: Pos2,
         moved: bool,
     },
+    Ink {
+        tool: Tool,
+        pts: Vec<Pos2>,
+        cur: Pos2,
+    },
+    Erase {
+        gone: HashSet<String>,
+        last: Pos2,
+    },
+    Zoom {
+        at: Pos2,
+        last: f32,
+        moved: bool,
+    },
 }
 
 enum Modal {
@@ -251,6 +267,11 @@ pub struct RefboardApp {
     sticky_tone: usize,
     inspector_open: bool,
     always_on_top: bool,
+    panels_hidden: bool,
+    panels_told: bool,
+    full_screen: bool,
+    /// The window size before full screen, to keep the middle of the board in the middle.
+    was_size: Option<Vec2>,
     maximized: bool,
 
     vp: Viewport,
@@ -268,6 +289,7 @@ pub struct RefboardApp {
     import_card_rect: Rect,
 
     interaction: Option<Interaction>,
+    ink: ink::Ink,
     snap_guides: Vec<(bool, f32)>,
     glide: Option<arranging::Glide>,
     last_layout: Option<crate::arrange::Layout>,
@@ -331,6 +353,8 @@ impl RefboardApp {
         let (state, found) = storage::load_state();
         crate::theme::set(*crate::theme::by_id(&state.settings.theme));
         cc.egui_ctx.set_visuals(th().visuals());
+        // Ctrl with plus, minus and 0 belongs to the board
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::fonts::install(&cc.egui_ctx);
         let vp = state
             .boards
@@ -380,6 +404,10 @@ impl RefboardApp {
             sticky_tone: 0,
             inspector_open: false,
             always_on_top: false,
+            panels_hidden: false,
+            panels_told: false,
+            full_screen: false,
+            was_size: None,
             maximized: false,
             vp,
             vp_target: None,
@@ -395,6 +423,7 @@ impl RefboardApp {
             fps_hud_rect: Rect::NOTHING,
             import_card_rect: Rect::NOTHING,
             interaction: None,
+            ink: ink::Ink::default(),
             snap_guides: Vec::new(),
             glide: None,
             last_layout: None,
@@ -755,6 +784,13 @@ impl RefboardApp {
         self.vp_target_speed = if soft { 13.0 } else { 20.0 };
     }
 
+    // the Zoom tool follows the hand, so nothing eases
+    fn scrub_zoom(&mut self, at: Pos2, factor: f32) {
+        self.vp_target = None;
+        self.zoom_at(at, factor);
+        self.vp = self.vp_target.take().unwrap_or_default();
+    }
+
     fn step_camera_animation(&mut self, ctx: &egui::Context) {
         let Some(tgt) = self.vp_target.clone() else { return };
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
@@ -815,7 +851,7 @@ impl RefboardApp {
     fn open_canvas(&self) -> Rect {
         let r = self.canvas_rect;
         let top = if self.topbar_visible { TOPBAR_H } else { 0.0 };
-        let left = if self.workspace == Workspace::Moodboard { RAIL_W } else { 0.0 };
+        let left = if self.has_tools() && !self.panels_hidden { RAIL_W } else { 0.0 };
         Rect::from_min_max(pos2(r.left() + left, r.top() + top), r.max)
     }
 
@@ -945,21 +981,9 @@ impl RefboardApp {
                     target_palette_id,
                     colors,
                 } => {
-                    let asset_name = if let Some(a) =
-                        self.state.assets.iter_mut().find(|a| a.id == asset_id)
-                    {
+                    if let Some(a) = self.state.assets.iter_mut().find(|a| a.id == asset_id) {
                         a.palette = colors.clone();
-                        a.name.clone()
-                    } else {
-                        "Palette".into()
-                    };
-                    self.state.palettes.push(SavedPalette {
-                        id: uid("pal"),
-                        name: format!("{asset_name} Palette"),
-                        colors: colors.clone(),
-                        source_asset_id: Some(asset_id.clone()),
-                        created_at: now_ms(),
-                    });
+                    }
                     if let Some(ref pid) = target_palette_id {
                         if let Some(slot) = self.active_board_mut().items.iter_mut().find(|i| &i.id == pid && i.r#type == "palette") {
                             slot.colors = Some(colors);
@@ -973,7 +997,7 @@ impl RefboardApp {
                         if target_palette_id.is_some() {
                             "Refreshed image swatches"
                         } else {
-                            "Added colour swatches to image"
+                            "Added color swatches to image"
                         },
                         false,
                     );
@@ -1058,7 +1082,7 @@ impl RefboardApp {
                         }
                     }
                     if cancelled {
-                        self.show_toast(format!("Import stopped, {added} added"), false);
+                        self.show_toast(format!("Stopped, {added} added"), false);
                     } else if skipped > 0 && added == 0 {
                         self.show_toast(format!("Nothing was added: {last_err}"), true);
                     } else if skipped > 0 {
@@ -1120,7 +1144,7 @@ impl RefboardApp {
         self.imports.retain(|_, j| j.total > 1);
         self.import_hide_at = Some(Instant::now());
         if self.imports.is_empty() {
-            self.show_toast("Import stopped", false);
+            self.show_toast("Stopped", false);
         }
     }
 
@@ -1185,7 +1209,7 @@ impl RefboardApp {
             } else if !trimmed.is_empty() {
                 let text = trimmed.chars().take(600).collect();
                 self.add_note_with_text(text, anchor);
-                self.show_toast("Pasted text as sticky note", false);
+                self.show_toast("Pasted as a note", false);
             }
         } else {
             self.show_toast("Nothing to paste. Copy an image, a link or some text first.", true);
@@ -1199,8 +1223,13 @@ impl RefboardApp {
     }
 
     fn start_import_url(&mut self, url: String, note: String, anchor: (f32, f32)) {
+        self.start_import_urls(vec![url], None, note, anchor);
+    }
+
+    // the first address that works counts, and the spare picture if none does
+    fn start_import_urls(&mut self, urls: Vec<String>, spare: Option<Vec<u8>>, note: String, anchor: (f32, f32)) {
         let (batch_id, cancel) = self.begin_import(1);
-        let _ = self.worker.tx.send(WorkerCmd::ImportUrl { url, note, anchor, batch_id, cancel });
+        let _ = self.worker.tx.send(WorkerCmd::ImportUrl { urls, spare, note, anchor, batch_id, cancel });
     }
 
     fn delete_selected(&mut self) -> usize {
@@ -1208,7 +1237,7 @@ impl RefboardApp {
             return 0;
         }
         self.push_undo();
-        let sel = self.selected.clone();
+        let sel = self.with_ink(&self.selected, false);
         self.show_removal(&sel);
         let b = self.active_board_mut();
         let before = b.items.len();
@@ -1240,6 +1269,28 @@ impl RefboardApp {
             }
         }
         self.schedule_save();
+    }
+
+    fn unlock_all(&mut self) {
+        let n = self.active_board().items.iter().filter(|i| i.locked).count();
+        if n == 0 {
+            return;
+        }
+        self.push_undo();
+        for it in &mut self.active_board_mut().items {
+            it.locked = false;
+        }
+        self.schedule_save();
+        self.show_toast(format!("Unlocked {}", count(n, "item")), false);
+    }
+
+    fn toggle_full_screen(&mut self, ctx: &egui::Context) {
+        self.full_screen = !self.full_screen;
+        self.was_size = Some(ctx.screen_rect().size());
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.full_screen));
+        if self.full_screen {
+            self.show_toast("Full screen. Press F to leave.", false);
+        }
     }
 
     fn rotate_selected(&mut self, delta: f32) {
@@ -1282,28 +1333,22 @@ impl RefboardApp {
             return;
         }
         self.push_undo();
-        let sel = self.selected.clone();
+        let sel = self.with_ink(&self.selected, true);
         let b = self.active_board_mut();
-        let (min_z, max_z) = b
-            .items
-            .iter()
-            .fold((i32::MAX, i32::MIN), |(mn, mx), i| (mn.min(i.z), mx.max(i.z)));
-        for it in &mut b.items {
-            if sel.contains(&it.id) {
-                match mode {
-                    "front" => it.z = max_z + 1,
-                    "back" => it.z = min_z - 1,
-                    "forward" => it.z += 1,
-                    "backward" => it.z -= 1,
-                    _ => {}
-                }
-            }
-        }
         let mut idxs: Vec<usize> = (0..b.items.len()).collect();
         idxs.sort_by_key(|&i| b.items[i].z);
+        let picked = |i: usize| sel.contains(&b.items[i].id);
+        let n = idxs.len();
+        match mode {
+            "forward" => (1..n).rev().for_each(|k| if picked(idxs[k - 1]) && !picked(idxs[k]) { idxs.swap(k - 1, k) }),
+            "backward" => (1..n).for_each(|k| if picked(idxs[k]) && !picked(idxs[k - 1]) { idxs.swap(k - 1, k) }),
+            "front" => idxs.sort_by_key(|&i| picked(i)),
+            _ => idxs.sort_by_key(|&i| !picked(i)),
+        }
         for (rank, i) in idxs.into_iter().enumerate() {
             b.items[i].z = rank as i32;
         }
+        self.show_landing(&sel);
         self.schedule_save();
     }
 
@@ -1319,8 +1364,9 @@ impl RefboardApp {
                 it.group_id = Some(gid.clone());
             }
         }
+        self.show_landing(&sel);
         self.schedule_save();
-        self.show_toast("Grouped selected objects", false);
+        self.show_toast("Grouped", false);
     }
 
     fn ungroup_selected(&mut self) {
@@ -1463,7 +1509,7 @@ impl RefboardApp {
                 target_palette_id: None,
                 seed: 0,
             });
-            self.show_toast("Extracting colours…", false);
+            self.show_toast("Extracting colors…", false);
         }
     }
 
@@ -1488,7 +1534,7 @@ impl RefboardApp {
                 target_palette_id: resolved_target,
                 seed: self.palette_seed,
             });
-            self.show_toast("Shuffling colours from image…", false);
+            self.show_toast("Shuffling colors from image…", false);
         }
     }
 
@@ -1567,9 +1613,9 @@ impl RefboardApp {
         let target = secs[next_idx].clone();
         self.drop_focus = true;
         self.selected = vec![target.id.clone()];
-        let label = target.title.clone().unwrap_or_else(|| "Section".into());
+        let label = target.title.clone().unwrap_or_else(|| "Frame".into());
         self.fit_items(&[target]);
-        self.show_toast(format!("Section: {label} ({}/{})", next_idx + 1, secs.len()), false);
+        self.show_toast(format!("Frame: {label} ({} of {})", next_idx + 1, secs.len()), false);
     }
 
     fn move_selected_to_board(&mut self, target_id: &str) {
@@ -1644,9 +1690,9 @@ impl RefboardApp {
             return;
         }
         self.nudge_keys(ctx);
-        let mut actions = commands::pressed(ctx, self.workspace == Workspace::Moodboard);
+        let mut actions = commands::pressed(ctx, self.workspace);
         if pasted {
-            actions.insert(0, "paste");
+            actions.insert(0, if ctx.input(|i| i.modifiers.shift) { "paste_place" } else { "paste" });
         }
         ctx.input(|i| {
             for e in &i.events {
@@ -1666,7 +1712,19 @@ impl RefboardApp {
     fn run_actions(&mut self, ctx: &egui::Context, actions: impl IntoIterator<Item = &'static str>) {
         for act in actions {
             match act {
+                "esc" if matches!(self.interaction, Some(Interaction::Ink { .. } | Interaction::Erase { .. })) => self.interaction = None,
+                "ink_larger" => self.step_width(1),
+                "ink_smaller" => self.step_width(-1),
+                "ink_swap" => self.swap_ink(),
+                "ink_default" => self.default_ink(),
+                "deselect" => self.selected.clear(),
                 "esc" => {
+                    let idle = self.popup.is_none() && self.tool == Tool::Select && self.selected.is_empty();
+                    if idle && self.panels_hidden {
+                        self.panels_hidden = false;
+                    } else if idle && self.full_screen {
+                        self.toggle_full_screen(ctx);
+                    }
                     self.popup = None;
                     self.tool = Tool::Select;
                     self.editing_id = None;
@@ -1702,18 +1760,26 @@ impl RefboardApp {
                     let c = self.viewport_center_world();
                     self.paste_clipboard(c);
                 }
+                "paste_place" => self.paste_in_place(),
                 "del" => {
                     self.delete_with_undo();
                 }
-                "ws_ref" => {
-                    self.workspace = Workspace::Reference;
-                    self.tool = Tool::Select;
+                "ws_ref" => self.open_view(Workspace::Reference),
+                "ws_mood" => self.open_view(Workspace::Moodboard),
+                "ws_white" => self.open_view(Workspace::Whiteboard),
+                "insp" => {
+                    self.inspector_open = !self.inspector_open || self.panels_hidden;
+                    self.panels_hidden = false;
                 }
-                "ws_mood" => {
-                    self.workspace = Workspace::Moodboard;
-                    self.tool = Tool::Select;
+                "panels" => {
+                    self.panels_hidden = !self.panels_hidden;
+                    // Tab also moves the keyboard to the first button
+                    self.drop_focus = true;
+                    if self.panels_hidden && !std::mem::replace(&mut self.panels_told, true) {
+                        self.show_toast("Panels hidden. Press Tab to show them.", false);
+                    }
                 }
-                "insp" => self.inspector_open = !self.inspector_open,
+                "full_screen" => self.toggle_full_screen(ctx),
                 "fit_all" => self.fit_on_screen(),
                 "fit_sel" => self.fit_selection(),
                 "rot_cw" => self.rotate_selected(90.0),
@@ -1726,45 +1792,32 @@ impl RefboardApp {
                     let c = self.canvas_rect.center();
                     self.zoom_at(c, 1.0 / 1.2);
                 }
-                "t_select" => self.tool = Tool::Select,
-                "t_pan" => self.tool = Tool::Pan,
-                "t_text" => {
-                    self.workspace = Workspace::Moodboard;
-                    self.tool = Tool::Text;
-                }
-                "t_shape_group" => self.tool = self.shape_group_tool,
-                "sec_next" => match self.selected.as_slice() {
-                    [id] => {
-                        let note = self.active_board().items.iter().find(|i| &i.id == id && i.r#type == "sticky").cloned();
-                        match note {
-                            Some(n) => self.add_adjacent_note(ctx, &n, 1),
-                            None => self.jump_section(1),
-                        }
-                    }
-                    _ => self.jump_section(1),
-                },
+                "t_select" => self.use_tool(Tool::Select),
+                "t_pan" => self.use_tool(Tool::Pan),
+                "t_text" => self.use_tool(Tool::Text),
+                "t_zoom" => self.use_tool(Tool::Zoom),
+                "t_brush" => self.use_tool(Tool::Brush),
+                "t_highlighter" => self.use_tool(if self.tool == Tool::Highlighter { Tool::Brush } else { Tool::Highlighter }),
+                "t_eraser" => self.use_tool(Tool::Eraser),
+                "t_shape_group" => self.use_tool(self.shape_group_tool),
+                "sec_next" => self.jump_section(1),
                 "sec_prev" => self.jump_section(-1),
                 "t_shape_cycle" => {
-                    self.shape_group_tool = match self.shape_group_tool {
-                        Tool::Separator => Tool::Shape,
-                        Tool::Shape => Tool::Arrow,
-                        _ => Tool::Separator,
-                    };
-                    self.tool = self.shape_group_tool;
-                    let name = match self.shape_group_tool {
-                        Tool::Separator => "Line tool",
-                        Tool::Shape => "Shape tool",
-                        _ => "Arrow tool",
-                    };
-                    self.show_toast(name, false);
+                    let now = SHAPES.iter().position(|s| s.0 == self.shape_group_tool).unwrap_or(0);
+                    let (tool, id) = SHAPES[(now + 1) % SHAPES.len()];
+                    self.use_tool(tool);
+                    if self.panels_hidden {
+                        self.show_toast(action(id).name, false);
+                    }
                 }
-                "t_sticky" => {
-                    self.workspace = Workspace::Moodboard;
-                    self.tool = Tool::Sticky;
-                }
-                "t_swatch" => self.tool = Tool::Swatch,
-                "t_section" => self.tool = Tool::Section,
-                "t_heading" => self.tool = Tool::Heading,
+                "t_rect" => self.use_tool(Tool::Shape),
+                "t_ellipse" => self.use_tool(Tool::Ellipse),
+                "t_line" => self.use_tool(Tool::Separator),
+                "t_arrow" => self.use_tool(Tool::Arrow),
+                "t_sticky" => self.use_tool(Tool::Sticky),
+                "t_swatch" => self.use_tool(Tool::Swatch),
+                "t_section" => self.use_tool(Tool::Section),
+                "t_heading" => self.use_tool(Tool::Heading),
                 "palette" => self.modal = Some(Modal::Palette(Default::default())),
                 "shortcuts" => self.modal = Some(Modal::Shortcuts),
                 "settings" => self.modal = Some(Modal::Settings),
@@ -1781,6 +1834,7 @@ impl RefboardApp {
                 "quit" => self.quit(ctx),
                 "boards" => self.modal = Some(Modal::Boards { renaming: None }),
                 "new_board" => self.modal = Some(Modal::CreateBoard { name: String::new(), preset: 0, layout: None }),
+                "new_whiteboard" => self.new_whiteboard(),
                 "rename_board" => {
                     let b = self.active_board();
                     self.modal = Some(Modal::RenameBoard { board_id: b.id.clone(), name: b.name.clone() });
@@ -1801,8 +1855,8 @@ impl RefboardApp {
                 "group" => self.group_selected(),
                 "ungroup" => self.ungroup_selected(),
                 "lock" => self.toggle_lock_selected(),
-                "front" => self.reorder_selected("front"),
-                "back" => self.reorder_selected("back"),
+                "unlock_all" => self.unlock_all(),
+                "front" | "back" | "forward" | "backward" => self.reorder_selected(act),
                 "view_image" => {
                     if let [id] = self.selected.as_slice() {
                         self.open_focus_view(&id.clone());
@@ -1888,10 +1942,11 @@ impl RefboardApp {
         for f in dropped {
             if let Some(p) = f.path {
                 paths.push(p);
+            } else if f.mime == ADDRESS {
+                let urls = f.name.lines().filter_map(web_address).collect();
+                self.start_import_urls(urls, f.bytes.map(|b| b.to_vec()), String::new(), anchor);
             } else if let Some(bytes) = f.bytes {
                 self.start_import_bytes(f.name, bytes.to_vec(), anchor);
-            } else if let Some(url) = web_address(&f.name) {
-                self.start_import_url(url, String::new(), anchor);
             }
         }
         let (boards, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| refb::is_refb(p));
@@ -1900,7 +1955,7 @@ impl RefboardApp {
     }
 
     fn draw_window_resize_edges(&self, ctx: &egui::Context) -> bool {
-        if self.maximized || cfg!(target_os = "macos") {
+        if self.maximized || self.full_screen || cfg!(target_os = "macos") {
             return false;
         }
         let sr = ctx.screen_rect();
@@ -2041,6 +2096,9 @@ impl RefboardApp {
         if let Some(m) = ctx.input(|i| i.viewport().maximized) {
             self.maximized = m;
         }
+        if let Some(f) = ctx.input(|i| i.viewport().fullscreen) {
+            self.full_screen = f;
+        }
 
         self.tick_motion(ctx);
         self.tick_theme(ctx);
@@ -2054,22 +2112,31 @@ impl RefboardApp {
         self.update_fps_counter(ctx);
         self.update_topbar_visibility(ctx);
 
+        let size = ctx.screen_rect().size();
+        if let Some(was) = self.was_size.take_if(|was| *was != size) {
+            let d = (size - was) * 0.5;
+            for v in [Some(&mut self.vp), self.vp_target.as_mut()].into_iter().flatten() {
+                (v.x, v.y) = (v.x + d.x, v.y + d.y);
+            }
+        }
+        // panels come in calmly and leave fast
+        let pace = |on: bool| motion::secs(if on { T_STATE } else { 0.13 });
         let topbar_anim = ctx.animate_bool_with_time_and_easing(
             Id::new("topbar_anim"),
             self.topbar_visible,
-            motion::secs(0.17),
-            egui::emath::easing::cubic_in_out,
+            pace(self.topbar_visible),
+            egui::emath::easing::cubic_out,
         );
         let rail_anim = ctx.animate_bool_with_time_and_easing(
             Id::new("rail_anim"),
-            self.workspace == Workspace::Moodboard,
-            motion::secs(0.18),
+            self.has_tools() && !self.panels_hidden,
+            pace(!self.panels_hidden),
             egui::emath::easing::cubic_out,
         );
         let insp_anim = ctx.animate_bool_with_time_and_easing(
             Id::new("insp_anim"),
-            self.inspector_open,
-            motion::secs(0.18),
+            self.inspector_open && !self.panels_hidden,
+            pace(!self.panels_hidden),
             egui::emath::easing::cubic_out,
         );
         let top_pad = TOPBAR_H * topbar_anim;
@@ -2102,7 +2169,7 @@ impl RefboardApp {
         }
         self.tick_memory(ctx);
 
-        if !self.maximized {
+        if !self.maximized && !self.full_screen {
             let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("win_border")));
             p.rect_stroke(
                 ctx.screen_rect(),
@@ -2144,9 +2211,15 @@ fn world_to_local(r: Rect, rot_deg: f32, p: Pos2) -> Vec2 {
     vec2(dx * cs + dy * s, -dx * s + dy * cs)
 }
 
-fn hit_test_top_idx<'a>(items: &'a [BoardItem], sorted_idx: &[usize], world_pt: Pos2) -> Option<&'a BoardItem> {
+fn hit_test_top_idx<'a>(items: &'a [BoardItem], sorted_idx: &[usize], world_pt: Pos2, reach: f32) -> Option<&'a BoardItem> {
     for &idx in sorted_idx.iter().rev() {
         let it = &items[idx];
+        if ink::is_stroke(it) {
+            if ink::touches(it, world_pt, reach) {
+                return Some(it);
+            }
+            continue;
+        }
         let r = Rect::from_min_size(pos2(it.x, it.y), vec2(it.w, it.h));
         let local = world_to_local(r, it.rotation, world_pt);
         if local.x.abs() <= it.w * 0.5 && local.y.abs() <= it.h * 0.5 {
@@ -2232,6 +2305,10 @@ fn hit_rotate_zone(r: Rect, rot_deg: f32, screen_pt: Pos2) -> Option<f32> {
         _ => 0.0,
     })
 }
+
+/// The tools behind U, in the order of Shift+U.
+const SHAPES: [(Tool, &str); 4] =
+    [(Tool::Shape, "t_rect"), (Tool::Ellipse, "t_ellipse"), (Tool::Separator, "t_line"), (Tool::Arrow, "t_arrow")];
 
 fn constrain_line(start: Pos2, end: Pos2, shift: bool, zoom: f32) -> Pos2 {
     let dx = end.x - start.x;
@@ -2321,7 +2398,7 @@ fn nearest_connector_anchor(
 ) -> Option<(String, u8, Pos2)> {
     let mut best: Option<(f32, String, u8, Pos2)> = None;
     for it in items {
-        if it.r#type == "arrow" || it.r#type == "separator" || exclude_id == Some(it.id.as_str()) {
+        if matches!(it.r#type.as_str(), "arrow" | "separator" | "stroke") || exclude_id == Some(it.id.as_str()) {
             continue;
         }
         for side in 0..4u8 {

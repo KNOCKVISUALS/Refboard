@@ -171,7 +171,7 @@ impl RefboardApp {
         let fresh: Vec<&str> = taken.iter().filter(|k| !self.global_keys.taken.contains(k)).map(|k| self.global_key(*k)).collect();
         if !fresh.is_empty() && !matches!(self.modal, Some(Modal::Settings)) {
             let verb = if fresh.len() == 1 { "is" } else { "are" };
-            let msg = format!("{} {verb} used by another program. Choose other keys in Settings > Keys.", fresh.join(" and "));
+            let msg = format!("{} {verb} used by another program. Choose other keys in Settings > Shortcuts.", fresh.join(" and "));
             self.show_toast(msg, true);
         }
         if self.global_keys.recording.is_none() {
@@ -374,7 +374,7 @@ mod tests {
             (Key::C, Modifiers { ctrl: true, command: true, ..Default::default() }, "two of"),
             (Key::F12, BOTH, "F1 to F11"),
             (Key::F6, BOTH, "Paste"),
-            (Key::A, BOTH, "Always on top"),
+            (Key::A, BOTH, "Deselect"),
         ] {
             let mut r = recording(HotKey::Show);
             r.key(key, mods);

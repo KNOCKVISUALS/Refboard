@@ -84,7 +84,7 @@ impl RefboardApp {
             s.push(".png");
             s.into()
         };
-        self.show_toast("Saving picture…", false);
+        self.show_toast("Exporting…", false);
         self.picture_to = Some((path, 1));
         self.ctx.request_repaint();
     }
@@ -103,7 +103,7 @@ impl RefboardApp {
             Some(shot) => {
                 self.worker.picture(picture::Job::Board(Box::new(shot)), picture::To::File(path));
             }
-            None => self.show_toast("There is nothing on this board to save", true),
+            None => self.show_toast("There is nothing on this board to export", true),
         }
     }
 

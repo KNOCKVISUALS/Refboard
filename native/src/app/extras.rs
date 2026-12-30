@@ -520,7 +520,7 @@ impl RefboardApp {
             let wp = self.screen_to_world(pos);
             let items = &self.active_board().items;
             let images: Vec<usize> = sorted_idx.iter().copied().filter(|&i| items[i].r#type == "image").collect();
-            let it = hit_test_top_idx(items, &images, wp)?;
+            let it = hit_test_top_idx(items, &images, wp, 0.0)?;
             let local = world_to_local(item_rect(it), it.rotation, wp);
             let frac = pos2(local.x / it.w.max(1e-3) + 0.5, local.y / it.h.max(1e-3) + 0.5);
             Some(EyeTarget {
@@ -723,20 +723,20 @@ impl RefboardApp {
         let mut hit = false;
         let on = |f: fn(&BoardItem) -> bool| single.is_some_and(f);
         if let Some(it) = single {
-            if ui_icon_btn(ui, Icon::Crop, 14.0, 26.0, crop::is_cropped(it), false, "Crop (Shift+C)").clicked() {
+            if ui_icon_btn(ui, Icon::Crop, 14.0, 26.0, crop::is_cropped(it), false, &tip("crop", "")).clicked() {
                 self.start_crop(&it.id);
                 hit = true;
             }
         }
-        if ui_icon_btn(ui, Icon::FlipH, 14.0, 26.0, on(|i| i.flip_h), false, "Flip horizontal (Shift+H)").clicked() {
+        if ui_icon_btn(ui, Icon::FlipH, 14.0, 26.0, on(|i| i.flip_h), false, &tip("flip_h", "")).clicked() {
             self.flip_selected(true);
             hit = true;
         }
-        if ui_icon_btn(ui, Icon::FlipV, 14.0, 26.0, on(|i| i.flip_v), false, "Flip vertical (Shift+V)").clicked() {
+        if ui_icon_btn(ui, Icon::FlipV, 14.0, 26.0, on(|i| i.flip_v), false, &tip("flip_v", "")).clicked() {
             self.flip_selected(false);
             hit = true;
         }
-        if ui_icon_btn(ui, Icon::Contrast, 14.0, 26.0, on(|i| i.grayscale), false, "Grayscale (G)").clicked() {
+        if ui_icon_btn(ui, Icon::Contrast, 14.0, 26.0, on(|i| i.grayscale), false, &tip("gray", "")).clicked() {
             self.toggle_gray_selected();
             hit = true;
         }
@@ -773,7 +773,7 @@ impl RefboardApp {
         self.sync_vp_to_board();
         let board = Box::new(self.active_board().clone());
         let assets = refb::assets_for(&self.state, &board);
-        self.show_toast("Exporting board…", false);
+        self.show_toast("Saving a copy…", false);
         let _ = self.worker.tx.send(WorkerCmd::ExportBoard { board, assets, path });
     }
 

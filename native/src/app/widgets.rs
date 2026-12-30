@@ -246,10 +246,15 @@ pub(super) fn ctx_sep(ui: &mut egui::Ui) {
     );
 }
 
+/// The edge of a floating panel. A see-through one lets a white board shine through as a ring.
+pub(super) fn rim() -> Stroke {
+    Stroke::new(1.0_f32, th().elevated.blend(th().ink(28)))
+}
+
 pub(super) fn menu_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(th().elevated)
-        .stroke(Stroke::new(1.0_f32, th().ink(26)))
+        .stroke(rim())
         .corner_radius(CornerRadius::same((R_SM + 5.0) as u8))
         .inner_margin(egui::Margin::same(5))
         .shadow(shadow_lg())
@@ -296,8 +301,7 @@ pub(super) fn menu_row(
         p.rect_filled(hr, R_SM, bg);
     }
 
-    let nudge = ht * 2.0;
-    let icon_c = pos2(r.left() + 16.0 + nudge * 0.5, r.center().y);
+    let icon_c = pos2(r.left() + 16.0, r.center().y);
     if let Some(ic) = icon {
         let col = if danger {
             th().danger
@@ -306,8 +310,7 @@ pub(super) fn menu_row(
         } else {
             lerp_color(th().text_sec, th().text, ht)
         };
-        let s = 13.0 * (1.0 + 0.08 * ht);
-        icons::draw(p, Rect::from_center_size(icon_c, vec2(s, s)), ic, col);
+        icons::draw(p, Rect::from_center_size(icon_c, Vec2::splat(13.0)), ic, col);
     } else if active {
         p.circle_filled(icon_c, 2.5, th().accent_bright);
     }
@@ -323,7 +326,7 @@ pub(super) fn menu_row(
         None => 8.0,
     };
     let fg = if danger { th().danger } else { lerp_color(th().text.gamma_multiply(0.88), th().text, ht.max(active as u8 as f32)) };
-    let tx = r.left() + 29.0 + nudge;
+    let tx = r.left() + 29.0;
     paint_text_truncated(
         p,
         pos2(tx, r.center().y),
@@ -377,7 +380,7 @@ pub(super) fn paint_search(p: &Painter, r: Rect, col: Color32) {
 }
 
 pub(super) fn dot_btn(ui: &mut egui::Ui, col: Color32, on: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 26.0), Sense::click());
     let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
     let at = ease(ui.ctx(), resp.id.with("act"), on, T_STATE);
     let p = ui.painter();

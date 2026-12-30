@@ -145,7 +145,7 @@ fn crop_by_dragging_margins_then_undo_and_reset() {
     let a = r.asset(400, 300);
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
     r.app.selected = vec![id.clone()];
-    r.key(Key::C, Modifiers::SHIFT);
+    r.key(Key::C, Modifiers::NONE);
     assert!(r.app.crop.is_some());
 
     let (from, to) = (r.at(-200.0, 60.0), r.at(-100.0, 60.0));
@@ -175,7 +175,7 @@ fn crop_cancel_and_click_away() {
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
     r.app.selected = vec![id.clone()];
     for (apply, expect) in [(false, false), (true, true)] {
-        r.key(Key::C, Modifiers::SHIFT);
+        r.key(Key::C, Modifiers::NONE);
         let (from, to) = (r.at(200.0, 60.0), r.at(100.0, 60.0));
         r.drag(from, to);
         if apply {
@@ -188,7 +188,7 @@ fn crop_cancel_and_click_away() {
         assert_eq!(r.item(&id).crop.is_some(), expect);
         assert_eq!(r.app.selected, vec![id.clone()]);
     }
-    r.key(Key::C, Modifiers::SHIFT);
+    r.key(Key::C, Modifiers::NONE);
     r.app.delete_selected();
     r.frame(vec![]);
     assert!(r.app.crop.is_none());
@@ -207,7 +207,7 @@ fn flip_and_grayscale_shortcuts_do_not_trigger_tools() {
     assert!(it.flip_h && !it.flip_v && close(it.rotation, -30.0));
     r.key(Key::V, Modifiers::SHIFT);
     assert!(r.item(&id).flip_v && close(r.item(&id).rotation, 30.0));
-    r.key(Key::G, Modifiers::NONE);
+    r.key(Key::U, Modifiers::CTRL | Modifiers::SHIFT);
     assert!(r.item(&id).grayscale && !r.app.active_board().grayscale);
     assert!(r.app.tool == Tool::Select);
     r.key(Key::G, Modifiers::SHIFT);
@@ -221,7 +221,7 @@ fn eyedropper_reads_exact_original_pixels() {
     let mut r = Rig::new();
     let a = r.asset(1000, 750);
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
-    r.key(Key::E, Modifiers::NONE);
+    r.key(Key::I, Modifiers::NONE);
     let p = r.at(-99.9, -49.9);
     r.hover(p);
     r.wait("pixels", |a| a.sampled(0, 0).is_some());
@@ -530,7 +530,8 @@ fn tool_rail_floats_over_the_canvas_and_takes_its_own_clicks() {
             }
             y += 8.0;
         }
-        assert_eq!(picked.len(), 7, "{screen:?}: {picked:?}");
+        let want = if screen == SCREEN { 8 } else { 6 };
+        assert_eq!(picked.len(), want, "{screen:?}: {picked:?}");
         assert_eq!(r.app.active_board().items.len(), n);
     }
 }
@@ -570,7 +571,7 @@ fn context_bar_stays_on_screen_and_off_the_rail_when_narrow() {
 }
 
 impl Rig {
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..40 {
             self.time += 0.05;
             let input = RawInput {
@@ -899,15 +900,14 @@ fn typing_spaces_never_pans_and_old_notes_keep_their_look() {
 }
 
 #[test]
-fn tab_on_a_selected_note_adds_a_neighbour() {
+fn tab_in_a_note_adds_a_neighbour() {
     let mut r = Rig::new();
     r.key(Key::N, Modifiers::NONE);
     let p = pos2(600.0, 400.0);
     r.click(p);
     r.frame(vec![Event::Text("one".into())]);
-    r.key(Key::Escape, Modifiers::NONE);
-    assert!(r.app.editing_id.is_none() && r.app.selected.len() == 1);
     r.key(Key::Tab, Modifiers::NONE);
+    assert!(!r.app.panels_hidden);
     r.frame(vec![Event::Text("two".into())]);
     r.key(Key::Escape, Modifiers::NONE);
     let texts: Vec<_> = r.app.active_board().items.iter().filter_map(|i| i.text.clone()).collect();
@@ -990,7 +990,7 @@ fn every_action_runs_on_a_full_and_on_an_empty_board() {
 fn the_palette_finds_and_runs_things_from_the_keyboard() {
     let mut r = Rig::new();
     let open = |r: &mut Rig, s: &str| {
-        r.key(Key::K, Modifiers::CTRL);
+        r.key(Key::F, Modifiers::CTRL);
         assert!(matches!(r.app.modal, Some(Modal::Palette(_))));
         r.frame(vec![Event::Text(s.into())]);
     };
@@ -1301,7 +1301,7 @@ fn the_eyedropper_picks_for_the_open_picker() {
     let a = r.asset(400, 300);
     r.image(&a, -500.0, -150.0, 400.0, 300.0);
     r.click(at);
-    r.key(Key::E, NO);
+    r.key(Key::I, NO);
     assert!(r.app.eyedropper.is_some() && r.app.picker.is_some());
     let q = r.at(-400.0, -50.0);
     r.hover(q);
@@ -1390,7 +1390,7 @@ fn the_board_pattern_suits_every_display() {
 }
 
 #[test]
-fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
+fn ctrl_0_fits_the_whole_board_in_the_free_part_of_the_window() {
     for (n, mood) in [(1, false), (2, true), (3, true)] {
         let mut r = Rig::new();
         r.app.workspace = if mood { Workspace::Moodboard } else { Workspace::Reference };
@@ -1404,7 +1404,7 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         }
         r.app.active_board_mut().items = items.clone();
         r.frame(vec![]);
-        r.key(Key::Num0, Modifiers::ALT);
+        r.key(Key::Num0, Modifiers::CTRL);
         r.settle();
         let b = clip::bounds(&items).unwrap();
         let on = Rect::from_min_max(r.app.world_to_screen(b.min), r.app.world_to_screen(b.max));
@@ -1413,7 +1413,7 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         assert!((on.center() - area.center()).length() < 1.5);
         let filled = (on.width() / area.width()).max(on.height() / area.height());
         assert!(n == 1 || filled > 0.85, "{n}: {filled}");
-        r.key(Key::Num0, Modifiers::NONE);
+        r.key(Key::Num1, Modifiers::CTRL);
         r.settle();
         assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
     }
@@ -1639,17 +1639,18 @@ fn looking_at_a_tiny_item_in_details_keeps_its_size_and_locked_ones_stay() {
     assert!(r.app.undo_stack.is_empty());
 }
 
-pub(super) const STATES: [&str; 40] = [
+pub(super) const STATES: [&str; 45] = [
     "empty", "mood", "palette", "shortcuts", "welcome", "boards", "new_board", "settings:appearance", "settings:canvas", "settings:keys", "settings:storage", "settings:updates",
     "settings:about", "windowmenu", "boardmenu", "addmenu", "ctx0", "ctx1", "ctx2", "shapemenu", "swatchmenu", "crop", "lightbox", "compare", "insp0", "insp1", "insp2",
     "eyedropper", "import", "quit", "quiterr", "url", "delete", "toast", "sel1", "sel2", "seltext", "selshape", "selarrow", "clickthrough",
+    "white", "whitepen", "whitemarker", "whitenote", "selink",
 ];
 
 pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
     let mut r = Rig::new();
     (r.screen, r.ppp) = (screen, zoom);
     r.app.state.settings.pin_topbar = true;
-    if state != "empty" && state != "mood" {
+    if !matches!(state, "empty" | "mood" | "white" | "whitepen" | "whitemarker") {
         let a = r.asset(64, 48);
         r.image(&a, -60.0, -40.0, 120.0, 90.0);
         r.image(&a, 90.0, -40.0, 120.0, 90.0);
@@ -1658,6 +1659,9 @@ pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
     }
     if matches!(state, "mood" | "shapemenu" | "swatchmenu" | "seltext" | "selshape" | "selarrow") {
         r.app.workspace = Workspace::Moodboard;
+    }
+    if state.starts_with("white") || state == "selink" {
+        r.app.open_view(Workspace::Whiteboard);
     }
     let ids: Vec<String> = r.app.active_board().items.iter().rev().take(2).map(|i| i.id.clone()).collect();
     let ctx = r.ctx.clone();
@@ -1692,6 +1696,17 @@ pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
         "seltext" | "selshape" | "selarrow" => {
             let mut it = BoardItem::new(match state { "seltext" => "text", "selshape" => "shape", _ => "arrow" }, 0.0, 0.0, 120.0, 60.0);
             it.text = Some("Some words".into());
+            r.app.selected = vec![it.id.clone()];
+            r.app.active_board_mut().items.push(it);
+        }
+        "white" => r.app.tool = Tool::Select,
+        "whitemarker" => r.app.use_tool(Tool::Highlighter),
+        "whitenote" => r.app.use_tool(Tool::Sticky),
+        "selink" => {
+            let mut it = BoardItem::new("stroke", 0.0, 0.0, 120.0, 60.0);
+            it.points = vec![[0.1, 0.1], [0.9, 0.9]];
+            r.app.tool = Tool::Select;
+            r.app.inspector_open = true;
             r.app.selected = vec![it.id.clone()];
             r.app.active_board_mut().items.push(it);
         }
@@ -1783,4 +1798,221 @@ fn a_dropped_picture_without_a_file_lands_on_the_board() {
     let asset = r.app.state.assets.iter().find(|a| Some(&a.id) == it.asset_id.as_ref()).unwrap();
     assert_eq!((asset.name.as_str(), asset.width, asset.height), ("cat", 30, 20));
     assert!(asset.file_name.as_ref().unwrap().ends_with(".webp"));
+}
+
+#[test]
+fn keys_match_photoshop_and_illustrator() {
+    let table = [
+        ("t_select", "V"), ("t_brush", "B"), ("t_eraser", "E"), ("eyedropper", "I"), ("crop", "C"), ("t_section", "K"),
+        ("t_text", "T"), ("t_shape_group", "U"), ("t_rect", "M"), ("t_ellipse", "L"), ("t_line", "\\"), ("t_pan", "H"),
+        ("t_zoom", "Z"), ("ink_swap", "X"), ("ink_default", "D"), ("ink_smaller", "["), ("ink_larger", "]"),
+        ("full_screen", "F"), ("panels", "Tab"), ("dup", "Ctrl+J"), ("deselect", "Ctrl+D"), ("group", "Ctrl+G"),
+        ("front", "Ctrl+Shift+]"), ("forward", "Ctrl+]"), ("backward", "Ctrl+["), ("back", "Ctrl+Shift+["),
+        ("lock", "Ctrl+2"), ("unlock_all", "Ctrl+Alt+2"), ("fit_all", "Ctrl+0"), ("zoom_100", "Ctrl+1"), ("settings", "Ctrl+K"),
+        ("palette", "Ctrl+F"), ("import", "Ctrl+Shift+P"), ("export", "Ctrl+Alt+S"), ("picture", "Ctrl+Alt+Shift+W"),
+        ("redo", "Ctrl+Shift+Z"), ("gray", "Ctrl+Shift+U"),
+    ];
+    for (id, key) in table {
+        assert_eq!(action(id).id, id);
+        assert_eq!(keys(id).as_deref().map(|k| k.replace("Cmd", "Ctrl").replace("Option", "Alt")).as_deref(), Some(key), "{id}");
+    }
+}
+
+#[test]
+fn every_key_does_one_thing_in_every_view() {
+    let all = |on: bool| if on { [false, true].to_vec() } else { vec![false] };
+    for view in [Workspace::Reference, Workspace::Moodboard, Workspace::Whiteboard] {
+        for key in Key::ALL {
+            for (ctrl, alt, shift) in all(true).into_iter().flat_map(|c| all(true).into_iter().flat_map(move |a| [(c, a, false), (c, a, true)])) {
+                let mods = Modifiers { ctrl, alt, shift, command: ctrl, ..Default::default() };
+                let ctx = egui::Context::default();
+                let event = Event::Key { key: *key, physical_key: None, pressed: true, repeat: false, modifiers: mods };
+                let mut hits = Vec::new();
+                let _ = ctx.run(RawInput { events: vec![event], modifiers: mods, ..Default::default() }, |c| hits = commands::pressed(c, view));
+                assert!(hits.len() < 2, "{key:?} {mods:?}: {hits:?}");
+            }
+        }
+    }
+}
+
+fn swatches(r: &mut Rig, at: &[(f32, f32)]) -> Vec<String> {
+    r.app.active_board_mut().items.clear();
+    r.app.state.settings.snap_enabled = false;
+    let items: Vec<BoardItem> =
+        at.iter().enumerate().map(|(z, a)| BoardItem { z: z as i32, ..BoardItem::new("swatch", a.0, a.1, 100.0, 80.0) }).collect();
+    r.app.active_board_mut().items = items.clone();
+    items.into_iter().map(|i| i.id).collect()
+}
+
+#[test]
+fn alt_drag_leaves_the_original_and_moves_a_copy() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0)]);
+    let from = r.at(50.0, 40.0);
+    r.mods = Modifiers::ALT;
+    r.drag(from, from + vec2(150.0, 60.0));
+    r.mods = Modifiers::NONE;
+    let items = r.app.active_board().items.clone();
+    assert_eq!((items.len(), items[0].x, items[0].y), (2, 0.0, 0.0));
+    assert!((items[1].x - 150.0).abs() < 1.0 && r.app.selected == vec![items[1].id.clone()]);
+    assert_eq!(r.app.undo_stack.len(), 1);
+    r.app.undo();
+    assert_eq!(r.app.active_board().items.len(), 1);
+    assert_eq!(r.app.active_board().items[0].id, id[0]);
+}
+
+#[test]
+fn shift_keeps_a_move_straight_and_alt_resizes_from_the_center() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0)]);
+    let from = r.at(50.0, 40.0);
+    r.hover(from);
+    r.button(from, PointerButton::Primary, true);
+    r.mods = Modifiers::SHIFT;
+    for k in 1..=5 {
+        r.frame(vec![Event::PointerMoved(from + vec2(30.0, 4.0) * k as f32)]);
+    }
+    r.button(from + vec2(150.0, 20.0), PointerButton::Primary, false);
+    r.mods = Modifiers::NONE;
+    let it = r.item(&id[0]);
+    assert!(it.y == 0.0 && (it.x - 150.0).abs() < 2.0, "{} {}", it.x, it.y);
+
+    r.settle();
+    let edge = r.at(it.x + 100.0, 40.0);
+    r.mods = Modifiers::ALT;
+    r.drag(edge, edge + vec2(30.0, 0.0));
+    r.mods = Modifiers::NONE;
+    let wide = r.item(&id[0]);
+    assert_eq!((wide.w, wide.x + wide.w * 0.5), (160.0, it.x + 50.0));
+}
+
+#[test]
+fn order_keys_move_one_step_or_all_the_way() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0), (200.0, 0.0), (400.0, 0.0), (600.0, 0.0)]);
+    let order = |r: &Rig| {
+        let mut v = r.app.active_board().items.clone();
+        v.sort_by_key(|i| i.z);
+        v.iter().map(|i| id.iter().position(|d| *d == i.id).unwrap()).collect::<Vec<_>>()
+    };
+    r.app.selected = vec![id[0].clone()];
+    let ctrl = Modifiers::CTRL;
+    r.key(Key::CloseBracket, ctrl);
+    assert_eq!(order(&r), [1, 0, 2, 3]);
+    r.key(Key::CloseBracket, ctrl | Modifiers::SHIFT);
+    assert_eq!(order(&r), [1, 2, 3, 0]);
+    r.app.selected = vec![id[3].clone(), id[0].clone()];
+    r.key(Key::OpenBracket, ctrl);
+    assert_eq!(order(&r), [1, 3, 0, 2]);
+    // Windows sends another key when Shift is down
+    r.key(Key::OpenCurlyBracket, ctrl | Modifiers::SHIFT);
+    assert_eq!(order(&r), [3, 0, 1, 2]);
+}
+
+#[test]
+fn unlock_all_and_paste_in_place() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0), (900.0, 700.0)]);
+    r.app.selected = vec![id[1].clone()];
+    r.key(Key::Num2, Modifiers::CTRL);
+    assert!(r.item(&id[1]).locked);
+    r.key(Key::Num2, Modifiers::CTRL | Modifiers::ALT);
+    assert!(!r.item(&id[1]).locked);
+    r.app.copy_selected();
+    r.mods = Modifiers::CTRL | Modifiers::SHIFT | Modifiers::COMMAND;
+    r.frame(vec![Event::Paste("x".into())]);
+    r.mods = Modifiers::NONE;
+    let new = r.item(&r.app.selected[0].clone());
+    assert!(new.id != id[1] && (new.x, new.y) == (900.0, 700.0));
+}
+
+#[test]
+fn tab_hides_the_panels_and_there_is_always_a_way_back() {
+    let mut r = Rig::new();
+    r.app.state.settings.pin_topbar = true;
+    r.app.inspector_open = true;
+    r.key(Key::Num2, Modifiers::NONE);
+    r.settle();
+    r.key(Key::Tab, Modifiers::NONE);
+    std::thread::sleep(Duration::from_millis(260));
+    r.settle();
+    assert!(r.app.panels_hidden && !r.app.topbar_visible);
+    assert!(r.app.canvas_rect.width() == SCREEN.x && r.ctx.memory(|m| m.focused()).is_none());
+    r.key(Key::Tab, Modifiers::NONE);
+    r.settle();
+    assert!(!r.app.panels_hidden && r.app.topbar_visible && r.app.canvas_rect.width() < SCREEN.x);
+    for back in [Key::Escape, Key::F7] {
+        r.key(Key::Tab, Modifiers::NONE);
+        r.app.selected.clear();
+        r.key(back, Modifiers::NONE);
+        assert!(!r.app.panels_hidden && r.app.inspector_open, "{back:?}");
+    }
+}
+
+#[test]
+fn f_fills_the_screen_and_escape_leaves() {
+    let mut r = Rig::new();
+    r.key(Key::F, Modifiers::NONE);
+    assert!(r.app.full_screen);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(!r.app.full_screen);
+}
+
+#[test]
+fn the_zoom_tool_clicks_and_scrubs_in_every_view() {
+    for view in [Key::Num1, Key::Num2, Key::Num3] {
+        let mut r = Rig::new();
+        swatches(&mut r, &[(0.0, 0.0)]);
+        r.key(view, Modifiers::NONE);
+        r.key(Key::Z, Modifiers::NONE);
+        let at = pos2(600.0, 400.0);
+        let under = r.app.screen_to_world(at);
+        r.click(at);
+        r.settle();
+        assert!((r.app.vp.zoom - 1.5).abs() < 0.01, "{}", r.app.vp.zoom);
+        assert!(r.app.screen_to_world(at).distance(under) < 0.5);
+        r.mods = Modifiers::ALT;
+        r.click(at);
+        r.mods = Modifiers::NONE;
+        r.settle();
+        assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
+        r.drag(at, at + vec2(100.0, 0.0));
+        r.settle();
+        assert!(r.app.vp.zoom > 2.0 && r.app.active_board().items.len() == 1 && r.app.undo_stack.is_empty());
+    }
+}
+
+#[test]
+fn l_draws_an_ellipse_and_shift_u_goes_round_the_shapes() {
+    let mut r = Rig::new();
+    r.key(Key::Num3, Modifiers::NONE);
+    r.key(Key::L, Modifiers::NONE);
+    r.drag(pos2(400.0, 300.0), pos2(600.0, 400.0));
+    assert_eq!(last(&r).shape_kind.as_deref(), Some("circle"));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        r.key(Key::U, Modifiers::SHIFT);
+        seen.push(r.app.tool);
+    }
+    assert_eq!(seen, [Tool::Separator, Tool::Arrow, Tool::Shape, Tool::Ellipse]);
+}
+
+#[test]
+fn full_screen_keeps_the_middle_of_the_board_in_the_middle() {
+    let mut r = Rig::new();
+    r.settle();
+    let middle = |r: &Rig| r.app.screen_to_world(r.screen.to_pos2() * 0.5);
+    let was = middle(&r);
+    r.key(Key::F, Modifiers::NONE);
+    r.screen = SCREEN + vec2(700.0, 280.0);
+    r.settle();
+    assert!(middle(&r).distance(was) < 0.5, "{was:?} {:?}", middle(&r));
+}
+
+#[test]
+fn old_lists_nobody_shows_stay_in_the_file() {
+    let old = r##"{"collections":[{"id":"c","name":"Mine"}],"palettes":[{"id":"p","colors":["#112233"]}],"_v12Clean":true}"##;
+    let state: crate::model::AppState = serde_json::from_str(old).unwrap();
+    let new = serde_json::to_string(&state).unwrap();
+    assert!(new.contains("Mine") && new.contains("#112233") && !new.contains("_v12Clean"));
 }

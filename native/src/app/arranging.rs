@@ -78,7 +78,7 @@ fn clear_spot(block: Rect, obstacles: &[Rect], gap: f32) -> Pos2 {
             pos2(block.left(), below), pos2(o.left(), below), pos2(block.left(), above), pos2(o.left(), above),
         ] {
             let d = (p - block.min).length();
-            if best.map_or(true, |b| d < b.0) && free(Rect::from_min_size(p, size)) {
+            if best.is_none_or(|b| d < b.0) && free(Rect::from_min_size(p, size)) {
                 best = Some((d, p));
             }
         }
@@ -107,6 +107,7 @@ impl RefboardApp {
         let movable = |i: &BoardItem| {
             !i.locked
                 && !matches!(i.r#type.as_str(), "arrow" | "separator" | "section")
+                && (!ink::is_stroke(i) || i.group_id.is_some())
                 && !i.group_id.as_deref().is_some_and(|g| frozen.contains(g))
         };
         let inside = |s: &BoardItem, i: &BoardItem| item_rect(s).contains(item_rect(i).center());
@@ -177,6 +178,12 @@ impl RefboardApp {
         let mut origin = if tidy { bounds.min } else { (bounds.center() - size * 0.5).round() };
         const PAD: f32 = 20.0;
         const HEAD: f32 = 34.0;
+        // a drawing on a picture goes where the picture goes
+        let riding: Vec<(String, String)> = ink::riders(items)
+            .into_iter()
+            .filter(|(s, host)| !s.locked && s.group_id.is_none() && targets.iter().any(|t| t.id == host.id))
+            .map(|(s, host)| (s.id.clone(), host.id.clone()))
+            .collect();
         let mut grow = None;
         if let Some(s) = home {
             let r = item_rect(s);
@@ -192,7 +199,7 @@ impl RefboardApp {
             let obstacles: Vec<Rect> = items
                 .iter()
                 .filter(|i| !matches!(i.r#type.as_str(), "arrow" | "separator"))
-                .filter(|i| !targets.iter().any(|t| t.id == i.id))
+                .filter(|i| !targets.iter().any(|t| t.id == i.id) && !riding.iter().any(|(s, _)| s == &i.id))
                 .map(bounds_of)
                 .filter(|r| whole_board || !r.intersects(bounds))
                 .collect();
@@ -218,6 +225,12 @@ impl RefboardApp {
             }
         }
         let n = moves.len();
+        let center = |id: &str| items.iter().find(|i| i.id == id).map(|i| item_rect(i).center());
+        for (stroke, host) in riding {
+            let (Some(at), Some(from), Some(&(to, k))) = (center(&stroke), center(&host), moves.get(&host)) else { continue };
+            rank.insert(stroke.clone(), rank[&host]);
+            moves.insert(stroke, (to + (at - from) * k, k));
+        }
         let last = units.len().max(2) as f32 - 1.0;
         self.push_undo();
         let mut glide = HashMap::new();
@@ -233,6 +246,9 @@ impl RefboardApp {
             let from = shown.as_ref().and_then(|g| g.rect_at(it, now)).unwrap_or_else(|| item_rect(it));
             it.w *= k;
             it.h *= k;
+            if ink::is_stroke(it) {
+                it.thickness = Some(ink::width_of(it) * k);
+            }
             it.x = c.x - it.w * 0.5;
             it.y = c.y - it.h * 0.5;
             let delay = rank.get(&it.id).map_or(0.0, |&r| r as f32 / last * GLIDE_STAGGER);

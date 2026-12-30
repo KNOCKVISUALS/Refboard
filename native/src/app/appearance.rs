@@ -80,7 +80,7 @@ impl RefboardApp {
     }
 
     pub(super) fn sync_window_corners(&mut self, reapply: bool) {
-        let want = !self.maximized;
+        let want = !self.maximized && !self.full_screen;
         if self.hwnd != 0 && (reapply || self.corners_for != Some(want)) {
             self.corners_for = Some(want);
             self.window_rounded = win32::set_rounded_corners(self.hwnd, want) && want;
@@ -88,7 +88,7 @@ impl RefboardApp {
     }
 
     pub(super) fn window_radius(&self) -> CornerRadius {
-        CornerRadius::same(if self.window_rounded && !self.maximized { win32::WINDOW_RADIUS } else { 0 })
+        CornerRadius::same(if self.window_rounded && !self.maximized && !self.full_screen { win32::WINDOW_RADIUS } else { 0 })
     }
 }
 

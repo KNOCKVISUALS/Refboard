@@ -27,19 +27,19 @@ Drop in as many images as you like, then press <kbd>Ctrl</kbd>+<kbd>P</kbd>. Ref
 
 ## Check your values
 
-Press <kbd>Shift</kbd>+<kbd>G</kbd> to see the whole board in grayscale, or <kbd>G</kbd> for the selected images. Press it again to bring the colour back.
+Press <kbd>Shift</kbd>+<kbd>G</kbd> to see the whole board in grayscale, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> for the selected images. Press it again to bring the colour back.
 
 <img src="docs/values.webp" width="830" alt="One board of prints, in colour on the left and in grayscale on the right. A yellow note reads Shift+G, Value check.">
 
 ## Crop without changing the file
 
-Press <kbd>Shift</kbd>+<kbd>C</kbd>, drag the edges, then press <kbd>Enter</kbd>. The original file stays as it was, so you can change the crop later.
+Press <kbd>C</kbd>, drag the edges, then press <kbd>Enter</kbd>. The original file stays as it was, so you can change the crop later.
 
 <img src="docs/crop.webp" width="830" alt="A wide print with a tall crop frame around the moon, and the cropped picture beside it. A yellow note reads Shift+C, Crop.">
 
 ## Keep it beside your work
 
-- **Always on top** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>, over Photoshop, Blender or anything else.
+- **Always on top** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd>, over Photoshop, Blender or anything else.
 - **Click-through** with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Clicks go to the program below, and the same keys turn it off.
 - **Paste from any program** on Windows with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd>. The clipboard lands on your board, even while Refboard is in the tray.
 - **Pick a colour anywhere** on the Windows desktop with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd>. A click copies the HEX code.
@@ -49,26 +49,30 @@ Press <kbd>Shift</kbd>+<kbd>C</kbd>, drag the edges, then press <kbd>Enter</kbd>
 - **Flip** with <kbd>Shift</kbd>+<kbd>H</kbd> or <kbd>Shift</kbd>+<kbd>V</kbd>.
 - **Write on it** with sticky notes, text, frames, shapes and colour swatches.
 - **Look closer.** Double-click an image to compare it with another or take a palette from it.
-- **Share a board** as one `.refb` file with <kbd>Ctrl</kbd>+<kbd>E</kbd>, or as a PNG or JPG with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.
+- **Share a board** as one `.refb` file with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>, or as a PNG or JPG with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>.
 
 Your boards are saved on your computer.
 
 ## Shortcuts
 
+The keys and the tool names follow Photoshop and Illustrator.
+
 | Action | Keys |
 | --- | --- |
-| Find any action | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
-| Import images | <kbd>Ctrl</kbd>+<kbd>I</kbd> |
+| Find any action | <kbd>Ctrl</kbd>+<kbd>F</kbd> |
+| Place images | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
 | Auto-arrange | <kbd>Ctrl</kbd>+<kbd>P</kbd> |
-| Fit on screen | <kbd>F</kbd> |
+| Fit on screen | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
 | Pan | <kbd>Space</kbd>+drag |
-| Zoom | <kbd>Ctrl</kbd>+wheel |
-| Crop | <kbd>Shift</kbd>+<kbd>C</kbd> |
+| Zoom | <kbd>Alt</kbd>+wheel, or <kbd>Z</kbd> |
+| Hide the panels | <kbd>Tab</kbd> |
+| Brush, eraser | <kbd>B</kbd>, <kbd>E</kbd> |
+| Crop | <kbd>C</kbd> |
 | Flip horizontal | <kbd>Shift</kbd>+<kbd>H</kbd> |
 | Value check | <kbd>Shift</kbd>+<kbd>G</kbd> |
-| Eyedropper | <kbd>E</kbd> |
+| Eyedropper | <kbd>I</kbd> |
 | Note | <kbd>N</kbd> |
-| Always on top | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
+| Always on top | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd> |
 
 On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>Alt</kbd>. [All shortcuts](docs/shortcuts.md)
 

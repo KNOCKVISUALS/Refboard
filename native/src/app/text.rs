@@ -439,13 +439,13 @@ impl RefboardApp {
                 let s = SWATCH * k;
                 let mut i = BoardItem::new("swatch", (pt.x - s.x * 0.5).round(), (pt.y - s.y * 0.5).round(), s.x.round(), s.y.round());
                 i.scale = Some(k);
-                i.name = Some("New colour".into());
+                i.name = Some("New color".into());
                 i.hex = Some("#3892BA".into());
                 i
             }
             Tool::Section => {
                 let mut i = BoardItem::new("section", pt.x - 200.0, pt.y - 140.0, 400.0, 280.0);
-                i.title = Some("New section".into());
+                i.title = Some("Frame".into());
                 i.border_color = Some("#454552".into());
                 i
             }
@@ -459,9 +459,9 @@ impl RefboardApp {
                 i.thickness = Some(1.5);
                 i
             }
-            Tool::Shape => {
+            Tool::Shape | Tool::Ellipse => {
                 let mut i = BoardItem::new("shape", pt.x - 80.0, pt.y - 60.0, 160.0, 120.0);
-                i.shape_kind = Some("rect".into());
+                i.shape_kind = Some(if tool == Tool::Ellipse { "circle" } else { "rect" }.into());
                 i.fill = Some("#3892BA14".into());
                 i.stroke = Some("#3892BA".into());
                 i.stroke_width = Some(1.5);
@@ -499,7 +499,8 @@ impl RefboardApp {
         i
     }
 
-    fn place_new(&mut self, ctx: &egui::Context, tool: Tool, item: BoardItem) {
+    fn place_new(&mut self, ctx: &egui::Context, tool: Tool, mut item: BoardItem) {
+        self.ink_colored(&mut item);
         let id = item.id.clone();
         self.add_item(item, true);
         self.tool = Tool::Select;
@@ -577,7 +578,7 @@ impl RefboardApp {
             }
             _ => {
                 let (mut x2, mut y2) = (end.x, end.y);
-                if shift && tool == Tool::Shape {
+                if shift && matches!(tool, Tool::Shape | Tool::Ellipse) {
                     let dx = x2 - start.x;
                     let dy = y2 - start.y;
                     let side = dx.abs().max(dy.abs());
@@ -591,13 +592,13 @@ impl RefboardApp {
                 match tool {
                     Tool::Section => {
                         let mut s = BoardItem::new("section", x, y, w, h);
-                        s.title = Some("New section".into());
+                        s.title = Some("Frame".into());
                         s.border_color = Some("#454552".into());
                         s
                     }
-                    Tool::Shape => {
+                    Tool::Shape | Tool::Ellipse => {
                         let mut s = BoardItem::new("shape", x, y, w, h);
-                        s.shape_kind = Some("rect".into());
+                        s.shape_kind = Some(if tool == Tool::Ellipse { "circle" } else { "rect" }.into());
                         s.fill = Some("#3892BA14".into());
                         s.stroke = Some("#3892BA".into());
                         s.stroke_width = Some(1.5);
@@ -607,7 +608,7 @@ impl RefboardApp {
                     Tool::Swatch => {
                         let mut s = BoardItem::new("swatch", x, y, w.max(96.0 * k), h.max(112.0 * k));
                         s.scale = Some(k);
-                        s.name = Some("New colour".into());
+                        s.name = Some("New color".into());
                         s.hex = Some("#3892BA".into());
                         s
                     }
@@ -634,6 +635,7 @@ impl RefboardApp {
         arrow.start_side = Some(side);
         arrow.end_item_id = Some(note_id.clone());
         arrow.end_side = Some((side + 2) % 4);
+        self.ink_colored(&mut arrow);
 
         self.add_item(note, false);
         self.add_item(arrow, false);
@@ -972,7 +974,7 @@ impl RefboardApp {
             ("strike", Icon::Strikethrough, it.strikethrough, "Strikethrough"),
             ("heading", Icon::Heading, is_h, "Heading"),
             ("bullet", Icon::BulletList, it.bullet_list, "Bulleted list"),
-            ("align", align, false, "Text Alignment (left / center / right)"),
+            ("align", align, false, "Align text left, center or right"),
             ("smaller", Icon::Minus, false, "Smaller text"),
             ("larger", Icon::Plus, false, "Larger text"),
         ] {
@@ -993,7 +995,7 @@ impl RefboardApp {
             lined::paint_chip(ui.painter(), r.center(), 8.0);
         }
         ui.painter().circle_stroke(r.center(), 8.0, Stroke::new(1.5_f32, th().ink(if resp.hovered() { 160 } else { 70 })));
-        let resp = resp.on_hover_text("Note colour");
+        let resp = resp.on_hover_text("Note color");
         let popup = ui.make_persistent_id("sticky_colors");
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));

@@ -2,6 +2,7 @@ use crate::model::{uid, AppState, Asset, Board};
 use crate::mem::{decode_turn, shrink};
 use crate::palette::extract_palette_seeded;
 use crate::picture;
+use crate::pins;
 use crate::refb;
 use crate::win32;
 use eframe::egui::ColorImage;
@@ -177,12 +178,54 @@ pub fn clear_thumb_cache() -> usize {
     count
 }
 
+// takes the first address that gives a picture. The spare picture is a copy of the last address
+fn import_first<T>(
+    mut urls: Vec<String>,
+    spare: Option<Vec<u8>>,
+    cancel: &AtomicBool,
+    keep: impl Fn(&str, &str, Vec<u8>, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    if let [url] = &urls[..] {
+        if pins::is_pin(url) {
+            let page = fetch_page(url)?;
+            let picture = pins::picture_on(&page).ok_or("This pin has no picture to add")?;
+            urls = pins::sizes(&picture, &page);
+        }
+    }
+    let last = if spare.is_some() { urls.pop() } else { None };
+    let mut res = Err("No picture address".to_string());
+    for url in &urls {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        res = fetch_image(url, cancel).and_then(|(name, ext, bytes)| keep(&name, &ext, bytes, url));
+        if res.is_ok() {
+            return res;
+        }
+    }
+    let (Some(url), Some(bytes)) = (last, spare) else { return res };
+    let ext = image::guess_format(&bytes).ok().and_then(|f| f.extensions_str().first()).unwrap_or(&"png");
+    keep(&name_in(&url), ext, bytes, &url)
+}
+
+fn get(url: &str) -> Result<ureq::Response, String> {
+    ureq::get(url).timeout(std::time::Duration::from_secs(20)).call().map_err(|e| format!("Network error: {e}"))
+}
+
+fn fetch_page(url: &str) -> Result<String, String> {
+    const MOST: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    get(url)?.into_reader().take(MOST).read_to_end(&mut bytes).map_err(|e| format!("Read error: {e}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn name_in(url: &str) -> String {
+    url.split(['?', '#']).next().and_then(|p| p.rsplit('/').next()).filter(|n| !n.is_empty()).unwrap_or("web-image").to_string()
+}
+
 fn fetch_image(url: &str, cancel: &AtomicBool) -> Result<(String, String, Vec<u8>), String> {
     const MOST: usize = 40 * 1024 * 1024;
-    let resp = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(20))
-        .call()
-        .map_err(|e| format!("Network error: {e}"))?;
+    let resp = get(url)?;
     let ct = resp.content_type().to_string();
     if !ct.is_empty() && !ct.starts_with("image/") && !ct.contains("octet-stream") {
         return Err(format!("Not an image URL ({ct})."));
@@ -197,7 +240,7 @@ fn fetch_image(url: &str, cancel: &AtomicBool) -> Result<(String, String, Vec<u8
             return Err("The image is larger than 40 MB".into());
         }
     }
-    let name = url.split(['?', '#']).next().and_then(|p| p.rsplit('/').next()).filter(|n| !n.is_empty()).unwrap_or("web-image").to_string();
+    let name = name_in(url);
     let ext = ext_from_name(&name, Some(&ct));
     Ok((name, ext, bytes))
 }
@@ -364,7 +407,8 @@ pub enum WorkerCmd {
         cancel: Arc<AtomicBool>,
     },
     ImportUrl {
-        url: String,
+        urls: Vec<String>,
+        spare: Option<Vec<u8>>,
         note: String,
         anchor: (f32, f32),
         batch_id: u64,
@@ -458,9 +502,9 @@ impl BgWorker {
                     WorkerCmd::ExportBoard { board, assets, path } => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board").to_string();
                         let (msg, is_error) = match refb::export(&board, &assets, &assets_dir, &path) {
-                            Ok(0) => (format!("Exported {name}"), false),
-                            Ok(n) => (format!("Exported {name}, but {n} image file(s) were missing on disk"), true),
-                            Err(e) => (format!("Export failed: {e}"), true),
+                            Ok(0) => (format!("Saved a copy: {name}"), false),
+                            Ok(n) => (format!("Saved a copy: {name}, but {n} image file(s) were missing on disk"), true),
+                            Err(e) => (format!("Could not save the copy: {e}"), true),
                         };
                         let _ = msg_tx.send(WorkerMsg::Toast { msg, is_error });
                         ctx.request_repaint();
@@ -496,7 +540,7 @@ impl BgWorker {
                                 target_palette_id,
                                 colors: extract_palette_seeded(&img, 5, seed),
                             },
-                            None => WorkerMsg::Toast { msg: "No colours: the image file is missing or unreadable".into(), is_error: true },
+                            None => WorkerMsg::Toast { msg: "No colors: the image file is missing or unreadable".into(), is_error: true },
                         });
                         ctx.request_repaint();
                     }
@@ -586,11 +630,12 @@ impl BgWorker {
                         });
                         ctx.request_repaint();
                     }
-                    WorkerCmd::ImportUrl { url, note, anchor, batch_id, cancel } => {
+                    WorkerCmd::ImportUrl { urls, spare, note, anchor, batch_id, cancel } => {
                         let (tx, ctx, assets, thumbs) = (msg_tx.clone(), ctx.clone(), assets_dir.clone(), thumbs_dir.clone());
                         thread::spawn(move || {
-                            let res = fetch_image(&url, &cancel)
-                                .and_then(|(name, ext, bytes)| ingest_bytes_inner(&assets, &thumbs, &name, &ext, bytes, &url, &note));
+                            let res = import_first(urls, spare, &cancel, |name, ext, bytes, url| {
+                                ingest_bytes_inner(&assets, &thumbs, name, ext, bytes, url, &note)
+                            });
                             finish_single(&tx, res, anchor, batch_id, &cancel);
                             ctx.request_repaint();
                         });
@@ -756,6 +801,32 @@ fn ingest_bytes_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_address_that_works_is_taken_then_the_spare() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for mut s in server.incoming().flatten() {
+                let mut asked = [0; 1024];
+                let n = s.read(&mut asked).unwrap_or(0);
+                let (code, kind) = if asked[..n].starts_with(b"GET /missing") { ("403 Forbidden", "text/xml") } else { ("200 OK", "image/png") };
+                let body = if asked[..n].starts_with(b"GET /broken") { "bad" } else { "good" };
+                let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let run = |paths: &[&str], spare: Option<&[u8]>| {
+            let urls = paths.iter().map(|p| format!("{site}/{p}")).collect();
+            import_first(urls, spare.map(<[u8]>::to_vec), &AtomicBool::new(false), |name, _, bytes, _| {
+                if bytes == b"bad" { Err("Decode failed".to_string()) } else { Ok((name.to_string(), bytes)) }
+            })
+        };
+        let good = |name: &str| Ok((name.to_string(), b"good".to_vec()));
+        assert_eq!(run(&["missing.png", "broken.png", "b.png", "c.png"], None), good("b.png"));
+        assert_eq!(run(&["a.png", "b.png"], Some(b"spare")), good("a.png"));
+        assert_eq!(run(&["missing.png", "b.png"], Some(b"spare")), Ok(("b.png".into(), b"spare".to_vec())));
+        assert!(run(&["missing.png"], None).is_err());
+    }
 
     #[test]
     fn a_damaged_file_is_kept_and_the_backup_opens() {

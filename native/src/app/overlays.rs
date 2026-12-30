@@ -17,7 +17,7 @@ impl RefboardApp {
         let layer = LayerId::new(Order::Foreground, Id::new(layer));
         let menu_h = (ctx.screen_rect().height() - TOPBAR_H - 28.0).max(80.0);
         let age = (Instant::now() - self.popup_opened_at).as_secs_f32();
-        let pop_t = (age / motion::secs(0.16).max(1e-4)).clamp(0.0, 1.0);
+        let pop_t = (age / motion::secs(T_HOVER).max(1e-4)).clamp(0.0, 1.0);
         let pop_ease = egui::emath::easing::cubic_out(pop_t);
         let from = match &popup {
             Popup::BoardMenu => pos2(60.0, TOPBAR_H),
@@ -60,7 +60,7 @@ impl RefboardApp {
                                     self.switch_board(id);
                                     keep = false;
                                 }
-                                for group in [&["boards", "new_board"][..], &["rename_board", "dup_board"], &["open", "export", "picture"], &["delete_board"]] {
+                                for group in [&["boards", "new_board", "new_whiteboard"][..], &["rename_board", "dup_board"], &["open", "export", "picture"], &["delete_board"]] {
                                     if group[0] == "delete_board" && self.state.boards.len() < 2 {
                                         continue;
                                     }
@@ -99,15 +99,24 @@ impl RefboardApp {
                             menu_sep(ui);
                             menu_header(ui, "On the board");
                             for (tool, ic, lbl) in [
-                                (Tool::Sticky, Icon::Sticky, "Sticky note"),
+                                (Tool::Sticky, Icon::Sticky, "Note"),
                                 (Tool::Heading, Icon::Heading, "Heading"),
                                 (Tool::Text, Icon::Type, "Text"),
                                 (Tool::Swatch, Icon::Swatch, "Swatch"),
                                 (Tool::Section, Icon::Section, "Frame"),
                                 (Tool::Separator, Icon::Minus, "Line"),
                             ] {
-                                if menu_row(ui, menu_w, Some(ic), lbl, None, false, false).clicked() {
-                                    self.workspace = Workspace::Moodboard;
+                                let id = match tool {
+                                    Tool::Sticky => "t_sticky",
+                                    Tool::Text => "t_text",
+                                    Tool::Swatch => "t_swatch",
+                                    Tool::Section => "t_section",
+                                    Tool::Separator => "t_line",
+                                    _ => "",
+                                };
+                                let key = keys(id).filter(|_| !id.is_empty());
+                                if menu_row(ui, menu_w, Some(ic), lbl, key.as_deref(), false, false).clicked() {
+                                    self.use_tool(tool);
                                     self.create_tool_item_at(tool, pos2(c.0, c.1));
                                     keep = false;
                                 }
@@ -151,6 +160,8 @@ impl RefboardApp {
                                     ("pin", self.always_on_top),
                                     ("click_through", self.click_through.is_some()),
                                     ("pin_topbar", self.state.settings.pin_topbar),
+                                    ("panels", self.panels_hidden),
+                                    ("full_screen", self.full_screen),
                                 ] {
                                     let a = action(id);
                                     let r = menu_row(ui, menu_w, a.icon, a.name, keys(id).as_deref(), on, false);
@@ -188,16 +199,11 @@ impl RefboardApp {
                         menu_frame().show(ui, |ui| {
                             ui.set_width(menu_w);
                             ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-                            menu_header(ui, "Draw with U");
-                            for (t, ic, lbl) in [
-                                (Tool::Separator, Icon::Minus, "Line"),
-                                (Tool::Shape, Icon::Square, "Shape"),
-                                (Tool::Arrow, Icon::Arrow, "Arrow"),
-                            ] {
-                                let act = self.shape_group_tool == t;
-                                if menu_row(ui, menu_w, Some(ic), lbl, None, act, false).clicked() {
-                                    self.shape_group_tool = t;
-                                    self.tool = t;
+                            menu_header(ui, "Shape tools");
+                            for (t, id) in SHAPES {
+                                let a = action(id);
+                                if menu_row(ui, menu_w, a.icon, a.name, keys(id).as_deref(), self.shape_group_tool == t, false).clicked() {
+                                    self.use_tool(t);
                                     keep = false;
                                 }
                             }
@@ -237,7 +243,7 @@ impl RefboardApp {
                 }
             }
             Popup::ContextMenu { pos, item_id, world_pt } => {
-                let menu_w = 204.0;
+                let menu_w = 228.0;
                 let clamped = pos2(
                     pos.x.min(ctx.screen_rect().right() - menu_w - 20.0).max(8.0),
                     pos.y.min(ctx.screen_rect().bottom() - 320.0).max(8.0),
@@ -265,11 +271,11 @@ impl RefboardApp {
                                             if let Some(ref aid) = it.asset_id { self.request_extract_palette(aid); }
                                             keep = false;
                                         }
-                                        if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colours", None, false, false).clicked() {
+                                        if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colors", None, false, false).clicked() {
                                             if let Some(ref aid) = it.asset_id { self.request_shuffle_palette(aid, None); }
                                             keep = false;
                                         }
-                                        if menu_row(ui, menu_w, Some(Icon::Fit), "Fit or fill the frame", None, false, false).clicked() {
+                                        if menu_row(ui, menu_w, Some(Icon::Fit), "Fit or fill", None, false, false).clicked() {
                                             self.push_undo();
                                             if let Some(s) = self.active_board_mut().items.iter_mut().find(|x| x.id == it.id) {
                                                 s.fit = Some(if s.fit.as_deref() == Some("cover") { "contain" } else { "cover" }.into());
@@ -282,6 +288,12 @@ impl RefboardApp {
                                             ui.add_space(3.0);
                                             if self.image_edit_buttons(ui, single) {
                                                 keep = false;
+                                            }
+                                            for (id, icon, by) in [("rot_ccw", Icon::RotateCcw, -90.0), ("rot_cw", Icon::RotateCw, 90.0)] {
+                                                if ui_icon_btn(ui, icon, 14.0, 26.0, false, false, &tip(id, "")).clicked() {
+                                                    self.rotate_selected(by);
+                                                    keep = false;
+                                                }
                                             }
                                         });
                                         if crate::crop::is_cropped(&it) && !it.locked
@@ -326,7 +338,7 @@ impl RefboardApp {
                                         }
                                     } else if it.r#type == "palette" {
                                         if let Some(ref aid) = it.asset_id {
-                                            if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colours", None, false, false).clicked() {
+                                            if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colors", None, false, false).clicked() {
                                                 self.request_shuffle_palette(aid, Some(it.id.clone()));
                                                 keep = false;
                                             }
@@ -350,19 +362,25 @@ impl RefboardApp {
                                     if action_row(ui, menu_w, "dup").clicked() { self.duplicate_selected(); keep = false; }
                                     if menu_row(ui, menu_w, Some(if it.locked { Icon::Unlock } else { Icon::Lock }), if it.locked { "Unlock" } else { "Lock" }, keys("lock").as_deref(), false, false).clicked() { self.toggle_lock_selected(); keep = false; }
                                     menu_sep(ui);
-                                    if it.r#type != "section" {
+                                    let (turns, turned) = (it.r#type != "section", it.rotation.abs() > 0.05);
+                                    if turns && it.r#type != "image" {
                                         if action_row(ui, menu_w, "rot_cw").clicked() { self.rotate_selected(90.0); keep = false; }
                                         if action_row(ui, menu_w, "rot_ccw").clicked() { self.rotate_selected(-90.0); keep = false; }
-                                        if it.rotation.abs() > 0.05 {
-                                            if menu_row(ui, menu_w, None, "Reset rotation", None, false, false).clicked() { self.reset_rotation_selected(); keep = false; }
-                                        }
+                                    }
+                                    if turns && turned && menu_row(ui, menu_w, None, "Reset rotation", None, false, false).clicked() {
+                                        self.reset_rotation_selected();
+                                        keep = false;
+                                    }
+                                    if turns && (turned || it.r#type != "image") {
                                         menu_sep(ui);
                                     }
-                                    if action_row(ui, menu_w, "front").clicked() { self.reorder_selected("front"); keep = false; }
-                                    if action_row(ui, menu_w, "back").clicked() { self.reorder_selected("back"); keep = false; }
+                                    menu_header(ui, "Arrange");
+                                    for id in ["front", "forward", "backward", "back"] {
+                                        if action_row(ui, menu_w, id).clicked() { self.reorder_selected(id); keep = false; }
+                                    }
                                     if self.selected.len() >= 2 {
                                         menu_sep(ui);
-                                        menu_header(ui, "Arrange");
+                                        menu_header(ui, "Layout");
                                         if self.arrange_buttons(ui) { keep = false; }
                                         if action_row(ui, menu_w, "group").clicked() { self.group_selected(); keep = false; }
                                     }
@@ -397,7 +415,7 @@ impl RefboardApp {
                                     keep = false;
                                 }
                                 menu_sep(ui);
-                                if menu_row(ui, menu_w, Some(Icon::Sticky), "Sticky note here", None, false, false).clicked() { self.create_tool_item_at(Tool::Sticky, world_pt); keep = false; }
+                                if menu_row(ui, menu_w, Some(Icon::Sticky), "Note here", None, false, false).clicked() { self.create_tool_item_at(Tool::Sticky, world_pt); keep = false; }
                                 if menu_row(ui, menu_w, Some(Icon::Type), "Text here", None, false, false).clicked() { self.create_tool_item_at(Tool::Text, world_pt); keep = false; }
                                 if menu_row(ui, menu_w, Some(Icon::Swatch), "Swatch here", None, false, false).clicked() { self.create_tool_item_at(Tool::Swatch, world_pt); keep = false; }
                                 if menu_row(ui, menu_w, Some(Icon::Section), "Frame here", None, false, false).clicked() { self.create_tool_item_at(Tool::Section, world_pt); keep = false; }
@@ -410,7 +428,7 @@ impl RefboardApp {
                                 let gray = self.active_board().grayscale;
                                 if menu_row(ui, menu_w, Some(Icon::Contrast), "Value check", keys("gray_board").as_deref(), gray, false).clicked() { self.toggle_board_gray(); keep = false; }
                                 menu_sep(ui);
-                                menu_header(ui, "Arrange board");
+                                menu_header(ui, "Board layout");
                                 if self.arrange_buttons(ui) { keep = false; }
                                 menu_sep(ui);
                                 if action_row(ui, menu_w, "fit_all").clicked() { self.fit_on_screen(); keep = false; }
@@ -710,7 +728,7 @@ impl RefboardApp {
     }
 
     fn settings_body(&mut self, ui: &mut egui::Ui) -> bool {
-        let tabs = [("appearance", "Appearance"), ("canvas", "General"), ("keys", "Keys"), ("storage", "Storage"), ("updates", "Updates"), ("about", "About")];
+        let tabs = [("appearance", "Appearance"), ("canvas", "General"), ("keys", "Shortcuts"), ("storage", "Storage"), ("updates", "Updates"), ("about", "About")];
         // the mac build has nothing to show there yet
         let tabs: Vec<_> = tabs.into_iter().filter(|t| t.0 != "keys" || cfg!(target_os = "windows")).collect();
         let cur = self.fx.settings_tab;
@@ -759,8 +777,8 @@ impl RefboardApp {
             ui,
             "Snap to other items",
             on_mac(
-                "Lines up edges and centres while you drag. Hold Alt to skip it once.",
-                "Lines up edges and centres while you drag. Hold Option to skip it once.",
+                "Lines up edges and centers while you drag. Hold Ctrl to skip it once.",
+                "Lines up edges and centers while you drag. Hold Cmd to skip it once.",
             ),
             &mut self.state.settings.snap_enabled,
         );
@@ -808,7 +826,7 @@ impl RefboardApp {
             let _ = open::that(root);
         }
         inspector_sep(ui);
-        field_label(ui, "Backup of all boards. Images are not included; use Export board for those.");
+        field_label(ui, "Backup of all boards. Images are not included; use Save a copy for those.");
         if ui_pill_btn(ui, "Save backup (JSON)…", w, false, true).clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name("refboard-backup.json").add_filter("JSON", &["json"]).save_file() {
                 let done = serde_json::to_string_pretty(&self.state)
@@ -968,7 +986,7 @@ impl RefboardApp {
                         lb.compare = !lb.compare;
                     }
                 }
-                if focus_btn(ui, &mut x, y, Icon::Palette, "Extract palette", "Extract the image's main colours", !small, Look::Plain)
+                if focus_btn(ui, &mut x, y, Icon::Palette, "Extract palette", "Extract the image's main colors", !small, Look::Plain)
                     .clicked()
                 {
                     if let Some(aid) = &cur.asset_id {
@@ -1296,7 +1314,7 @@ fn shadow() -> egui::epaint::Shadow {
 fn panel_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(th().elevated)
-        .stroke(Stroke::new(1.0_f32, th().ink(28)))
+        .stroke(rim())
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::symmetric(16, 14))
         .shadow(shadow())

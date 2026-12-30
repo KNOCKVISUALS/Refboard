@@ -64,6 +64,7 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 - The board gets the space. Chrome floats, hides or folds away.
 - Group with distance first, a hairline second, a box last.
 - Put things where the work is: note colours beside the note, not in Settings.
+- Use the names, keys and US spelling of Photoshop and Illustrator in the interface ("Brush tool (B)", "Color"). Keys come from `commands.rs` through `tip()` and `keys()`, never typed by hand.
 - Left-align text and forms. Centre only a single short message on an otherwise empty board.
 
 ## Elevation & Depth

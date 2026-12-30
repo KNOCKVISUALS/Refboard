@@ -116,6 +116,7 @@ pub(super) fn paint_mini(p: &Painter, r: Rect, items: &[BoardItem], light: bool,
                     p.rect_filled(Rect::from_min_size(pos2(q.left(), y - fs * 0.25), vec2(w, (fs * 0.5).max(1.0))), 0.5, c);
                 }
             }
+            "stroke" => ink::paint_mini(&p, it, q, k),
             "separator" | "arrow" => {
                 let e = |x: Option<f32>, y: Option<f32>, dx: f32| q.min + vec2(x.unwrap_or(dx) * q.width(), y.unwrap_or(0.5) * q.height());
                 p.line_segment([e(it.x1, it.y1, 0.0), e(it.x2, it.y2, 1.0)], Stroke::new(1.0_f32, hex(&it.color, faint(120))));
@@ -370,7 +371,7 @@ impl RefboardApp {
         });
         self.switch_board(bid);
         if layout.is_some() {
-            self.workspace = Workspace::Moodboard;
+            self.open_view(Workspace::Moodboard);
             self.vp_initialized = true;
             self.fit_all();
             let ids: Vec<String> = self.active_board().items.iter().map(|i| i.id.clone()).collect();
@@ -460,7 +461,7 @@ impl RefboardApp {
             }
         }
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("Label colour").size(11.5).color(th().text_sec));
+        ui.label(egui::RichText::new("Label color").size(11.5).color(th().text_sec));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;

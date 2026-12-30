@@ -500,7 +500,7 @@ mod assets {
             Sticky, Swatch, Section, Square, Arrow, Fit, Target, Copy, Trash, Lock, Unlock, Undo, Redo, RotateCw, RotateCcw, BringFront, SendBack,
             Group, Ungroup, AlignLeft, AlignCenterH, AlignRight, AlignTop, AlignCenterV, AlignBottom, DistH, DistV, Maximize, Palette,
             Shuffle, Link, X, Bold, Italic, Underline, Strikethrough, BulletList, Crop, FlipH, FlipV, Contrast, Eyedropper, ClickThrough,
-            Pack, AutoArrange, Grid, Rows, Columns, Export, Folder, Search,
+            Pack, AutoArrange, Grid, Rows, Columns, Export, Folder, Search, Whiteboard, Brush, Zoom, Highlighter, Eraser, Ellipse,
         ];
         let img = paint_egui(vec2(360.0, 168.0), 1.5, INK, |p| {
             for (i, icon) in ALL.iter().enumerate() {

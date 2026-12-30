@@ -58,6 +58,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | --- | --- |
 | `arrange.rs` | Packing algorithms |
 | `crop.rs` | Crop and flip geometry |
+| `pins.rs` | Pinterest: larger sizes of a picture, the picture of a pin |
 | `palette.rs` | Palette extraction from images |
 | `tiers.rs` | Which texture resolution to use |
 | `vector.rs` | Icon path data to polylines |
@@ -95,6 +96,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `boards.rs` | Board overview; create, copy, delete |
 | `arranging.rs` | Auto-arrange and its buttons |
 | `global_keys.rs` | Shortcuts that work in any program and their Settings section |
+| `ink.rs` | Whiteboard: brush, highlighter, eraser, their options bar; how strokes are kept, painted and hit |
 | `groups.rs` | Groups and arrow-key nudge |
 | `clip.rs` | Copy, cut, paste, duplicate |
 | `../screen_pick.rs` | Desktop eyedropper: frozen screen, loupe, click (Windows) |

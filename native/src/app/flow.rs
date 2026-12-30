@@ -16,7 +16,7 @@ pub(super) enum ToastUndo {
 const UNDO_TIME: Duration = Duration::from_millis(7000);
 
 const PASTE: &str = on_mac("Ctrl+V", "Cmd+V");
-const FIND: &str = on_mac("Ctrl+K", "Cmd+K");
+const FIND: &str = on_mac("Ctrl+F", "Cmd+F");
 const BOARDS: &str = on_mac("Ctrl+B", "Cmd+B");
 
 pub(super) fn count(n: usize, what: &str) -> String {
@@ -29,7 +29,7 @@ pub(super) struct StartLayout {
 }
 
 pub(super) const LAYOUTS: &[StartLayout] = &[
-    StartLayout { name: "Moodboard", about: "Photos, texture, type and colour" },
+    StartLayout { name: "Moodboard", about: "Photos, texture, type and color" },
     StartLayout { name: "Brand direction", about: "Logo, palette, type, do and don't" },
     StartLayout { name: "Storyboard", about: "Six frames with captions" },
     StartLayout { name: "Compare options", about: "Three routes with pros and cons" },
@@ -79,7 +79,7 @@ pub(super) fn layout_items(which: usize, light: bool, ctx: &egui::Context) -> Ve
             section(-600.0, -300.0, 640.0, 500.0, "Photography");
             section(64.0, -300.0, 536.0, 236.0, "Texture");
             section(64.0, -36.0, 536.0, 236.0, "Type");
-            section(-600.0, 228.0, 640.0, 180.0, "Colour");
+            section(-600.0, 228.0, 640.0, 180.0, "Color");
             for (i, (n, h)) in
                 [("Asphalt", "#2B2E33"), ("Cobalt", "#2456C7"), ("Tomato", "#D8402F"), ("Lemon", "#F1D23B"), ("Concrete", "#B9BDBF")]
                     .into_iter()
@@ -318,7 +318,7 @@ impl RefboardApp {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.label(egui::RichText::new("Bring in what you have").size(13.0).color(th().text));
                     let c = app.viewport_center_world();
-                    if big_btn(ui, Icon::Canvas, "Import images…", None, true, Some(w)).clicked() {
+                    if big_btn(ui, Icon::Canvas, "Place images…", None, true, Some(w)).clicked() {
                         app.open_file_picker(c);
                     }
                     if big_btn(ui, Icon::Copy, "Paste", Some(PASTE), false, Some(w)).clicked() {
@@ -388,8 +388,7 @@ impl RefboardApp {
         self.push_undo();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         self.active_board_mut().items = items;
-        self.workspace = Workspace::Moodboard;
-        self.tool = Tool::Select;
+        self.open_view(Workspace::Moodboard);
         self.selected.clear();
         self.fit_all();
         self.show_arrival(&ids);
@@ -399,7 +398,8 @@ impl RefboardApp {
 
     pub(super) fn draw_empty_state(&mut self, ctx: &egui::Context, light: bool) {
         let mood = self.workspace == Workspace::Moodboard;
-        let placing = !matches!(self.tool, Tool::Select | Tool::Pan);
+        let white = self.workspace == Workspace::Whiteboard;
+        let placing = !matches!(self.tool, Tool::Select | Tool::Pan | Tool::Zoom);
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let busy = matches!(self.modal, Some(Modal::Welcome { .. })) || self.import_active;
         let show = !placing && !busy && !hovering && !self.stage.leaving();
@@ -410,11 +410,14 @@ impl RefboardApp {
         } else {
             (ON_DARK, ON_DARK_SEC)
         };
-        if placing && !busy {
+        if placing && !busy && !matches!(self.interaction, Some(Interaction::Ink { .. })) {
             let what = match self.tool {
                 Tool::Sticky => "Click to place a note",
                 Tool::Text | Tool::Heading => "Click and type, or drag for a fixed width",
                 Tool::Swatch => "Click to place a swatch",
+                Tool::Brush => "Drag to draw. Hold Shift for a straight line.",
+                Tool::Highlighter => "Drag to highlight",
+                Tool::Eraser => "Nothing to erase yet",
                 _ => "Drag to draw",
             };
             let p = ctx.layer_painter(LayerId::new(Order::Background, Id::new("canvas_layer")));
@@ -439,7 +442,7 @@ impl RefboardApp {
                 ui.set_width(w);
                 ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
                 ui.vertical_centered(|ui| {
-                    if !short {
+                    if !short && !white {
                         let (r, pic) = ui.allocate_exact_size(vec2(190.0, 92.0), Sense::hover());
                         let fan = spring(ui.ctx(), Id::new("empty_fan"), pic.hovered() as u8 as f32);
                         paint_stack(ui.painter(), r.center(), fan, mood);
@@ -447,6 +450,8 @@ impl RefboardApp {
                     }
                     let (title, about) = if mood {
                         ("Start your moodboard", "Fill in a layout, or drop images and add notes.")
+                    } else if white {
+                        ("Nothing drawn yet", "Draw here, or drop an image and draw on it.")
                     } else {
                         (
                             "Drop your references here",
@@ -468,19 +473,22 @@ impl RefboardApp {
                     }
                     ui.add_space(10.0);
                 }
-                let row_id = Id::new(("empty_row", mood, narrow));
+                let row_id = Id::new(("empty_row", mood, white, narrow));
                 let row_w = ui.ctx().data(|d| d.get_temp::<f32>(row_id)).unwrap_or(w);
                 ui.horizontal(|ui| {
                     ui.add_space(((w - row_w) * 0.5).max(0.0));
                     let x0 = ui.cursor().left();
-                    if big_btn(ui, Icon::Canvas, "Import images…", None, !mood, None).clicked() {
+                    if white && big_btn(ui, Icon::Brush, "Draw", (!narrow).then_some("B"), true, None).clicked() {
+                        self.use_tool(Tool::Brush);
+                    }
+                    if big_btn(ui, Icon::Canvas, "Place images…", None, !mood && !white, None).clicked() {
                         self.open_file_picker(c);
                     }
                     let k = (!narrow).then_some(PASTE);
-                    if big_btn(ui, Icon::Copy, "Paste", k, false, None).clicked() {
+                    if !(white && narrow) && big_btn(ui, Icon::Copy, "Paste", k, false, None).clicked() {
                         self.paste_clipboard(c);
                     }
-                    if !narrow && !mood && big_btn(ui, Icon::Link, "From the web…", None, false, None).clicked() {
+                    if !narrow && !mood && !white && big_btn(ui, Icon::Link, "From the web…", None, false, None).clicked() {
                         self.run_actions(&ui.ctx().clone(), ["add_image_url"]);
                     }
                     if !narrow && mood && big_btn(ui, Icon::Sticky, "Note", Some("N"), false, None).clicked() {

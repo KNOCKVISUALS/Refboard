@@ -519,7 +519,7 @@ fn a_board_is_saved_as_a_picture() {
     let img = saved(&mut r, "whole.png");
     assert!(img.width() >= 1000 && img.height() >= 500, "two pixels for each unit: {:?}", img.dimensions());
     let bg = bg_color(&r.app.active_board().background);
-    assert_eq!(img.get_pixel(0, 0).0, [bg.r(), bg.g(), bg.b()], "the board colour is around it");
+    assert_eq!(img.get_pixel(0, 0).0, [bg.r(), bg.g(), bg.b()], "the board color is around it");
 
     let [l, t, rr, b] = area(&img, [255, 0, 0]).expect("the box");
     assert!(about(rr - l, 200) && about(b - t, 160), "{:?}", [l, t, rr, b]);
@@ -606,7 +606,7 @@ fn arrow_keys_work_after_jumping_to_a_section() {
     let id = s.id.clone();
     r.app.active_board_mut().items.push(s);
     r.frame(vec![]);
-    r.key(Key::Tab, Modifiers::NONE);
+    r.key(Key::PageDown, Modifiers::NONE);
     assert_eq!(r.app.selected, vec![id.clone()]);
     r.key(Key::ArrowRight, Modifiers::NONE);
     assert_eq!(r.item(&id).x, 1.0);
