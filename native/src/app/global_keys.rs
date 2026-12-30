@@ -171,7 +171,7 @@ impl RefboardApp {
         let fresh: Vec<&str> = taken.iter().filter(|k| !self.global_keys.taken.contains(k)).map(|k| self.global_key(*k)).collect();
         if !fresh.is_empty() && !matches!(self.modal, Some(Modal::Settings)) {
             let verb = if fresh.len() == 1 { "is" } else { "are" };
-            let msg = format!("{} {verb} used by another program. Choose other keys in Settings > Keys.", fresh.join(" and "));
+            let msg = format!("{} {verb} used by another program. Choose other keys in Settings > Shortcuts.", fresh.join(" and "));
             self.show_toast(msg, true);
         }
         if self.global_keys.recording.is_none() {
@@ -254,18 +254,18 @@ impl RefboardApp {
         if !self.state.settings.global_keys {
             return;
         }
-        inspector_sep(ui);
+        group_sep(ui);
         for k in HotKey::ALL {
             ui.push_id(name(k), |ui| self.global_key_row(ui, k));
         }
         ui.add_space(4.0);
-        ui.label(egui::RichText::new("Click a shortcut, then press the new keys. Esc cancels.").size(11.0).color(th().text_sec));
+        ui.label(say("Click a shortcut, then press the new keys. Esc cancels.", ty::small(), th().text_sec));
         ui.add_space(8.0);
         let usual = crate::model::Settings::default();
         let s = &self.state.settings;
         let changed = [&s.key_show, &s.key_paste, &s.key_click_through, &s.key_eyedropper]
             != [&usual.key_show, &usual.key_paste, &usual.key_click_through, &usual.key_eyedropper];
-        if ui_pill_btn(ui, "Use the standard keys", ui.available_width(), false, changed).clicked() {
+        if ui_pill_btn(ui, "Use the standard keys", btn_width(ui, "Use the standard keys"), false, changed).clicked() {
             self.global_keys.recording = None;
             self.set_global_key(HotKey::Show, usual.key_show);
             self.set_global_key(HotKey::Paste, usual.key_paste);
@@ -275,7 +275,7 @@ impl RefboardApp {
     }
 
     fn global_key_row(&mut self, ui: &mut egui::Ui, k: HotKey) {
-        const CLEAR: f32 = 26.0;
+        const CLEAR: f32 = ROW;
         let recording = self.global_keys.recording == Some(k);
         let set = Combo::parse(self.global_key(k)).is_some();
         let label = match self.global_key(k) {
@@ -285,11 +285,11 @@ impl RefboardApp {
         };
         let p = ui.painter().clone();
         let w = ui.available_width();
-        let btn_w = (p.layout_no_wrap(label.clone(), FontId::proportional(11.5), th().text).size().x + 22.0).max(112.0);
-        let text = p.layout(name(k).into(), FontId::proportional(12.5), th().text, (w - btn_w - CLEAR - 14.0).max(60.0));
-        let (r, _) = ui.allocate_exact_size(vec2(w, text.size().y.max(27.0) + 4.0), Sense::hover());
+        let btn_w = (p.layout_no_wrap(label.clone(), ty::body(), th().text).size().x + 24.0).max(128.0);
+        let text = p.layout(name(k).into(), ty::body(), th().text, (w - btn_w - CLEAR - 14.0).max(60.0));
+        let (r, _) = ui.allocate_exact_size(vec2(w, text.size().y.max(ROW) + 4.0), Sense::hover());
         p.galley(pos2(r.left(), r.center().y - text.size().y * 0.5), text, th().text);
-        let at = |right: f32, w: f32| Rect::from_min_size(pos2(right - w, r.center().y - 13.5), vec2(w, 27.0));
+        let at = |right: f32, w: f32| Rect::from_min_size(pos2(right - w, r.center().y - ROW * 0.5), vec2(w, ROW));
         let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(at(r.right() - CLEAR - 4.0, btn_w)));
         if ui_pill_btn(&mut cell, &label, btn_w, false, true).clicked() {
             self.global_keys.problem = None;
@@ -300,7 +300,7 @@ impl RefboardApp {
         }
         if set {
             let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(at(r.right(), CLEAR)));
-            if ui_icon_btn(&mut cell, Icon::X, 11.0, CLEAR, false, false, "Remove this shortcut").clicked() {
+            if ui_icon_btn(&mut cell, Icon::X, 14.0, CLEAR, false, false, "Remove this shortcut").clicked() {
                 self.global_keys.recording = None;
                 self.set_global_key(k, String::new());
             }
@@ -311,7 +311,7 @@ impl RefboardApp {
             _ => None,
         };
         if let Some(t) = problem {
-            ui.label(egui::RichText::new(t).size(11.0).color(th().danger));
+            ui.label(say(t, ty::small(), th().danger));
         }
     }
 }
@@ -374,7 +374,7 @@ mod tests {
             (Key::C, Modifiers { ctrl: true, command: true, ..Default::default() }, "two of"),
             (Key::F12, BOTH, "F1 to F11"),
             (Key::F6, BOTH, "Paste"),
-            (Key::A, BOTH, "Always on top"),
+            (Key::A, BOTH, "Deselect"),
         ] {
             let mut r = recording(HotKey::Show);
             r.key(key, mods);

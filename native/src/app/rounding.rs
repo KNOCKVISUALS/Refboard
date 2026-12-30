@@ -171,16 +171,8 @@ impl RefboardApp {
             return false;
         };
         let mut v = now.round();
-        ui.label(egui::RichText::new("Corner radius").size(11.0).color(th().text_sec));
-        let changed = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.spacing_mut().slider_width = (ui.available_width() - 50.0).max(60.0);
-                ui.add(egui::Slider::new(&mut v, 0.0..=max.floor().max(1.0)).integer()).changed()
-            })
-            .inner;
-        if changed {
-            self.set_radius(v);
+        if slide_row(ui, "Corner radius", &mut v, 0.0..=max.floor().max(1.0), false, "px").changed() {
+            self.set_radius(v.round());
         }
         true
     }

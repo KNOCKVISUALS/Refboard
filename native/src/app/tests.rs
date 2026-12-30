@@ -145,7 +145,7 @@ fn crop_by_dragging_margins_then_undo_and_reset() {
     let a = r.asset(400, 300);
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
     r.app.selected = vec![id.clone()];
-    r.key(Key::C, Modifiers::SHIFT);
+    r.key(Key::C, Modifiers::NONE);
     assert!(r.app.crop.is_some());
 
     let (from, to) = (r.at(-200.0, 60.0), r.at(-100.0, 60.0));
@@ -175,7 +175,7 @@ fn crop_cancel_and_click_away() {
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
     r.app.selected = vec![id.clone()];
     for (apply, expect) in [(false, false), (true, true)] {
-        r.key(Key::C, Modifiers::SHIFT);
+        r.key(Key::C, Modifiers::NONE);
         let (from, to) = (r.at(200.0, 60.0), r.at(100.0, 60.0));
         r.drag(from, to);
         if apply {
@@ -188,7 +188,7 @@ fn crop_cancel_and_click_away() {
         assert_eq!(r.item(&id).crop.is_some(), expect);
         assert_eq!(r.app.selected, vec![id.clone()]);
     }
-    r.key(Key::C, Modifiers::SHIFT);
+    r.key(Key::C, Modifiers::NONE);
     r.app.delete_selected();
     r.frame(vec![]);
     assert!(r.app.crop.is_none());
@@ -207,7 +207,7 @@ fn flip_and_grayscale_shortcuts_do_not_trigger_tools() {
     assert!(it.flip_h && !it.flip_v && close(it.rotation, -30.0));
     r.key(Key::V, Modifiers::SHIFT);
     assert!(r.item(&id).flip_v && close(r.item(&id).rotation, 30.0));
-    r.key(Key::G, Modifiers::NONE);
+    r.key(Key::U, Modifiers::CTRL | Modifiers::SHIFT);
     assert!(r.item(&id).grayscale && !r.app.active_board().grayscale);
     assert!(r.app.tool == Tool::Select);
     r.key(Key::G, Modifiers::SHIFT);
@@ -221,7 +221,7 @@ fn eyedropper_reads_exact_original_pixels() {
     let mut r = Rig::new();
     let a = r.asset(1000, 750);
     let id = r.image(&a, -200.0, -150.0, 400.0, 300.0);
-    r.key(Key::E, Modifiers::NONE);
+    r.key(Key::I, Modifiers::NONE);
     let p = r.at(-99.9, -49.9);
     r.hover(p);
     r.wait("pixels", |a| a.sampled(0, 0).is_some());
@@ -457,6 +457,57 @@ fn boards_saved_by_older_versions_still_load() {
 }
 
 #[test]
+fn boards_from_before_take_the_background_of_the_theme_once() {
+    let old = r##"{"version":1,"activeBoardId":"a","settings":{},"boards":[{"id":"a","name":"A"},{"id":"b","name":"B","background":"bg-charcoal"},{"id":"c","name":"C","background":"bg-slate"},{"id":"d","name":"D","preset":"brand-identity","background":"bg-graphite"},{"id":"e","name":"E","background":"bg-graphite"}]}"##;
+    let mut s: AppState = serde_json::from_str(old).unwrap();
+    s.follow_theme();
+    let now = |s: &AppState| s.boards.iter().map(|b| b.background.clone()).collect::<Vec<_>>();
+    assert_eq!(now(&s), [BG_THEME, BG_THEME, "bg-slate", BG_THEME, "bg-graphite"]);
+    s.boards[0].background = "bg-charcoal".into();
+    s.follow_theme();
+    assert_eq!(s.boards[0].background, "bg-charcoal", "a choice made later stays");
+}
+
+#[test]
+fn the_board_and_its_inks_follow_the_theme() {
+    let mut r = Rig::new();
+    let a = r.asset(64, 48);
+    let img = r.image(&a, 0.0, 0.0, 200.0, 200.0);
+    let text = |id: &str, x: f32, color: &str| {
+        let mut i = BoardItem::new("text", x, 50.0, 80.0, 20.0);
+        (i.id, i.text, i.color, i.z) = (id.into(), Some("Hello".into()), Some(color.into()), 9);
+        i
+    };
+    r.app.active_board_mut().items.extend([
+        text("on_board", 600.0, "#ECECEF"),
+        text("on_image", 40.0, "#ECECEF"),
+        text("own", 800.0, "#FFFFFF"),
+    ]);
+    let go = |r: &mut Rig, id: &str| {
+        r.app.set_theme(id);
+        r.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(270));
+        r.frame(vec![]);
+    };
+    let ink = |r: &Rig, id: &str| {
+        let it = r.app.active_board().items.iter().find(|i| i.id == id).unwrap();
+        r.app.shown(it).color.clone().unwrap()
+    };
+    assert_eq!(r.app.active_board().background, BG_THEME);
+    for t in crate::theme::THEMES {
+        go(&mut r, t.id);
+        assert_eq!(bg_color(&r.app.active_board().background), t.board);
+        assert_eq!(ink(&r, "on_board"), if t.light { "#1E1E1E" } else { "#ECECEF" }, "{}", t.id);
+        assert_eq!((ink(&r, "on_image"), ink(&r, "own")), ("#ECECEF".into(), "#FFFFFF".into()), "{}", t.id);
+    }
+    r.app.active_board_mut().background = "bg-charcoal".into();
+    go(&mut r, "daylight");
+    assert_eq!(bg_color(&r.app.active_board().background), Color32::from_rgb(0x1D, 0x1D, 0x1D));
+    assert_eq!(ink(&r, "on_board"), "#ECECEF");
+    assert!(r.app.active_board().items.iter().any(|i| i.id == img));
+}
+
+#[test]
 fn themes_cross_fade_and_the_picker_draws_in_all_of_them() {
     let mut r = Rig::new();
     assert_eq!(th().id, "refboard");
@@ -530,7 +581,8 @@ fn tool_rail_floats_over_the_canvas_and_takes_its_own_clicks() {
             }
             y += 8.0;
         }
-        assert_eq!(picked.len(), 7, "{screen:?}: {picked:?}");
+        let want = if screen == SCREEN { 8 } else { 6 };
+        assert_eq!(picked.len(), want, "{screen:?}: {picked:?}");
         assert_eq!(r.app.active_board().items.len(), n);
     }
 }
@@ -570,7 +622,7 @@ fn context_bar_stays_on_screen_and_off_the_rail_when_narrow() {
 }
 
 impl Rig {
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..40 {
             self.time += 0.05;
             let input = RawInput {
@@ -659,7 +711,7 @@ fn dialogs_answer_enter_escape_and_buttons() {
             r.settle();
             let d = r.app.fx.dialog_rect(Rect::from_min_size(Pos2::ZERO, screen));
             assert!(d.height() > 60.0 && d.height() <= screen.y, "{tab}: {d:?}");
-            r.click(d.right_bottom() - vec2(50.0, 28.0));
+            r.click(d.right_top() + vec2(-27.0, 34.0));
             assert!(r.app.modal.is_none(), "{tab} at {screen:?}");
         }
     }
@@ -899,15 +951,14 @@ fn typing_spaces_never_pans_and_old_notes_keep_their_look() {
 }
 
 #[test]
-fn tab_on_a_selected_note_adds_a_neighbour() {
+fn tab_in_a_note_adds_a_neighbour() {
     let mut r = Rig::new();
     r.key(Key::N, Modifiers::NONE);
     let p = pos2(600.0, 400.0);
     r.click(p);
     r.frame(vec![Event::Text("one".into())]);
-    r.key(Key::Escape, Modifiers::NONE);
-    assert!(r.app.editing_id.is_none() && r.app.selected.len() == 1);
     r.key(Key::Tab, Modifiers::NONE);
+    assert!(!r.app.panels_hidden);
     r.frame(vec![Event::Text("two".into())]);
     r.key(Key::Escape, Modifiers::NONE);
     let texts: Vec<_> = r.app.active_board().items.iter().filter_map(|i| i.text.clone()).collect();
@@ -990,7 +1041,7 @@ fn every_action_runs_on_a_full_and_on_an_empty_board() {
 fn the_palette_finds_and_runs_things_from_the_keyboard() {
     let mut r = Rig::new();
     let open = |r: &mut Rig, s: &str| {
-        r.key(Key::K, Modifiers::CTRL);
+        r.key(Key::F, Modifiers::CTRL);
         assert!(matches!(r.app.modal, Some(Modal::Palette(_))));
         r.frame(vec![Event::Text(s.into())]);
     };
@@ -1031,17 +1082,17 @@ fn deleting_items_offers_them_back() {
     let id = r.image(&a, 0.0, 0.0, 100.0, 80.0);
     r.app.selected = vec![id.clone()];
     r.key(Key::Delete, Modifiers::NONE);
-    assert!(r.app.active_board().items.is_empty() && r.app.toast_can_undo());
+    assert!(r.app.active_board().items.is_empty() && r.app.toast_action().is_some());
     r.frame(vec![]);
     let b = r.ctx.memory(|m| m.area_rect(Id::new("toast_undo"))).expect("undo button");
     r.click(b.center());
     assert_eq!(r.app.active_board().items[0].id, id);
-    assert!(!r.app.toast_can_undo());
+    assert!(!r.app.toast_action().is_some());
 
     r.app.selected = vec![id];
     r.key(Key::Delete, Modifiers::NONE);
     r.app.create_tool_item_at(Tool::Swatch, Pos2::ZERO);
-    assert!(!r.app.toast_can_undo());
+    assert!(!r.app.toast_action().is_some());
 }
 
 #[test]
@@ -1301,7 +1352,7 @@ fn the_eyedropper_picks_for_the_open_picker() {
     let a = r.asset(400, 300);
     r.image(&a, -500.0, -150.0, 400.0, 300.0);
     r.click(at);
-    r.key(Key::E, NO);
+    r.key(Key::I, NO);
     assert!(r.app.eyedropper.is_some() && r.app.picker.is_some());
     let q = r.at(-400.0, -50.0);
     r.hover(q);
@@ -1390,7 +1441,7 @@ fn the_board_pattern_suits_every_display() {
 }
 
 #[test]
-fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
+fn ctrl_0_fits_the_whole_board_in_the_free_part_of_the_window() {
     for (n, mood) in [(1, false), (2, true), (3, true)] {
         let mut r = Rig::new();
         r.app.workspace = if mood { Workspace::Moodboard } else { Workspace::Reference };
@@ -1404,7 +1455,7 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         }
         r.app.active_board_mut().items = items.clone();
         r.frame(vec![]);
-        r.key(Key::Num0, Modifiers::ALT);
+        r.key(Key::Num0, Modifiers::CTRL);
         r.settle();
         let b = clip::bounds(&items).unwrap();
         let on = Rect::from_min_max(r.app.world_to_screen(b.min), r.app.world_to_screen(b.max));
@@ -1413,7 +1464,7 @@ fn alt_0_fits_the_whole_board_in_the_free_part_of_the_window() {
         assert!((on.center() - area.center()).length() < 1.5);
         let filled = (on.width() / area.width()).max(on.height() / area.height());
         assert!(n == 1 || filled > 0.85, "{n}: {filled}");
-        r.key(Key::Num0, Modifiers::NONE);
+        r.key(Key::Num1, Modifiers::CTRL);
         r.settle();
         assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
     }
@@ -1469,7 +1520,8 @@ fn dragging_spacing_in_details_moves_the_items() {
         r.wait("the panel", |_| true);
         r.frame(vec![]);
         let (at, size) = drawn(&mut r, "Spacing")[0];
-        let start = at + vec2(size.x + 20.0, size.y * 0.5);
+        // the slider is on the line under its label
+        let start = at + vec2(size.x + 20.0, size.y * 0.5 + 25.0);
         let (before, undo) = (r.app.state.settings.arrange_gap, r.app.undo_stack.len());
         r.drag(start, start + vec2(if before < 40.0 { 60.0 } else { -10.0 }, 0.0));
         let now = r.app.state.settings.arrange_gap;
@@ -1639,17 +1691,18 @@ fn looking_at_a_tiny_item_in_details_keeps_its_size_and_locked_ones_stay() {
     assert!(r.app.undo_stack.is_empty());
 }
 
-pub(super) const STATES: [&str; 40] = [
+pub(super) const STATES: [&str; 45] = [
     "empty", "mood", "palette", "shortcuts", "welcome", "boards", "new_board", "settings:appearance", "settings:canvas", "settings:keys", "settings:storage", "settings:updates",
     "settings:about", "windowmenu", "boardmenu", "addmenu", "ctx0", "ctx1", "ctx2", "shapemenu", "swatchmenu", "crop", "lightbox", "compare", "insp0", "insp1", "insp2",
     "eyedropper", "import", "quit", "quiterr", "url", "delete", "toast", "sel1", "sel2", "seltext", "selshape", "selarrow", "clickthrough",
+    "white", "whitepen", "whitemarker", "whitenote", "selink",
 ];
 
 pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
     let mut r = Rig::new();
     (r.screen, r.ppp) = (screen, zoom);
     r.app.state.settings.pin_topbar = true;
-    if state != "empty" && state != "mood" {
+    if !matches!(state, "empty" | "mood" | "white" | "whitepen" | "whitemarker") {
         let a = r.asset(64, 48);
         r.image(&a, -60.0, -40.0, 120.0, 90.0);
         r.image(&a, 90.0, -40.0, 120.0, 90.0);
@@ -1658,6 +1711,9 @@ pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
     }
     if matches!(state, "mood" | "shapemenu" | "swatchmenu" | "seltext" | "selshape" | "selarrow") {
         r.app.workspace = Workspace::Moodboard;
+    }
+    if state.starts_with("white") || state == "selink" {
+        r.app.open_view(Workspace::Whiteboard);
     }
     let ids: Vec<String> = r.app.active_board().items.iter().rev().take(2).map(|i| i.id.clone()).collect();
     let ctx = r.ctx.clone();
@@ -1695,13 +1751,24 @@ pub(super) fn posed(state: &'static str, screen: Vec2, zoom: f32) -> Rig {
             r.app.selected = vec![it.id.clone()];
             r.app.active_board_mut().items.push(it);
         }
+        "white" => r.app.tool = Tool::Select,
+        "whitemarker" => r.app.use_tool(Tool::Highlighter),
+        "whitenote" => r.app.use_tool(Tool::Sticky),
+        "selink" => {
+            let mut it = BoardItem::new("stroke", 0.0, 0.0, 120.0, 60.0);
+            it.points = vec![[0.1, 0.1], [0.9, 0.9]];
+            r.app.tool = Tool::Select;
+            r.app.inspector_open = true;
+            r.app.selected = vec![it.id.clone()];
+            r.app.active_board_mut().items.push(it);
+        }
         "eyedropper" => r.app.toggle_eyedropper(),
         "import" => {
             r.app.begin_import(12);
         }
         "quit" => r.app.modal = Some(Modal::Quit { error: None }),
         "quiterr" => r.app.modal = Some(Modal::Quit { error: Some("The boards could not be written (There is not enough space on the disk. (os error 112))".into()) }),
-        "url" => r.app.modal = Some(Modal::AddUrl { is_image: false, url: String::new(), title: String::new(), note: String::new(), anchor: (0.0, 0.0) }),
+        "url" => r.app.modal = Some(Modal::AddUrl { is_image: false, url: String::new(), title: String::new(), note: String::new(), anchor: (0.0, 0.0), wrong: None }),
         "delete" => r.app.modal = Some(Modal::DeleteBoardConfirm { board_id: "x".into(), name: "A board with quite a long name in it".into() }),
         "toast" => r.app.show_toast("Your saved boards could not be read. The damaged file is kept in your library folder.", true),
         "clickthrough" => r.app.toggle_click_through(&ctx),
@@ -1783,4 +1850,394 @@ fn a_dropped_picture_without_a_file_lands_on_the_board() {
     let asset = r.app.state.assets.iter().find(|a| Some(&a.id) == it.asset_id.as_ref()).unwrap();
     assert_eq!((asset.name.as_str(), asset.width, asset.height), ("cat", 30, 20));
     assert!(asset.file_name.as_ref().unwrap().ends_with(".webp"));
+}
+
+#[test]
+fn keys_match_photoshop_and_illustrator() {
+    let table = [
+        ("t_select", "V"), ("t_brush", "B"), ("t_eraser", "E"), ("eyedropper", "I"), ("crop", "C"), ("t_section", "K"),
+        ("t_text", "T"), ("t_shape_group", "U"), ("t_rect", "M"), ("t_ellipse", "L"), ("t_line", "\\"), ("t_pan", "H"),
+        ("t_zoom", "Z"), ("ink_swap", "X"), ("ink_default", "D"), ("ink_smaller", "["), ("ink_larger", "]"),
+        ("full_screen", "F"), ("panels", "Tab"), ("dup", "Ctrl+J"), ("deselect", "Ctrl+D"), ("group", "Ctrl+G"),
+        ("front", "Ctrl+Shift+]"), ("forward", "Ctrl+]"), ("backward", "Ctrl+["), ("back", "Ctrl+Shift+["),
+        ("lock", "Ctrl+2"), ("unlock_all", "Ctrl+Alt+2"), ("fit_all", "Ctrl+0"), ("zoom_100", "Ctrl+1"), ("settings", "Ctrl+K"),
+        ("palette", "Ctrl+F"), ("import", "Ctrl+Shift+P"), ("export", "Ctrl+Alt+S"), ("picture", "Ctrl+Alt+Shift+W"),
+        ("redo", "Ctrl+Shift+Z"), ("gray", "Ctrl+Shift+U"),
+    ];
+    for (id, key) in table {
+        assert_eq!(action(id).id, id);
+        assert_eq!(keys(id).as_deref().map(|k| k.replace("Cmd", "Ctrl").replace("Option", "Alt")).as_deref(), Some(key), "{id}");
+    }
+}
+
+#[test]
+fn every_key_does_one_thing_in_every_view() {
+    let all = |on: bool| if on { [false, true].to_vec() } else { vec![false] };
+    for view in [Workspace::Reference, Workspace::Moodboard, Workspace::Whiteboard] {
+        for key in Key::ALL {
+            for (ctrl, alt, shift) in all(true).into_iter().flat_map(|c| all(true).into_iter().flat_map(move |a| [(c, a, false), (c, a, true)])) {
+                let mods = Modifiers { ctrl, alt, shift, command: ctrl, ..Default::default() };
+                let ctx = egui::Context::default();
+                let event = Event::Key { key: *key, physical_key: None, pressed: true, repeat: false, modifiers: mods };
+                let mut hits = Vec::new();
+                let _ = ctx.run(RawInput { events: vec![event], modifiers: mods, ..Default::default() }, |c| hits = commands::pressed(c, view));
+                assert!(hits.len() < 2, "{key:?} {mods:?}: {hits:?}");
+            }
+        }
+    }
+}
+
+fn swatches(r: &mut Rig, at: &[(f32, f32)]) -> Vec<String> {
+    r.app.active_board_mut().items.clear();
+    r.app.state.settings.snap_enabled = false;
+    let items: Vec<BoardItem> =
+        at.iter().enumerate().map(|(z, a)| BoardItem { z: z as i32, ..BoardItem::new("swatch", a.0, a.1, 100.0, 80.0) }).collect();
+    r.app.active_board_mut().items = items.clone();
+    items.into_iter().map(|i| i.id).collect()
+}
+
+#[test]
+fn alt_drag_leaves_the_original_and_moves_a_copy() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0)]);
+    let from = r.at(50.0, 40.0);
+    r.mods = Modifiers::ALT;
+    r.drag(from, from + vec2(150.0, 60.0));
+    r.mods = Modifiers::NONE;
+    let items = r.app.active_board().items.clone();
+    assert_eq!((items.len(), items[0].x, items[0].y), (2, 0.0, 0.0));
+    assert!((items[1].x - 150.0).abs() < 1.0 && r.app.selected == vec![items[1].id.clone()]);
+    assert_eq!(r.app.undo_stack.len(), 1);
+    r.app.undo();
+    assert_eq!(r.app.active_board().items.len(), 1);
+    assert_eq!(r.app.active_board().items[0].id, id[0]);
+}
+
+#[test]
+fn shift_keeps_a_move_straight_and_alt_resizes_from_the_center() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0)]);
+    let from = r.at(50.0, 40.0);
+    r.hover(from);
+    r.button(from, PointerButton::Primary, true);
+    r.mods = Modifiers::SHIFT;
+    for k in 1..=5 {
+        r.frame(vec![Event::PointerMoved(from + vec2(30.0, 4.0) * k as f32)]);
+    }
+    r.button(from + vec2(150.0, 20.0), PointerButton::Primary, false);
+    r.mods = Modifiers::NONE;
+    let it = r.item(&id[0]);
+    assert!(it.y == 0.0 && (it.x - 150.0).abs() < 2.0, "{} {}", it.x, it.y);
+
+    r.settle();
+    let edge = r.at(it.x + 100.0, 40.0);
+    r.mods = Modifiers::ALT;
+    r.drag(edge, edge + vec2(30.0, 0.0));
+    r.mods = Modifiers::NONE;
+    let wide = r.item(&id[0]);
+    assert_eq!((wide.w, wide.x + wide.w * 0.5), (160.0, it.x + 50.0));
+}
+
+#[test]
+fn order_keys_move_one_step_or_all_the_way() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0), (200.0, 0.0), (400.0, 0.0), (600.0, 0.0)]);
+    let order = |r: &Rig| {
+        let mut v = r.app.active_board().items.clone();
+        v.sort_by_key(|i| i.z);
+        v.iter().map(|i| id.iter().position(|d| *d == i.id).unwrap()).collect::<Vec<_>>()
+    };
+    r.app.selected = vec![id[0].clone()];
+    let ctrl = Modifiers::CTRL;
+    r.key(Key::CloseBracket, ctrl);
+    assert_eq!(order(&r), [1, 0, 2, 3]);
+    r.key(Key::CloseBracket, ctrl | Modifiers::SHIFT);
+    assert_eq!(order(&r), [1, 2, 3, 0]);
+    r.app.selected = vec![id[3].clone(), id[0].clone()];
+    r.key(Key::OpenBracket, ctrl);
+    assert_eq!(order(&r), [1, 3, 0, 2]);
+    // Windows sends another key when Shift is down
+    r.key(Key::OpenCurlyBracket, ctrl | Modifiers::SHIFT);
+    assert_eq!(order(&r), [3, 0, 1, 2]);
+}
+
+#[test]
+fn unlock_all_and_paste_in_place() {
+    let mut r = Rig::new();
+    let id = swatches(&mut r, &[(0.0, 0.0), (900.0, 700.0)]);
+    r.app.selected = vec![id[1].clone()];
+    r.key(Key::Num2, Modifiers::CTRL);
+    assert!(r.item(&id[1]).locked);
+    r.key(Key::Num2, Modifiers::CTRL | Modifiers::ALT);
+    assert!(!r.item(&id[1]).locked);
+    r.app.copy_selected();
+    r.mods = Modifiers::CTRL | Modifiers::SHIFT | Modifiers::COMMAND;
+    r.frame(vec![Event::Paste("x".into())]);
+    r.mods = Modifiers::NONE;
+    let new = r.item(&r.app.selected[0].clone());
+    assert!(new.id != id[1] && (new.x, new.y) == (900.0, 700.0));
+}
+
+#[test]
+fn tab_hides_the_panels_and_there_is_always_a_way_back() {
+    let mut r = Rig::new();
+    r.app.state.settings.pin_topbar = true;
+    r.app.inspector_open = true;
+    r.key(Key::Num2, Modifiers::NONE);
+    r.settle();
+    r.key(Key::Tab, Modifiers::NONE);
+    std::thread::sleep(Duration::from_millis(260));
+    r.settle();
+    assert!(r.app.panels_hidden && !r.app.topbar_visible);
+    assert!(r.app.canvas_rect.width() == SCREEN.x && r.ctx.memory(|m| m.focused()).is_none());
+    r.key(Key::Tab, Modifiers::NONE);
+    r.settle();
+    assert!(!r.app.panels_hidden && r.app.topbar_visible && r.app.canvas_rect.width() < SCREEN.x);
+    for back in [Key::Escape, Key::F7] {
+        r.key(Key::Tab, Modifiers::NONE);
+        r.app.selected.clear();
+        r.key(back, Modifiers::NONE);
+        assert!(!r.app.panels_hidden && r.app.inspector_open, "{back:?}");
+    }
+}
+
+#[test]
+fn f_fills_the_screen_and_escape_leaves() {
+    let mut r = Rig::new();
+    r.key(Key::F, Modifiers::NONE);
+    assert!(r.app.full_screen);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(!r.app.full_screen);
+}
+
+#[test]
+fn the_zoom_tool_clicks_and_scrubs_in_every_view() {
+    for view in [Key::Num1, Key::Num2, Key::Num3] {
+        let mut r = Rig::new();
+        swatches(&mut r, &[(0.0, 0.0)]);
+        r.key(view, Modifiers::NONE);
+        r.key(Key::Z, Modifiers::NONE);
+        let at = pos2(600.0, 400.0);
+        let under = r.app.screen_to_world(at);
+        r.click(at);
+        r.settle();
+        assert!((r.app.vp.zoom - 1.5).abs() < 0.01, "{}", r.app.vp.zoom);
+        assert!(r.app.screen_to_world(at).distance(under) < 0.5);
+        r.mods = Modifiers::ALT;
+        r.click(at);
+        r.mods = Modifiers::NONE;
+        r.settle();
+        assert!((r.app.vp.zoom - 1.0).abs() < 0.01);
+        r.drag(at, at + vec2(100.0, 0.0));
+        r.settle();
+        assert!(r.app.vp.zoom > 2.0 && r.app.active_board().items.len() == 1 && r.app.undo_stack.is_empty());
+    }
+}
+
+#[test]
+fn l_draws_an_ellipse_and_shift_u_goes_round_the_shapes() {
+    let mut r = Rig::new();
+    r.key(Key::Num3, Modifiers::NONE);
+    r.key(Key::L, Modifiers::NONE);
+    r.drag(pos2(400.0, 300.0), pos2(600.0, 400.0));
+    assert_eq!(last(&r).shape_kind.as_deref(), Some("circle"));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        r.key(Key::U, Modifiers::SHIFT);
+        seen.push(r.app.tool);
+    }
+    assert_eq!(seen, [Tool::Separator, Tool::Arrow, Tool::Shape, Tool::Ellipse]);
+}
+
+#[test]
+fn full_screen_keeps_the_middle_of_the_board_in_the_middle() {
+    let mut r = Rig::new();
+    r.settle();
+    let middle = |r: &Rig| r.app.screen_to_world(r.screen.to_pos2() * 0.5);
+    let was = middle(&r);
+    r.key(Key::F, Modifiers::NONE);
+    r.screen = SCREEN + vec2(700.0, 280.0);
+    r.settle();
+    assert!(middle(&r).distance(was) < 0.5, "{was:?} {:?}", middle(&r));
+}
+
+#[test]
+fn old_lists_nobody_shows_stay_in_the_file() {
+    let old = r##"{"collections":[{"id":"c","name":"Mine"}],"palettes":[{"id":"p","colors":["#112233"]}],"_v12Clean":true}"##;
+    let state: crate::model::AppState = serde_json::from_str(old).unwrap();
+    let new = serde_json::to_string(&state).unwrap();
+    assert!(new.contains("Mine") && new.contains("#112233") && !new.contains("_v12Clean"));
+}
+
+#[test]
+fn a_wrong_address_is_explained_under_its_field() {
+    use super::overlays::address_problem;
+    for good in ["https://example.com/photo.jpg", " example.com ", "http://localhost:3000/a", "example.com/a?b=c.d"] {
+        assert_eq!(address_problem(good), None, "{good}");
+    }
+    for bad in ["", "  ", "photo", "two words.com", "file:///C:/a.jpg", "https://", "https://photo"] {
+        assert!(address_problem(bad).is_some(), "{bad}");
+    }
+
+    let mut r = Rig::new();
+    let items = r.app.active_board().items.len();
+    r.app.modal = Some(Modal::AddUrl { is_image: false, url: String::new(), title: String::new(), note: String::new(), anchor: (0.0, 0.0), wrong: None });
+    r.frame(vec![]);
+    r.frame(vec![]);
+    r.key(Key::Enter, Modifiers::NONE);
+    assert!(matches!(r.app.modal, Some(Modal::AddUrl { wrong: Some(_), .. })), "the dialog stays and says why");
+    r.frame(vec![Event::Text("example.com".into())]);
+    assert!(matches!(r.app.modal, Some(Modal::AddUrl { wrong: None, .. })), "typing takes the message away");
+    r.key(Key::Enter, Modifiers::NONE);
+    assert!(r.app.modal.is_none());
+    assert_eq!(r.app.active_board().items.len(), items + 1);
+}
+
+#[test]
+fn a_failed_save_says_what_to_do() {
+    use super::overlays::save_trouble;
+    assert!(save_trouble("could not write (There is not enough space on the disk. (os error 112))").contains("full"));
+    assert!(save_trouble("could not write (Access is denied. (os error 5))").contains("permissions"));
+    assert!(save_trouble("something else (os error 55)").contains("could not be saved"));
+}
+
+#[test]
+fn the_pages_of_settings_keep_one_place() {
+    fn find(s: &egui::Shape, word: &str) -> Option<Pos2> {
+        match s {
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, word)),
+            egui::Shape::Text(t) if t.galley.text() == word => Some(t.pos),
+            _ => None,
+        }
+    }
+    for screen in [vec2(1200.0, 800.0), vec2(420.0, 640.0)] {
+        let mut r = Rig::new();
+        r.screen = screen;
+        r.app.modal = Some(Modal::Settings);
+        let mut first = None;
+        for tab in ["appearance", "canvas", "keys", "storage", "updates", "about"] {
+            r.app.fx.show_tab(tab);
+            r.settle();
+            let shapes = r.raw(vec![]).shapes;
+            let at = ["Settings", "Storage"].map(|w| shapes.iter().find_map(|s| find(&s.shape, w)).unwrap_or_else(|| panic!("{w} on {tab}")));
+            assert_eq!(*first.get_or_insert(at), at, "{tab} at {screen}");
+        }
+    }
+}
+
+#[test]
+fn every_ink_and_button_can_be_read() {
+    use crate::theme::tests::contrast;
+    let mut bad = Vec::new();
+    let mut check = |what: String, fg: Color32, bg: Color32, min: f32| {
+        let k = contrast(bg.blend(fg), bg);
+        if k < min {
+            bad.push(format!("{what}: {k:.2} < {min}"));
+        }
+    };
+    for (id, name, bg) in PS_BACKGROUNDS {
+        let tone = Tone::of(id);
+        for (ink, min) in ink::INKS.iter().zip([7.0, 4.5, 2.1]) {
+            check(format!("{} on {name}", ink[tone as usize]), parse_hex(ink[tone as usize]).unwrap(), *bg, if tone.light() || min < 7.0 { min } else { 6.0 });
+        }
+        // a frame lies between the quiet words and the board
+        let frame = bg.blend(if tone.light() { Color32::from_black_alpha(10) } else { crate::theme::veil(255, 14) });
+        check(format!("quiet words in a frame on {name}"), tone.quiet(), frame, 4.5);
+        for t in crate::theme::THEMES {
+            check(format!("{} marks on {name}", t.id), canvas::accent_on(t, id), *bg, 3.0);
+        }
+    }
+    for v in 0..=255u8 {
+        for c in [Color32::from_gray(v), Color32::from_rgb(v, 0x91, 0xE6), Color32::from_rgb(0xE0, v, 0x40), Color32::from_rgb(0x20, 0xA0, v)] {
+            check(format!("code on {c:?}"), on_color(c), c, 4.5);
+        }
+    }
+    for t in crate::theme::THEMES {
+        crate::theme::set(*t);
+        for (look, name) in [(overlays::Look::Plain, "plain"), (overlays::Look::Primary, "primary"), (overlays::Look::Danger, "danger"), (overlays::Look::Quiet, "quiet")] {
+            for h in [0.0, 0.5, 1.0] {
+                let (fill, fg) = overlays::look_colors(look, h);
+                check(format!("{} {name} button, hover {h}", t.id), fg, t.elevated.blend(fill), 4.5);
+            }
+        }
+        check(format!("{} edge of a colour dot", t.id), t.text_muted, t.elevated, 3.0);
+    }
+    crate::theme::set(crate::theme::THEMES[0]);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn palette_codes_can_be_read_on_every_color() {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, Color32)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            egui::Shape::Text(t) => out.push((t.galley.text().into(), t.galley.job.sections[0].format.color)),
+            _ => {}
+        }
+    }
+    let mut r = Rig::new();
+    r.app.active_board_mut().items.clear();
+    let mut it = BoardItem::new("palette", 0.0, 0.0, 200.0, 80.0);
+    it.colors = Some(vec!["#F5F0E0".into(), "#101010".into()]);
+    r.app.active_board_mut().items.push(it);
+    r.frame(vec![]);
+    let mut texts = Vec::new();
+    r.raw(vec![]).shapes.iter().for_each(|s| walk(&s.shape, &mut texts));
+    let ink = |code: &str| texts.iter().find(|t| t.0 == code).map(|t| t.1);
+    assert_eq!(ink("#F5F0E0"), Some(Color32::BLACK));
+    assert_eq!(ink("#101010"), Some(Color32::WHITE));
+}
+
+#[test]
+fn the_view_switch_lights_up_with_its_thumb() {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, Color32)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            egui::Shape::Text(t) if t.pos.y < 40.0 => out.push((t.galley.text().into(), t.fallback_color)),
+            _ => {}
+        }
+    }
+    let words = |r: &mut Rig, dt: f64| {
+        r.time += dt;
+        let mut out = Vec::new();
+        r.raw(vec![]).shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+        ["Reference", "Moodboard", "Whiteboard"].map(|w| out.iter().find(|t| t.0 == w).unwrap_or_else(|| panic!("{w}")).1)
+    };
+    for (motion, quick) in [("full", false), ("subtle", false), ("off", true)] {
+        let mut r = Rig::new();
+        r.screen = vec2(1400.0, 800.0);
+        // it hides by the real clock, which a slow computer reaches in the middle of the test
+        r.app.state.settings.pin_topbar = true;
+        r.app.state.settings.motion = motion.into();
+        r.settle();
+        let (dim, lit) = (th().faint(0.0), th().text);
+        assert_eq!(words(&mut r, 0.016), [lit, dim, dim], "{motion}");
+
+        r.app.open_view(Workspace::Whiteboard);
+        let mut last = words(&mut r, 0.016);
+        if quick {
+            assert_eq!(last, [dim, dim, lit]);
+            continue;
+        }
+        let mut passed = false;
+        for _ in 0..30 {
+            let now = words(&mut r, 0.016);
+            assert!(now[0].r() <= last[0].r() && now[2].r() >= last[2].r(), "{motion}: one goes down, the other up");
+            passed |= now[1] != dim;
+            last = now;
+        }
+        assert_eq!(last, [dim, dim, lit], "{motion}: at rest within half a second");
+        assert_eq!(passed, motion == "full", "{motion}: only a thumb that travels lights the one between");
+
+        // turned round halfway
+        r.app.open_view(Workspace::Reference);
+        for _ in 0..5 {
+            words(&mut r, 0.016);
+        }
+        r.app.open_view(Workspace::Moodboard);
+        for _ in 0..40 {
+            last = words(&mut r, 0.016);
+        }
+        assert_eq!(last, [dim, lit, dim], "{motion}");
+    }
 }

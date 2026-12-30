@@ -9,6 +9,7 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 
 - Windows installer: `native/installer.iss` (Inno Setup 6), after the release build.
 - Mac app: `native/macos/bundle.sh` on a Mac, or the "Mac app" GitHub workflow.
+- Both and the release: push a `v*` tag ("Build and release" workflow).
 - Release steps: see `docs/building.md`.
 
 ## Root
@@ -18,11 +19,13 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 | `README.md` | Project page on GitHub: the story of a fox drawn from an old print, features, install |
 | `DESIGN.md` | Design rules; read before changing how anything looks, moves or reads |
 | `docs/building.md` | Build, installers, data folders, release steps |
+| `docs/release-notes.md` | Text of the next release on GitHub |
 | `docs/shortcuts.md` | All shortcuts; update with `native/src/app/commands.rs` |
 | `docs/credits.md` | Sources of the page pictures and icons |
 | `docs/*.webp`, `docs/*.svg` | Pictures, logo and buttons in `README.md`; `*-still.webp` replaces an animation for reduced motion |
 | `docs/social-preview.png` | Link preview, uploaded by hand in the repository settings |
-| `.github/workflows/mac.yml` | Tests, builds and drives the app on macOS |
+| `.github/workflows/release.yml` | Tests and builds both apps; a `v*` tag also publishes the release |
+| `.github/workflows/mac.yml` | Tests, builds and drives the app on macOS; started by `release.yml` |
 | `dist-installer/`, `test-build/` | Build outputs, not in git |
 
 ## `native/`
@@ -58,6 +61,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | --- | --- |
 | `arrange.rs` | Packing algorithms |
 | `crop.rs` | Crop and flip geometry |
+| `pins.rs` | Pinterest: larger sizes of a picture, the picture of a pin |
 | `palette.rs` | Palette extraction from images |
 | `tiers.rs` | Which texture resolution to use |
 | `vector.rs` | Icon path data to polylines |
@@ -66,7 +70,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 
 | File | What it is |
 | --- | --- |
-| `theme.rs` | Colour themes, read through `th()` |
+| `theme.rs` | Colour themes, read through `th()`; strengths for lines and fills |
 | `fonts.rs` | Interface and board fonts |
 | `icons.rs` | Interface icons |
 | `brand.rs` | Mark, wordmark, their colours, icon and installer art |
@@ -86,7 +90,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `shell.rs` | Top bar, tool rail, context bar, bottom HUDs |
 | `inspector.rs` | Right-hand panel |
 | `overlays.rs` | Popups, dialogs, focus view, toasts |
-| `widgets.rs` | Shared widgets, menus, motion, radius and shadow values |
+| `widgets.rs` | Shared widgets, menus, motion; text roles (`ty`), radius, spacing and shadow values |
 | `picker.rs` | Colour picker |
 | `appearance.rs` | Themes in Settings, window shape |
 | `about.rs` | About section |
@@ -95,6 +99,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `boards.rs` | Board overview; create, copy, delete |
 | `arranging.rs` | Auto-arrange and its buttons |
 | `global_keys.rs` | Shortcuts that work in any program and their Settings section |
+| `ink.rs` | Whiteboard: brush, highlighter, eraser, their options bar; how strokes are kept, painted and hit |
 | `groups.rs` | Groups and arrow-key nudge |
 | `clip.rs` | Copy, cut, paste, duplicate |
 | `../screen_pick.rs` | Desktop eyedropper: frozen screen, loupe, click (Windows) |

@@ -65,7 +65,14 @@ func drag(_ a: CGPoint, _ d: CGVector, watching app: String? = nil) -> [CGPoint]
         if let app, i % 3 == 0, let w = window(of: app) { seen.append(w.frame.origin) }
     }
     mouse(.leftMouseUp, CGPoint(x: a.x + d.dx, y: a.y + d.dy))
-    sleep(1)
+    // a slow virtual mac can be seconds behind the pointer, so wait until the window is still
+    var (last, still) = (window(of: app ?? id)?.frame, 0)
+    for _ in 0..<20 where still < 3 {
+        usleep(500_000)
+        let now = window(of: app ?? id)?.frame
+        still = now == last ? still + 1 : 0
+        last = now
+    }
     return seen
 }
 

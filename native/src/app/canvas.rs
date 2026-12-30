@@ -1,7 +1,16 @@
 use super::*;
 
-pub(super) const ON_DARK: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xEC);
-pub(super) const ON_DARK_SEC: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xAA);
+pub(super) const ON_DARK: Color32 = Color32::from_gray(0xE8);
+
+/// The accent for marks on a board, which can be lighter or darker than the theme.
+pub(super) fn accent_on(t: &crate::theme::Theme, bg: &str) -> Color32 {
+    match (is_light_bg(bg), t.light) {
+        (false, false) => t.accent,
+        (false, true) => lerp_color(t.accent, Color32::WHITE, 0.45),
+        (true, true) => t.accent_bright,
+        (true, false) => lerp_color(t.accent, Color32::BLACK, if bg == "bg-slate" { 0.6 } else { 0.45 }),
+    }
+}
 
 impl RefboardApp {
     pub(super) fn draw_canvas(&mut self, ctx: &egui::Context, top_pad: f32, rail_anim: f32, insp_anim: f32) {
@@ -123,6 +132,12 @@ impl RefboardApp {
                         continue;
                     }
                 }
+                if let Some(k) = self.ink.fading.get(&item.id) {
+                    let mut faded = entering.clone();
+                    faded.multiply_opacity(*k);
+                    self.paint_staged(&faded, item, light);
+                    continue;
+                }
                 self.paint_staged(&entering, item, light);
             }
         }
@@ -158,6 +173,8 @@ impl RefboardApp {
             && !ctx.is_pointer_over_area();
 
         self.handle_canvas_input(ctx, &sorted_idx, in_canvas, space_held, &mut custom_rotate_cursor);
+        self.paint_ink(ctx, &p, light, in_canvas, space_held);
+        self.paint_zoom_cursor(ctx, &p, in_canvas, space_held);
         let sorted_idx = self.paint_order();
 
         for &(is_v, pos) in &self.snap_guides {
@@ -216,7 +233,7 @@ impl RefboardApp {
             }
         }
         if let Some(q) = ptr_pos.filter(|_| in_canvas && !space_held && self.interaction.is_none() && !self.tool_mode_active()) {
-            if self.tool == Tool::Sticky && self.workspace == Workspace::Moodboard {
+            if self.tool == Tool::Sticky && self.has_tools() {
                 self.paint_note_ghost(&p, self.note_ghost_rect(q));
             }
         }
@@ -245,28 +262,27 @@ impl RefboardApp {
                 if let Some(cur) = ptr_pos {
                     let lbl = format!("{}°", it.rotation.round() as i32);
                     let pos = pos2(cur.x + 18.0, cur.y - 24.0);
-                    let g = p.layout_no_wrap(lbl, FontId::monospace(11.0), th().text);
-                    let br = Rect::from_min_size(pos, g.size() + vec2(12.0, 6.0));
-                    p.rect_filled(br, 4.0, th().elevated);
-                    p.rect_stroke(br, 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(38)), StrokeKind::Inside);
-                    p.galley(br.min + vec2(6.0, 3.0), g, th().text);
+                    let g = p.layout_no_wrap(lbl, ty::value(), th().text);
+                    let br = Rect::from_min_size(pos, g.size() + vec2(16.0, 8.0));
+                    p.add(panel(br, R_XS, th().elevated, Lift::Float));
+                    p.galley(br.min + vec2(8.0, 4.0), g, th().text);
                 }
             }
         }
 
         if sorted_idx.is_empty() {
-            self.draw_empty_state(ctx, light);
+            self.draw_empty_state(ctx);
         }
 
-        if self.workspace == Workspace::Moodboard && self.tool == Tool::Arrow && self.interaction.is_none() {
+        if self.has_tools() && self.tool == Tool::Arrow && self.interaction.is_none() {
             if let Some(ref hid) = self.hovered_id {
-                if let Some(target) = self.active_board().items.iter().find(|i| &i.id == hid && i.r#type != "arrow" && i.r#type != "separator") {
+                if let Some(target) = self.active_board().items.iter().find(|i| &i.id == hid && !matches!(i.r#type.as_str(), "arrow" | "separator" | "stroke")) {
                     for side in 0..4u8 {
                         let (ap, norm) = item_anchor_world(target, side);
                         let sp = self.world_to_screen(ap) + norm * 16.0;
                         p.circle_filled(sp, 8.5, th().elevated);
-                        p.circle_stroke(sp, 8.5, Stroke::new(1.2_f32, th().accent_bright));
-                        icons::draw(&p, Rect::from_center_size(sp, vec2(10.0, 10.0)), Icon::Plus, Color32::WHITE);
+                        p.circle_stroke(sp, 8.5, Stroke::new(1.5_f32, th().accent_bright));
+                        icons::draw(&p, Rect::from_center_size(sp, vec2(10.0, 10.0)), Icon::Plus, th().text);
                     }
                 }
             }
@@ -277,19 +293,19 @@ impl RefboardApp {
                 let (wa, _, wb, _) = arrow_endpoints_world(&self.active_board().items, it);
                 for ep in [self.world_to_screen(wa), self.world_to_screen(wb)] {
                     p.circle_filled(ep, 6.0, Color32::WHITE);
-                    p.circle_stroke(ep, 6.0, Stroke::new(2.0_f32, th().accent));
+                    p.circle_stroke(ep, 6.0, Stroke::new(2.0_f32, self.board_accent()));
                 }
             }
         }
 
-        if space_held || (self.workspace == Workspace::Moodboard && self.tool == Tool::Pan) {
+        if space_held || (self.has_tools() && self.tool == Tool::Pan) {
             let br = Rect::from_min_size(
                 pos2(self.canvas_rect.left() + 12.0 + RAIL_W * rail_anim, self.canvas_rect.top() + 12.0 + top_pad),
-                vec2(92.0, 26.0),
+                vec2(62.0, ROW),
             );
-            p.rect_filled(br, 4.0, th().accent);
-            icons::draw(&p, Rect::from_center_size(pos2(br.left() + 15.0, br.center().y), vec2(13.0, 13.0)), Icon::Hand, Color32::WHITE);
-            p.text(pos2(br.left() + 27.0, br.center().y), Align2::LEFT_CENTER, "Pan", FontId::proportional(11.0), Color32::WHITE);
+            p.rect_filled(br, R_SM, th().accent);
+            icons::draw(&p, Rect::from_center_size(pos2(br.left() + 16.0, br.center().y), Vec2::splat(16.0)), Icon::Hand, th().on_accent);
+            p.text(pos2(br.left() + 29.0, br.center().y), Align2::LEFT_CENTER, "Pan", ty::small(), th().on_accent);
         }
 
         if let Some((cp, ang)) = custom_rotate_cursor {
@@ -307,8 +323,10 @@ impl RefboardApp {
     }
 
     pub(super) fn paint_item(&self, p: &Painter, item: &BoardItem, light: bool) {
+        let tone = Tone::of(&self.active_board().background);
+        let item = &*ink::inked(&self.active_board().items, item, tone);
         // pictures and text turn themselves, everything else gets spun after the fact
-        let spin = item.rotation.abs() > 0.01 && matches!(item.r#type.as_str(), "shape" | "separator" | "swatch" | "palette" | "link");
+        let spin = item.rotation.abs() > 0.01 && matches!(item.r#type.as_str(), "shape" | "separator" | "swatch" | "palette" | "link" | "stroke");
         if !spin {
             return self.paint_flat(p, item, light);
         }
@@ -348,16 +366,15 @@ impl RefboardApp {
                     if let Some(tex) = tex {
                         self.paint_board_image(p, item, tex, rect);
                     } else {
-                        p.add(egui::Shape::convex_polygon(
-                            rounding::outline(rect, corner, rot),
-                            Color32::from_rgb(0x22, 0x22, 0x28),
-                            Stroke::new(1.0_f32, Color32::from_white_alpha(20)),
-                        ));
+                        // its own first colour until it is loaded, so the board does not flash grey
+                        let first = self.asset_by_id(aid).and_then(|a| parse_hex(a.palette.first()?));
+                        let fill = first.unwrap_or(Color32::from_gray(if light { 0xE4 } else { 0x2A }));
+                        p.add(egui::Shape::convex_polygon(rounding::outline(rect, corner, rot), fill, Stroke::NONE));
                     }
                     if let Some(ref cap) = item.caption {
                         if !cap.is_empty() && sz.x > 60.0 && rot.abs() < 0.01 {
                             let cr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 20.0), rect.right_bottom());
-                            let shade = Color32::from_rgba_unmultiplied(14, 14, 17, 210);
+                            let shade = veil(15, 210);
                             rounding::fill_band(p, rect, corner, cr.top(), cr.bottom(), shade);
                             let inset = 6.0 + rounding::clear_of_curve(corner, 4.0);
                             let cp = p.with_clip_rect(cr.intersect(p.clip_rect()));
@@ -366,7 +383,7 @@ impl RefboardApp {
                                 pos2(cr.left() + inset, cr.center().y),
                                 Align2::LEFT_CENTER,
                                 cap,
-                                FontId::proportional(11.0),
+                                ty::small(),
                                 ON_DARK,
                                 (cr.width() - 2.0 * inset).max(0.0),
                             );
@@ -376,8 +393,8 @@ impl RefboardApp {
                         if let Some(asset) = self.asset_by_id(aid) {
                             let at = image_swatch_rects(rect, asset.palette.len(), corner);
                             if let Some((pill, chips)) = at.filter(|_| !asset.palette.is_empty()) {
-                                p.rect_filled(pill, 4.0, Color32::from_rgba_unmultiplied(16, 16, 18, 215));
-                                p.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(38)), StrokeKind::Inside);
+                                p.rect_filled(pill, 4.0, veil(16, 215));
+                                p.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, veil(255, EDGE)), StrokeKind::Inside);
                                 for (cr, hx) in chips.iter().zip(asset.palette.iter()) {
                                     if let Some(col) = parse_hex(hx) {
                                         p.rect_filled(*cr, 2.5, col);
@@ -390,9 +407,10 @@ impl RefboardApp {
                 }
             }
             "section" => {
+                let quiet = Tone::of(&self.active_board().background).quiet();
                 let is_drop_target = self.hovered_drop_section_id().as_deref() == Some(item.id.as_str());
                 let border = if is_drop_target {
-                    th().accent_bright
+                    self.board_accent()
                 } else {
                     parse_hex(item.border_color.as_deref().unwrap_or("#454552"))
                         .unwrap_or(Color32::from_gray(80))
@@ -402,7 +420,7 @@ impl RefboardApp {
                 } else if light {
                     Color32::from_black_alpha(10)
                 } else {
-                    Color32::from_white_alpha(3)
+                    veil(255, 14)
                 };
                 let draw_r = if item.collapsed {
                     Rect::from_min_size(rect.min, vec2(rect.width(), 24.0))
@@ -423,28 +441,28 @@ impl RefboardApp {
                 if self.picture_ids.is_some() {
                     chev_r.max.x = rect.left() - 5.0;
                 } else {
-                    p.rect_filled(chev_r, 3.0, Color32::from_rgba_unmultiplied(34, 34, 34, 180));
+                    p.rect_filled(chev_r, 3.0, if light { veil(0, 24) } else { veil(34, 180) });
                     icons::draw(
                         p,
                         chev_r.shrink(2.0),
                         if item.collapsed { Icon::Plus } else { Icon::Minus },
-                        if light { Color32::from_gray(60) } else { ON_DARK_SEC },
+                        if light { Color32::from_gray(60) } else { quiet },
                     );
                 }
-                let title = item.title.as_deref().unwrap_or("Section").to_string();
+                let title = item.title.as_deref().unwrap_or("Frame").to_string();
                 let suffix = if item.collapsed { "  (collapsed)" } else { "" };
                 paint_text_truncated(
                     p,
                     pos2(chev_r.right() + 5.0, chev_r.center().y),
                     Align2::LEFT_CENTER,
                     &format!("{title}{suffix}"),
-                    FontId::proportional((10.5 * self.vp.zoom).clamp(9.0, 14.0)),
+                    FontId::proportional((12.0 * self.vp.zoom).clamp(12.0, 14.0)),
                     if is_drop_target {
-                        th().accent_bright
+                        self.board_accent()
                     } else if light {
                         Color32::from_gray(50)
                     } else {
-                        ON_DARK_SEC
+                        quiet
                     },
                     (rect.width() - 28.0).max(0.0),
                 );
@@ -457,7 +475,7 @@ impl RefboardApp {
                 let lz = label * self.vp.zoom;
                 let meta_h = (38.0 * lz).min(rect.height() * 0.42);
                 let chip = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - meta_h));
-                let st = Stroke::new(1.0_f32, Color32::from_white_alpha(28));
+                let st = Stroke::new(1.0_f32, th().ink(EDGE));
                 if set.is_some() {
                     rounding::fill(p, rect, corner, th().elevated);
                     rounding::fill_band(p, rect, corner, chip.top(), chip.bottom(), col);
@@ -498,7 +516,7 @@ impl RefboardApp {
                         pos2(rect.left() + pad_x, rect.top() + hdr_h * 0.5),
                         Align2::LEFT_CENTER,
                         &title,
-                        FontId::proportional((9.5 * self.vp.zoom).clamp(7.0, 13.0)),
+                        FontId::proportional((12.0 * self.vp.zoom).clamp(7.0, 13.0)),
                         th().text_sec,
                         title_max_w,
                     );
@@ -513,7 +531,8 @@ impl RefboardApp {
                                 pos2(rect.left() + i as f32 * cw, rect.top() + hdr_h),
                                 pos2(rect.left() + (i + 1) as f32 * cw, rect.bottom()),
                             );
-                            if let Some(c) = parse_hex(hx) {
+                            let fill = parse_hex(hx);
+                            if let Some(c) = fill {
                                 let rad = CornerRadius {
                                     nw: 0,
                                     ne: 0,
@@ -522,28 +541,28 @@ impl RefboardApp {
                                 };
                                 cp.rect_filled(cr, rad, c);
                             }
-                            if cw > 44.0 {
+                            if cw > 46.0 {
                                 paint_text_truncated(
                                     &cp,
                                     pos2(cr.center().x, cr.bottom() - 8.0),
                                     Align2::CENTER_BOTTOM,
-                                    hx,
-                                    FontId::monospace(9.0),
-                                    Color32::WHITE,
+                                    if cw < 56.0 { hx.trim_start_matches('#') } else { hx },
+                                    ty::value(),
+                                    on_color(fill.unwrap_or(Color32::BLACK)),
                                     (cw - 4.0).max(0.0),
                                 );
                             }
                         }
                     }
                 }
-                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(28)), StrokeKind::Inside);
+                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, th().ink(EDGE)), StrokeKind::Inside);
             }
             "link" => {
                 p.rect_filled(rect, 5.0, th().elevated);
                 let cp = p.with_clip_rect(rect.intersect(p.clip_rect()));
                 let max_w = (rect.width() - 20.0).max(0.0);
                 let dom = extract_domain(item.source_url.as_deref().unwrap_or(""));
-                paint_text_truncated(&cp, rect.min + vec2(10.0, 10.0), Align2::LEFT_TOP, &dom, FontId::monospace(10.0), th().accent_bright, max_w);
+                paint_text_truncated(&cp, rect.min + vec2(10.0, 10.0), Align2::LEFT_TOP, &dom, ty::small(), th().accent_bright, max_w);
                 paint_text_truncated(
                     &cp,
                     rect.min + vec2(10.0, 28.0),
@@ -554,10 +573,10 @@ impl RefboardApp {
                     max_w,
                 );
                 if let Some(ref t) = item.text {
-                    let g = cp.layout(t.into(), FontId::proportional(11.0), th().text_sec, max_w.max(20.0));
+                    let g = cp.layout(t.into(), ty::small(), th().text_sec, max_w.max(20.0));
                     cp.galley(rect.min + vec2(10.0, 50.0), g, th().text_sec);
                 }
-                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(28)), StrokeKind::Inside);
+                p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, th().ink(EDGE)), StrokeKind::Inside);
             }
             "separator" => {
                 let col = parse_hex(item.color.as_deref().unwrap_or("#6B6B7A")).unwrap_or(Color32::from_gray(110));
@@ -572,6 +591,7 @@ impl RefboardApp {
                 );
                 p.line_segment([a, b], Stroke::new(thick, col));
             }
+            "stroke" => ink::paint(p, item, rect, self.vp.zoom),
             "shape" => {
                 let fill = parse_hex(item.fill.as_deref().unwrap_or("#3892BA14"))
                     .unwrap_or(th().accent.gamma_multiply(0.08));
@@ -614,7 +634,7 @@ impl RefboardApp {
                 };
                 if let Some(ref lbl) = item.text {
                     if !lbl.trim().is_empty() {
-                        let g = p.layout_no_wrap(lbl.trim().to_string(), FontId::proportional(11.0), th().text);
+                        let g = p.layout_no_wrap(lbl.trim().to_string(), ty::small(), th().text);
                         let br = Rect::from_center_size(mid, g.size() + vec2(12.0, 6.0));
                         p.rect_filled(br, 4.0, th().elevated);
                         p.rect_stroke(br, 4.0, Stroke::new(1.0_f32, col.gamma_multiply(0.75)), StrokeKind::Inside);
@@ -625,26 +645,21 @@ impl RefboardApp {
             _ => {}
         }
 
-        if item.locked {
-            icons::draw(
-                p,
-                {
-                    let k = rounding::corner_inset(corner);
-                    Rect::from_min_size(pos2(rect.right() - 18.0 - k, rect.top() + 5.0 + k), vec2(12.0, 12.0))
-                },
-                Icon::Lock,
-                th().warning,
-            );
+        let held = if self.selected.contains(&item.id) {
+            ease(p.ctx(), Id::new((&item.id, "lock")), item.locked, T_HOVER)
+        } else {
+            item.locked as u8 as f32
+        };
+        if held > 0.01 {
+            let k = rounding::corner_inset(corner);
+            let c = pos2(rect.right() - 12.0 - k, rect.top() + 11.0 + k);
+            let size = if motion::level() == motion::Level::Full { 9.6 + 2.4 * held } else { 12.0 };
+            icons::draw(p, Rect::from_center_size(c, Vec2::splat(size)), Icon::Lock, th().warning.gamma_multiply(held));
         }
     }
 
     pub(super) fn board_accent(&self) -> Color32 {
-        let a = th().accent;
-        if is_light_bg(&self.active_board().background) && on_color(a) != Color32::WHITE {
-            lerp_color(a, Color32::BLACK, 0.45)
-        } else {
-            a
-        }
+        accent_on(&th(), &self.active_board().background)
     }
 
     pub(super) fn paint_sel_box(&self, p: &Painter, item: &BoardItem, selected: bool, handles: bool, light: bool) {
@@ -667,7 +682,7 @@ impl RefboardApp {
             self.board_accent()
         };
         let col = if selected { col.gamma_multiply(0.55 + 0.45 * e) } else { col.gamma_multiply(e) };
-        let st = Stroke::new(2.0_f32, col);
+        let st = Stroke::new(1.5_f32, col);
         if item.locked && selected {
             for i in 0..4 {
                 icons::draw_dashed_line(p, corners[i], corners[(i + 1) % 4], 5.0, 4.0, st);
@@ -678,14 +693,40 @@ impl RefboardApp {
 
         if handles {
             let is_line = item.r#type == "separator" || item.r#type == "arrow";
+            let mark = |c: Pos2, size: f32| {
+                let sq = rotated_rect_corners(Rect::from_center_size(c, Vec2::splat(size * e)), rot);
+                p.add(egui::Shape::convex_polygon(sq.to_vec(), Color32::WHITE, Stroke::new(1.5_f32, self.board_accent())));
+            };
             for c in &corners {
-                p.circle_filled(*c, 7.0 * e, self.board_accent());
+                mark(*c, 8.0);
             }
             if !is_line {
                 for i in (0..4).filter(|i| !is_textual(item) || i % 2 == 1) {
                     let mid = corners[i].lerp(corners[(i + 1) % 4], 0.5);
-                    p.circle_filled(mid, 5.5 * e, self.board_accent());
+                    mark(mid, 6.0);
                 }
+            }
+        }
+    }
+
+    pub(super) fn zooming(&self, ctrl: bool, space: bool) -> bool {
+        if space { ctrl } else { self.tool == Tool::Zoom }
+    }
+
+    // Windows has no magnifier cursor of its own
+    fn paint_zoom_cursor(&self, ctx: &egui::Context, p: &Painter, in_canvas: bool, space: bool) {
+        let (at, m) = ctx.input(|i| (i.pointer.hover_pos(), i.modifiers));
+        let held = matches!(self.interaction, Some(Interaction::Zoom { .. }));
+        let ready = in_canvas && self.interaction.is_none() && self.zooming(m.ctrl || m.command, space);
+        let Some(q) = at.filter(|_| held || ready) else { return };
+        ctx.set_cursor_icon(CursorIcon::None);
+        for (w, col) in [(4.0_f32, Color32::BLACK), (1.8, Color32::WHITE)] {
+            let line = Stroke::new(w, col);
+            p.circle_stroke(q, 7.0, line);
+            p.line_segment([q + vec2(5.2, 5.2), q + vec2(11.0, 11.0)], line);
+            p.line_segment([q - vec2(3.2, 0.0), q + vec2(3.2, 0.0)], Stroke::new(w * 0.8, col));
+            if !m.alt {
+                p.line_segment([q - vec2(0.0, 3.2), q + vec2(0.0, 3.2)], Stroke::new(w * 0.8, col));
             }
         }
     }
@@ -723,7 +764,8 @@ impl RefboardApp {
                         for side in 0..4u8 {
                             let (ap, _) = item_anchor_world(target, side);
                             let sp = self.world_to_screen(ap);
-                            p.circle_filled(sp, 3.5, if side == snap.1 { th().accent_bright } else { Color32::from_white_alpha(180) });
+                            p.circle_filled(sp, 3.5, if side == snap.1 { self.board_accent() } else { Color32::from_white_alpha(180) });
+                            p.circle_stroke(sp, 4.0, Stroke::new(1.0_f32, Color32::from_black_alpha(140)));
                         }
                     }
                 }
@@ -737,7 +779,7 @@ impl RefboardApp {
             }
         } else {
             let (mut x2, mut y2) = (c.x, c.y);
-            if shift && tool == Tool::Shape {
+            if shift && matches!(tool, Tool::Shape | Tool::Ellipse) {
                 let dx = x2 - s.x;
                 let dy = y2 - s.y;
                 let side = dx.abs().max(dy.abs());
@@ -748,6 +790,11 @@ impl RefboardApp {
             if tool == Tool::Sticky {
                 let drawn = r.size().max_elem() >= 10.0;
                 self.paint_note_ghost(p, if drawn { r } else { self.note_ghost_rect(s1) });
+                return;
+            }
+            if tool == Tool::Ellipse {
+                let (c, rad, line) = (r.center(), r.size() * 0.5, Stroke::new(1.5_f32, self.board_accent()));
+                p.add(egui::epaint::EllipseShape { center: c, radius: rad, fill: self.board_accent().gamma_multiply(0.12), stroke: line });
                 return;
             }
             p.rect_filled(r, 4.0, self.board_accent().gamma_multiply(0.12));
@@ -791,7 +838,7 @@ impl RefboardApp {
             if let Some(p) = ptr_pos {
                 if (zoom_delta - 1.0).abs() > 0.001 {
                     self.zoom_at(p, zoom_delta);
-                } else if ctrl && raw_scroll.y.abs() > 0.01 {
+                } else if (ctrl || alt) && raw_scroll.y.abs() > 0.01 {
                     let factor = (raw_scroll.y * 0.0028).exp();
                     self.zoom_at(p, factor);
                 } else if scroll.x.abs() > 0.01 || scroll.y.abs() > 0.01 {
@@ -818,6 +865,10 @@ impl RefboardApp {
         }
         let sorted_idx = &self.paint_order()[..];
         let in_canvas = in_canvas && !tool_mode && (!over_editor || middle_pressed);
+        let inking = self.drawing();
+        let zooming = self.zooming(ctrl, space_held);
+        // nothing else starts before the stroke ends
+        let stroking = matches!(self.interaction, Some(Interaction::Ink { .. } | Interaction::Erase { .. }));
 
         if let ([id], None, None, None) = (self.selected.as_slice(), &self.editing_id, &self.interaction, &self.popup) {
             let id = id.clone();
@@ -829,13 +880,13 @@ impl RefboardApp {
         let plus = self.note_plus_buttons(ptr_pos.filter(|_| in_canvas));
         let over_plus = plus.as_ref().and_then(|(_, at)| at.iter().position(|c| ptr_pos.is_some_and(|q| (q - *c).length() <= 12.0)));
 
-        if in_canvas && secondary_clicked {
+        if in_canvas && secondary_clicked && !stroking {
             if let Some(pos) = ptr_pos {
                 if let Some(hx) = self.hit_image_swatch(sorted_idx, pos) {
                     self.popup_opened_at = Instant::now();
                     self.popup = Some(Popup::SwatchMenu { pos, hex: hx });
                 } else {
-                    let hit = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos))
+                    let hit = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos), ink::REACH / self.vp.zoom)
                         .map(|i| i.id.clone());
                     if let Some(ref hid) = hit {
                         if !self.selected.contains(hid) {
@@ -855,9 +906,9 @@ impl RefboardApp {
             }
         }
 
-        if in_canvas && double_clicked {
+        if in_canvas && double_clicked && !inking && !zooming {
             if let Some(pos) = ptr_pos {
-                if let Some(hit) = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos)).cloned() {
+                if let Some(hit) = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos), ink::REACH / self.vp.zoom).cloned() {
                     match hit.r#type.as_str() {
                         "image" => {
                             self.lightbox = Some(Lightbox {
@@ -885,7 +936,7 @@ impl RefboardApp {
 
         let mut hover_handle: Option<(String, Handle)> = None;
         let mut hover_rot: Option<(String, f32, f32)> = None;
-        if self.interaction.is_none() && in_canvas && self.selected.len() == 1 && self.editing_id.is_none() {
+        if self.interaction.is_none() && in_canvas && !inking && !zooming && self.selected.len() == 1 && self.editing_id.is_none() {
             if let Some(pos) = ptr_pos {
                 if let Some(it) = self.active_board().items.iter().find(|i| i.id == self.selected[0]) {
                     if !it.locked {
@@ -909,9 +960,11 @@ impl RefboardApp {
         if self.interaction.is_none() && in_canvas {
             if over_plus.is_some() {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
-            } else if space_held || (self.workspace == Workspace::Moodboard && self.tool == Tool::Pan) {
+            } else if zooming {
+                // painted with the board
+            } else if space_held || self.tool == Tool::Pan {
                 ctx.set_cursor_icon(CursorIcon::Grab);
-            } else if self.workspace == Workspace::Moodboard && self.tool != Tool::Select {
+            } else if self.has_tools() && self.tool != Tool::Select {
                 ctx.set_cursor_icon(CursorIcon::Crosshair);
             } else if let Some((_, h)) = hover_handle {
                 if let Some(it) = self.active_board().items.iter().find(|i| i.id == self.selected[0]) {
@@ -924,32 +977,36 @@ impl RefboardApp {
             }
         }
 
-        if self.interaction.is_none() && in_canvas {
+        if self.interaction.is_none() && in_canvas && !inking && !zooming {
             self.hovered_id = ptr_pos
-                .and_then(|pos| hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos)))
+                .and_then(|pos| hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos), ink::REACH / self.vp.zoom))
                 .map(|i| i.id.clone());
-        } else if !in_canvas {
+        } else if !in_canvas || inking || zooming {
             self.hovered_id = None;
         }
 
-        if in_canvas && (primary_pressed || middle_pressed) {
+        if in_canvas && !stroking && (primary_pressed || middle_pressed) {
             self.popup = None;
             if let Some(pos) = ptr_pos {
-                if middle_pressed || space_held || (self.workspace == Workspace::Moodboard && self.tool == Tool::Pan) {
+                if zooming && primary_pressed {
+                    self.interaction = Some(Interaction::Zoom { at: pos, last: pos.x, moved: false });
+                } else if middle_pressed || space_held || self.tool == Tool::Pan {
                     self.vp_target = None;
                     self.interaction = Some(Interaction::Pan {
                         start_screen: pos,
                         orig_vp: (self.vp.x, self.vp.y),
                     });
+                } else if inking {
+                    self.start_ink(ctx, pos);
                 } else if primary_pressed {
                     let mut handled_special = false;
                     if let Some((note, side)) = plus.as_ref().map(|x| &x.0).zip(over_plus) {
                         self.add_adjacent_note(ctx, note, side as u8);
                         handled_special = true;
                     }
-                    if self.workspace == Workspace::Moodboard && self.tool == Tool::Arrow {
+                    if self.has_tools() && self.tool == Tool::Arrow {
                         if let Some(ref hid) = self.hovered_id.clone() {
-                            if let Some(target) = self.active_board().items.iter().find(|i| &i.id == hid && i.r#type != "arrow" && i.r#type != "separator").cloned() {
+                            if let Some(target) = self.active_board().items.iter().find(|i| &i.id == hid && !matches!(i.r#type.as_str(), "arrow" | "separator" | "stroke")).cloned() {
                                 for side in 0..4u8 {
                                     let (ap, norm) = item_anchor_world(&target, side);
                                     let sp = self.world_to_screen(ap) + norm * 16.0;
@@ -1009,6 +1066,7 @@ impl RefboardApp {
                         }
                     } else if let Some((id, handle)) = hover_handle {
                         if let Some(it) = self.active_board().items.iter().find(|i| i.id == id).cloned() {
+                            let corner = handle.sx_sy().0 != 0.0 && handle.sx_sy().1 != 0.0;
                             self.interaction = Some(Interaction::Resize {
                                 from: pos,
                                 moved: false,
@@ -1017,11 +1075,11 @@ impl RefboardApp {
                                 start_world: self.screen_to_world(pos),
                                 orig: (it.x, it.y, it.w, it.h, it.rotation),
                                 aspect: it.w / it.h.max(1.0),
-                                keep_aspect: it.r#type == "image",
-                                orig_font: base_font(&it),
+                                keep_aspect: it.r#type == "image" || (ink::is_stroke(&it) && corner),
+                                orig_font: if ink::is_stroke(&it) { ink::width_of(&it) } else { base_font(&it) },
                             });
                         }
-                    } else if self.workspace == Workspace::Moodboard && self.tool != Tool::Select {
+                    } else if self.has_tools() && self.tool != Tool::Select {
                         let sw = self.screen_to_world(pos);
                         self.interaction = Some(Interaction::Draw {
                             tool: self.tool,
@@ -1031,7 +1089,7 @@ impl RefboardApp {
                         });
                     } else if let Some(hx) = self.hit_image_swatch(sorted_idx, pos) {
                         self.copy_text(&hx, &format!("Copied {hx}"));
-                    } else if let Some(hit_id) = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos)).map(|i| i.id.clone()) {
+                    } else if let Some(hit_id) = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos), ink::REACH / self.vp.zoom).map(|i| i.id.clone()) {
                         if shift {
                             self.toggle_selected(&hit_id, ctrl);
                         } else if ctrl {
@@ -1122,11 +1180,19 @@ impl RefboardApp {
                     if !*moved && vec2(dx, dy).length() * self.vp.zoom > 3.0 {
                         *moved = true;
                         self.picker = None;
-                        self.push_undo();
+                        if alt {
+                            self.drag_copies(items, others);
+                        } else {
+                            self.push_undo();
+                        }
                     }
                     if *moved {
                         self.snap_guides.clear();
-                        if self.state.settings.snap_enabled && !others.is_empty() && !alt {
+                        if shift {
+                            let along = Vec2::angled((dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4);
+                            let d = along * along.dot(vec2(dx, dy));
+                            (dx, dy) = (d.x, d.y);
+                        } else if self.state.settings.snap_enabled && !others.is_empty() && !ctrl {
                             let (mut min_x, mut min_y, mut max_x, mut max_y) =
                                 (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
                             for it in items.iter() {
@@ -1202,6 +1268,8 @@ impl RefboardApp {
                     let (sx, sy) = handle.sx_sy();
                     let (min_w, min_h) = (ow.clamp(1.0, 32.0), oh.clamp(1.0, 24.0));
                     let lock = if *keep_aspect { !shift } else { shift };
+                    // from the centre both sides move
+                    let (ldx, ldy) = if alt { (ldx * 2.0, ldy * 2.0) } else { (ldx, ldy) };
 
                     let mut nw = if sx != 0.0 { (ow + sx * ldx).max(min_w) } else { ow };
                     let mut nh = if sy != 0.0 { (oh + sy * ldy).max(min_h) } else { oh };
@@ -1232,18 +1300,24 @@ impl RefboardApp {
                         fit_text(it, ctx);
                         (nw, nh) = (it.w, it.h);
                     }
-                    let dlx = sx * (nw - ow) * 0.5;
-                    let dly = sy * (nh - oh) * 0.5;
+                    let side = if alt { 0.0 } else { 0.5 };
+                    let dlx = sx * (nw - ow) * side;
+                    let dly = sy * (nh - oh) * side;
                     let ncx = (ox + ow * 0.5) + dlx * cos - dly * sin;
                     let ncy = (oy + oh * 0.5) + dlx * sin + dly * cos;
                     if let Some(it) = self.active_board_mut().items.iter_mut().find(|x| &x.id == item_id) {
                         if let Some(f) = &fitted {
                             (it.auto_width, it.font_size, it.min_h) = (f.auto_width, f.font_size, f.min_h);
                         }
-                        it.x = (ncx - nw * 0.5).round();
-                        it.y = (ncy - nh * 0.5).round();
-                        it.w = nw.round();
-                        it.h = nh.round();
+                        if ink::is_stroke(it) {
+                            (it.x, it.y, it.w, it.h) = (ncx - nw * 0.5, ncy - nh * 0.5, nw, nh);
+                            it.thickness = Some(if lock { *orig_font * nw / ow } else { *orig_font });
+                        } else {
+                            it.x = (ncx - nw * 0.5).round();
+                            it.y = (ncy - nh * 0.5).round();
+                            it.w = nw.round();
+                            it.h = nh.round();
+                        }
                     }
                     ctx.set_cursor_icon(handle.resize_cursor(orot));
                 }
@@ -1277,6 +1351,14 @@ impl RefboardApp {
                         }
                     }
                 }
+                Some(now @ (Interaction::Ink { .. } | Interaction::Erase { .. })) => self.move_ink(ctx, now),
+                Some(Interaction::Zoom { at, last, moved }) => {
+                    *moved |= (pos.x - at.x).abs() > 3.0;
+                    if *moved {
+                        self.scrub_zoom(*at, ((pos.x - *last) * 0.01).exp());
+                        *last = pos.x;
+                    }
+                }
                 Some(Interaction::Marquee { .. }) => {}
                 None => {}
             }
@@ -1284,13 +1366,18 @@ impl RefboardApp {
         }
 
         let pan_released = !primary_down && !middle_down && matches!(self.interaction, Some(Interaction::Pan { .. }));
-        if pan_released || primary_released || (!primary_down && matches!(self.interaction, Some(Interaction::Drag { .. } | Interaction::Resize { .. } | Interaction::Rotate { .. } | Interaction::Draw { .. } | Interaction::Marquee { .. } | Interaction::ConnectorEnd { .. }))) {
+        if pan_released || primary_released || (!primary_down && matches!(self.interaction, Some(Interaction::Drag { .. } | Interaction::Resize { .. } | Interaction::Rotate { .. } | Interaction::Draw { .. } | Interaction::Marquee { .. } | Interaction::ConnectorEnd { .. } | Interaction::Ink { .. } | Interaction::Erase { .. } | Interaction::Zoom { .. }))) {
             if let Some(done) = self.interaction.take() {
                 self.snap_guides.clear();
                 match done {
                     Interaction::Pan { .. } => {
                         self.sync_vp_to_board();
                         self.schedule_view_save();
+                    }
+                    Interaction::Zoom { at, moved, .. } => {
+                        if !moved {
+                            self.zoom_at(at, if alt { 1.0 / 1.5 } else { 1.5 });
+                        }
                     }
                     Interaction::Drag { moved, items, .. } if moved => {
                         self.schedule_save();
@@ -1327,6 +1414,7 @@ impl RefboardApp {
                             self.create_tool_item_at(tool, start_world);
                         }
                     }
+                    done @ (Interaction::Ink { .. } | Interaction::Erase { .. }) => self.finish_ink(done, shift),
                     Interaction::Marquee { start_world, .. } => {
                         if let Some(p) = ptr_pos {
                             let end_w = self.screen_to_world(p);

@@ -71,6 +71,12 @@ pub enum Icon {
     Folder,
     Search,
     Settings,
+    Whiteboard,
+    Brush,
+    Zoom,
+    Highlighter,
+    Eraser,
+    Ellipse,
 }
 
 fn s_pt(rect: Rect, x: f32, y: f32) -> Pos2 {

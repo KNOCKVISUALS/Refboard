@@ -667,7 +667,8 @@ mod tests {
         let drawn = t.elapsed();
         save(&out, &d.join("out.png")).unwrap();
         println!("{w} x {h}: drawn in {drawn:?}, saved after {:?}", t.elapsed());
-        assert!(drawn.as_secs() < 30, "{drawn:?}");
+        // an unoptimized build on a slow virtual mac needs 33
+        assert!(drawn.as_secs() < 60, "{drawn:?}");
         let _ = fs::remove_dir_all(d);
     }
 }

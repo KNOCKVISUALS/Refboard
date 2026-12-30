@@ -62,7 +62,7 @@ fn pack(boxes: &[BoxIn], gap: f32, aspect: f32) -> Vec<Placed> {
         let (placed, w, h) = skyline(boxes, &order, gap, strip);
         let skew = ((w / h) / aspect).ln().abs();
         let score = w * h * (1.0 + 0.3 * skew);
-        if best.as_ref().map_or(true, |b| score < b.0) {
+        if best.as_ref().is_none_or(|b| score < b.0) {
             best = Some((score, placed));
         }
     }
@@ -90,7 +90,7 @@ fn skyline(boxes: &[BoxIn], order: &[usize], gap: f32, strip: f32) -> (Vec<Place
                 }
                 y = y.max(seg.1);
             }
-            if best.map_or(true, |b| y < b.0 - EPS) {
+            if best.is_none_or(|b| y < b.0 - EPS) {
                 best = Some((y, x));
             }
         }
@@ -447,7 +447,7 @@ fn smart_once(boxes: &[BoxIn], at: &[(f32, f32)], gap: f32, aspect: f32) -> Opti
     let mut best: Option<(f32, Quality, Vec<Spot>)> = None;
     let mut consider = |spots: Vec<Spot>| {
         let q = judge(&spots, &nat, gap, aspect);
-        if best.as_ref().map_or(true, |b| q.cost() < b.0) {
+        if best.as_ref().is_none_or(|b| q.cost() < b.0) {
             best = Some((q.cost(), q, spots));
         }
     };

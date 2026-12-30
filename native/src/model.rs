@@ -30,16 +30,15 @@ pub struct AppState {
     pub active_board_id: String,
     #[serde(default)]
     pub settings: Settings,
-    #[serde(default)]
-    pub collections: Vec<Collection>,
-    #[serde(default)]
-    pub palettes: Vec<SavedPalette>,
+    /// Lists from older versions. Nothing shows them, they only stay in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palettes: Vec<serde_json::Value>,
     #[serde(default)]
     pub assets: Vec<Asset>,
     #[serde(default)]
     pub boards: Vec<Board>,
-    #[serde(default, rename = "_v12Clean")]
-    pub v12_clean: bool,
 }
 
 fn default_version() -> u32 {
@@ -53,8 +52,6 @@ pub struct Settings {
     pub grid_mode: String,
     #[serde(default = "default_true")]
     pub snap_enabled: bool,
-    #[serde(default = "default_true")]
-    pub show_captions: bool,
     #[serde(default = "default_true")]
     pub auto_save: bool,
     #[serde(default = "default_one")]
@@ -71,6 +68,9 @@ pub struct Settings {
     pub motion: String,
     #[serde(default)]
     pub welcomed: bool,
+    /// Boards made before a board could follow the theme have moved over.
+    #[serde(default)]
+    pub boards_follow: bool,
     #[serde(default)]
     pub show_fps: bool,
     #[serde(default = "default_true")]
@@ -89,12 +89,26 @@ pub struct Settings {
     pub key_eyedropper: String,
 }
 
+impl AppState {
+    /// Boards that still have the old default background take the one of the theme, once.
+    pub fn follow_theme(&mut self) {
+        if std::mem::replace(&mut self.settings.boards_follow, true) {
+            return;
+        }
+        for b in &mut self.boards {
+            let sample = b.background == "bg-graphite" && b.preset == "brand-identity";
+            if b.background == "bg-charcoal" || sample {
+                b.background = BG_THEME.into();
+            }
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             grid_mode: default_grid(),
             snap_enabled: true,
-            show_captions: true,
             auto_save: true,
             canvas_opacity: 1.0,
             pin_topbar: false,
@@ -103,6 +117,7 @@ impl Default for Settings {
             auto_update: true,
             motion: default_motion(),
             welcomed: false,
+            boards_follow: true,
             show_fps: false,
             close_to_tray: true,
             tray_told: false,
@@ -144,28 +159,6 @@ fn default_key_eyedropper() -> String {
 }
 fn default_theme() -> String {
     "studio".into()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Collection {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub created_at: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedPalette {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub colors: Vec<String>,
-    #[serde(default)]
-    pub source_asset_id: Option<String>,
-    #[serde(default)]
-    pub created_at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,7 +254,7 @@ fn default_accent_hex() -> String {
     "#3892BA".into()
 }
 fn default_bg() -> String {
-    "bg-charcoal".into()
+    BG_THEME.into()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -365,6 +358,11 @@ pub struct BoardItem {
     pub y2: Option<f32>,
     #[serde(default)]
     pub thickness: Option<f32>,
+    /// The path of a stroke, as parts of its width and height.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
     #[serde(default)]
     pub start_item_id: Option<String>,
     #[serde(default)]
@@ -439,6 +437,8 @@ impl BoardItem {
             x2: None,
             y2: None,
             thickness: None,
+            points: Vec::new(),
+            opacity: None,
             start_item_id: None,
             start_side: None,
             end_item_id: None,
@@ -483,6 +483,7 @@ impl UndoSnapshot {
 pub enum Workspace {
     Reference,
     Moodboard,
+    Whiteboard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,8 +497,16 @@ pub enum Tool {
     Section,
     Separator,
     Shape,
+    Ellipse,
     Arrow,
+    Zoom,
+    Brush,
+    Highlighter,
+    Eraser,
 }
+
+/// The background that takes its colour from the theme. The others stay as they are in every theme.
+pub const BG_THEME: &str = "bg-theme";
 
 pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
     ("bg-pure-dark", "Pure Black", Color32::from_rgb(0x00, 0x00, 0x00)),
@@ -509,6 +518,9 @@ pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
 ];
 
 pub fn bg_color(id: &str) -> Color32 {
+    if id == BG_THEME {
+        return crate::theme::th().board;
+    }
     for (bid, _, col) in PS_BACKGROUNDS {
         if *bid == id {
             return *col;
@@ -517,8 +529,38 @@ pub fn bg_color(id: &str) -> Color32 {
     Color32::from_rgb(0x1D, 0x1D, 0x1D)
 }
 
+/// How light a board is. The two greys in the middle need stronger inks than the ends.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tone {
+    Dark,
+    Medium,
+    Gray,
+    Light,
+}
+
+impl Tone {
+    pub fn of(id: &str) -> Self {
+        match id {
+            "bg-warm-dark" => Self::Medium,
+            "bg-slate" => Self::Gray,
+            "bg-studio-light" => Self::Light,
+            BG_THEME if crate::theme::th().light => Self::Light,
+            _ => Self::Dark,
+        }
+    }
+
+    pub fn light(self) -> bool {
+        matches!(self, Self::Gray | Self::Light)
+    }
+
+    /// The colour of quiet words that lie on the bare board.
+    pub fn quiet(self) -> Color32 {
+        Color32::from_gray([0xA8, 0xD8, 0x44, 0x54][self as usize])
+    }
+}
+
 pub fn is_light_bg(id: &str) -> bool {
-    id == "bg-slate" || id == "bg-studio-light"
+    Tone::of(id).light()
 }
 
 pub const STICKY_TONES: &[(&str, &str, &str, &str)] = &[
@@ -652,18 +694,7 @@ pub fn default_state() -> AppState {
         version: 1,
         active_board_id: ref_id.clone(),
         settings: Settings::default(),
-        collections: vec![
-            Collection {
-                id: "col_inspiration".into(),
-                name: "General Inspiration".into(),
-                created_at: t,
-            },
-            Collection {
-                id: "col_type".into(),
-                name: "Typography & Print".into(),
-                created_at: t,
-            },
-        ],
+        collections: vec![],
         palettes: vec![],
         assets: vec![],
         boards: vec![
@@ -672,7 +703,7 @@ pub fn default_state() -> AppState {
                 name: "Studio References".into(),
                 preset: "art-direction".into(),
                 color: "#3892BA".into(),
-                background: "bg-charcoal".into(),
+                background: BG_THEME.into(),
                 grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,
@@ -684,7 +715,7 @@ pub fn default_state() -> AppState {
                 name: "Brand Direction 01".into(),
                 preset: "brand-identity".into(),
                 color: "#D8A04A".into(),
-                background: "bg-graphite".into(),
+                background: BG_THEME.into(),
                 grayscale: false,
                 viewport: Viewport::default(),
                 created_at: t,
@@ -692,7 +723,6 @@ pub fn default_state() -> AppState {
                 items: vec![sec, hdg, txt, sep, st, sw1, sw2, sw3],
             },
         ],
-        v12_clean: true,
     }
 }
 

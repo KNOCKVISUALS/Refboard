@@ -48,6 +48,8 @@ impl RefboardApp {
                 items.iter().filter(|i| i.r#type != "section" && (locked_too || !i.locked) && inside(i)).map(|i| i.id.clone()),
             );
         }
+        let hosts: Vec<String> = all.iter().cloned().collect();
+        all.extend(self.with_ink(&hosts, locked_too));
         all
     }
 
@@ -275,7 +277,7 @@ mod tests {
         r.app.selected = vec![id[2].clone(), id[3].clone()];
         r.key(Key::ArrowLeft, Modifiers::NONE);
         assert_eq!((at(&r, 2), r.app.undo_stack.len()), ((-1.0, 0.0), steps + 1));
-        r.key(Key::CloseBracket, Modifiers::NONE);
+        r.key(Key::CloseBracket, Modifiers::CTRL | Modifiers::SHIFT);
         r.key(Key::ArrowLeft, Modifiers::NONE);
         assert_eq!(r.app.undo_stack.len(), steps + 3);
 

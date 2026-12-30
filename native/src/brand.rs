@@ -2,9 +2,17 @@ use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2
 
 pub const TAGLINE: &str = "Your references, pinned up while you work.";
 
-pub const CORAL: Color32 = Color32::from_rgb(0xEA, 0x55, 0x2F);
-pub const MARIGOLD: Color32 = Color32::from_rgb(0xF7, 0xB5, 0x3E);
-const MARIGOLD_BACK: Color32 = Color32::from_rgb(0xE0, 0x93, 0x1F);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Inks {
+    coral: Color32,
+    note: Color32,
+    back: Color32,
+}
+
+/// The master, for dark surfaces. App icons and installer art always use it, because nobody knows what they stand on.
+const ON_DARK: Inks = Inks { coral: Color32::from_rgb(0xEA, 0x55, 0x2F), note: Color32::from_rgb(0xF7, 0xB5, 0x3E), back: Color32::from_rgb(0xE0, 0x93, 0x1F) };
+/// Deeper, because the marigold fades away on a light surface.
+const ON_LIGHT: Inks = Inks { coral: Color32::from_rgb(0xD6, 0x3E, 0x1A), note: Color32::from_rgb(0xE2, 0x87, 0x0C), back: Color32::from_rgb(0xB5, 0x64, 0x1B) };
 pub const PAPER: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xE6);
 #[cfg(test)]
 pub const INK: Color32 = Color32::from_rgb(0x1C, 0x1D, 0x21);
@@ -58,12 +66,22 @@ pub fn rounded(corners: &[(f32, f32, f32)]) -> Vec<Pos2> {
     out
 }
 
+impl Inks {
+    /// The set of the theme, blended while the theme changes.
+    fn now() -> Self {
+        let t = crate::theme::th().lightness();
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        let c = |a: Color32, b: Color32| Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()));
+        Self { coral: c(ON_DARK.coral, ON_LIGHT.coral), note: c(ON_DARK.note, ON_LIGHT.note), back: c(ON_DARK.back, ON_LIGHT.back) }
+    }
+}
+
 fn land(t: f32, from: f32, to: f32) -> f32 {
     let x = ((t - from) / (to - from)).clamp(0.0, 1.0) - 1.0;
     1.0 + 2.4 * x * x * x + 1.4 * x * x
 }
 
-fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
+fn tiles(px: f32, t: f32, inks: Inks) -> Vec<(Vec<Pos2>, Color32)> {
     let g = Grid::new(px);
     let u = g.unit();
     let round = (1.5 * u).max(0.8);
@@ -85,11 +103,11 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
     };
 
     let stem = rounded(&[(g.l, g.t, round), (g.stem_r, g.t, round), (g.stem_r, g.b, round), (g.l, g.b, round)]);
-    put(stem, CORAL, land(t, 0.0, 0.42), vec2(-3.0, -9.0), -0.35);
+    put(stem, inks.coral, land(t, 0.0, 0.42), vec2(-3.0, -9.0), -0.35);
 
     let h = (g.bowl_b - g.t) * 0.5;
     let bowl = rounded(&[(g.bowl_l, g.t, round), (g.r, g.t, h - 0.01), (g.r, g.bowl_b, h - 0.01), (g.bowl_l, g.bowl_b, round)]);
-    put(bowl, CORAL, land(t, 0.14, 0.56), vec2(10.0, -4.0), 0.45);
+    put(bowl, inks.coral, land(t, 0.14, 0.56), vec2(10.0, -4.0), 0.45);
 
     let peel = ((t - 0.66) / 0.34).clamp(0.0, 1.0);
     let peel = 1.0 - (1.0 - peel).powi(3);
@@ -103,13 +121,13 @@ fn tiles(px: f32, t: f32) -> Vec<(Vec<Pos2>, Color32)> {
         note.push((g.r, g.note_t, 0.0));
     }
     note.extend([(g.r, g.b, small), (g.bowl_l, g.b, round)]);
-    put(rounded(&note), MARIGOLD, p, vec2(6.0, 9.0), -0.5);
+    put(rounded(&note), inks.note, p, vec2(6.0, 9.0), -0.5);
     if peel > 0.05 && px >= 28.0 {
         let (a, b) = (pos2(g.r - cut, g.note_t), pos2(g.r, g.note_t + drop));
         let d = (b - a).normalized();
         let v = pos2(g.r, g.note_t) - a;
         let tip = a + d * (2.0 * v.dot(d)) - v;
-        put(rounded(&[(a.x, a.y, small * 0.6), (b.x, b.y, small * 0.6), (tip.x, tip.y, round * 0.7)]), MARIGOLD_BACK, 1.0, Vec2::ZERO, 0.0);
+        put(rounded(&[(a.x, a.y, small * 0.6), (b.x, b.y, small * 0.6), (tip.x, tip.y, round * 0.7)]), inks.back, 1.0, Vec2::ZERO, 0.0);
     }
 
     let pin = land(t, 0.52, 0.86);
@@ -133,7 +151,7 @@ pub fn mark(p: &Painter, r: Rect, t: f32) {
     let (px, snap) = if t >= 1.0 && px < 72.0 { (px.round(), true) } else { (px, false) };
     let o = r.center() - Vec2::splat(px / ppp * 0.5);
     let o = if snap { pos2((o.x * ppp).round() / ppp, (o.y * ppp).round() / ppp) } else { o };
-    for (pts, col) in tiles(px, t) {
+    for (pts, col) in tiles(px, t, Inks::now()) {
         p.add(Shape::convex_polygon(pts.into_iter().map(|q| o + q.to_vec2() / ppp).collect(), col, Stroke::NONE));
     }
 }
@@ -284,7 +302,11 @@ mod assets {
     }
 
     pub fn draw_mark(img: &mut RgbaImage, at: Vec2, px: f32, t: f32) {
-        for (pts, col) in tiles(px, t) {
+        draw_mark_in(img, at, px, t, ON_DARK);
+    }
+
+    fn draw_mark_in(img: &mut RgbaImage, at: Vec2, px: f32, t: f32, inks: Inks) {
+        for (pts, col) in tiles(px, t, inks) {
             poly(img, &pts.iter().map(|q| *q + at).collect::<Vec<_>>(), col);
         }
     }
@@ -405,6 +427,21 @@ mod assets {
     }
 
     #[test]
+    fn the_mark_stands_out_in_every_theme() {
+        use crate::theme::{tests::contrast, THEMES};
+        for t in THEMES {
+            crate::theme::set(*t);
+            let inks = Inks::now();
+            assert_eq!(inks, if t.light { ON_LIGHT } else { ON_DARK }, "{}", t.id);
+            assert!(contrast(PAPER, inks.coral) >= 3.0);
+            for bg in [t.chrome, t.elevated, t.well, t.board] {
+                assert!(contrast(inks.coral, bg) >= 2.9, "{}: the stem on {bg:?}", t.id);
+                assert!(contrast(inks.note, bg) >= 1.8, "{}: the note on {bg:?}", t.id);
+            }
+        }
+    }
+
+    #[test]
     #[ignore]
     fn brand_assets() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
@@ -422,11 +459,11 @@ mod assets {
             let c = if y < 500 { INK } else { Color32::from_rgb(0xF4, 0xF3, 0xF0) };
             Rgba([c.r(), c.g(), c.b(), 255])
         });
-        for (row, ink) in [(0.0, PAPER), (500.0, INK)] {
-            draw_mark(&mut s, vec2(30.0, row + 30.0), 256.0, 1.0);
+        for (row, ink, inks) in [(0.0, PAPER, ON_DARK), (500.0, INK, ON_LIGHT)] {
+            draw_mark_in(&mut s, vec2(30.0, row + 30.0), 256.0, 1.0, inks);
             let mut x = 320.0;
             for px in [16.0, 20.0, 24.0, 32.0, 40.0, 48.0, 64.0] {
-                draw_mark(&mut s, vec2(x, row + 40.0), px, 1.0);
+                draw_mark_in(&mut s, vec2(x, row + 40.0), px, 1.0, inks);
                 x += px + 20.0;
             }
             for (i, px) in [16u32, 24, 32].into_iter().enumerate() {
@@ -447,7 +484,7 @@ mod assets {
             draw_wordmark(&mut s, pos2(760.0, row + 440.0), 20.0, ink);
             for i in 0..6u32 {
                 let t = (i + 1) as f32 / 6.0;
-                draw_mark(&mut s, vec2(990.0 + (i % 3) as f32 * 160.0, row + 40.0 + (i / 3) as f32 * 160.0), 110.0, t);
+                draw_mark_in(&mut s, vec2(990.0 + (i % 3) as f32 * 160.0, row + 40.0 + (i / 3) as f32 * 160.0), 110.0, t, inks);
             }
         }
         s.save(std::env::var("BRAND_SHEET").unwrap_or("brand-sheet.png".into())).unwrap();
@@ -500,7 +537,7 @@ mod assets {
             Sticky, Swatch, Section, Square, Arrow, Fit, Target, Copy, Trash, Lock, Unlock, Undo, Redo, RotateCw, RotateCcw, BringFront, SendBack,
             Group, Ungroup, AlignLeft, AlignCenterH, AlignRight, AlignTop, AlignCenterV, AlignBottom, DistH, DistV, Maximize, Palette,
             Shuffle, Link, X, Bold, Italic, Underline, Strikethrough, BulletList, Crop, FlipH, FlipV, Contrast, Eyedropper, ClickThrough,
-            Pack, AutoArrange, Grid, Rows, Columns, Export, Folder, Search,
+            Pack, AutoArrange, Grid, Rows, Columns, Export, Folder, Search, Whiteboard, Brush, Zoom, Highlighter, Eraser, Ellipse,
         ];
         let img = paint_egui(vec2(360.0, 168.0), 1.5, INK, |p| {
             for (i, icon) in ALL.iter().enumerate() {

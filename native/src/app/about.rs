@@ -7,7 +7,7 @@ const REPO: &str = "https://github.com/KNOCKVISUALS/Refboard";
 impl RefboardApp {
     pub(super) fn about_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let w = ui.available_width().min(420.0);
+        let w = ui.available_width();
 
         let (card, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click());
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -29,10 +29,10 @@ impl RefboardApp {
         for (x, y) in (0..=ny).flat_map(|y| (0..=nx).map(move |x| (x, y))) {
             let c = first + vec2(x as f32, y as f32) * step;
             if card.shrink(5.0).contains(c) {
-                p.circle_filled(c, 0.8, th().ink(26));
+                p.circle_filled(c, 0.8, th().ink(EDGE));
             }
         }
-        p.rect_stroke(card, R_MD, Stroke::new(1.0_f32, th().ink(18)), StrokeKind::Inside);
+        p.rect_stroke(card, R_MD, Stroke::new(1.0_f32, th().ink(LINE)), StrokeKind::Inside);
 
         let (side, size, gap) = (68.0_f32.min(w * 0.2), 38.0_f32.min(w * 0.11), 18.0_f32.min(w * 0.05));
         let word = brand::wordmark_width(size);
@@ -43,36 +43,32 @@ impl RefboardApp {
         brand::wordmark(&p, pos2(left + side + gap, card.center().y), size, th().text);
 
         ui.add_space(12.0);
-        ui.label(egui::RichText::new(brand::TAGLINE).font(crate::fonts::strong(14.0)).color(th().text));
+        ui.label(say(brand::TAGLINE, ty::head(), th().text));
         ui.add_space(2.0);
         ui.label(
-            egui::RichText::new(on_mac("Reference and moodboard canvas for Windows.", "Reference and moodboard canvas for Mac."))
-                .size(12.0)
-                .color(th().text_sec),
+            say(on_mac("Reference and moodboard canvas for Windows.", "Reference and moodboard canvas for Mac."), ty::body(), th().text_sec),
         );
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new(format!("Version {}", updater::CURRENT)).size(12.0).color(th().text_sec));
-        ui.add_space(10.0);
+        ui.label(say(format!("Version {}", updater::CURRENT), ty::body(), th().text_sec));
+        ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let half = (w - 8.0) * 0.5;
             for (label, url) in [("GitHub", REPO), ("Release notes", updater::RELEASES_PAGE)] {
-                if ui_pill_btn(ui, label, half, false, true).on_hover_text(url).clicked() {
+                if text_btn(ui, label).on_hover_text(url).clicked() {
                     let _ = open::that(url);
                 }
             }
         });
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("Icons").font(crate::fonts::strong(12.0)).color(th().text));
+        group_sep(ui);
+        ui.label(say("Icons", ty::label(), th().text));
         ui.add_space(2.0);
         ui.label(
-            egui::RichText::new("Solar by 480 Design (CC BY 4.0) and Vadivam by Praveen Juge (MIT), both changed a little for Refboard.")
-                .size(12.0)
-                .color(th().text_sec),
+            say("Solar by 480 Design (CC BY 4.0) and Vadivam by Praveen Juge (MIT), both changed a little for Refboard.", ty::small(), th().text_sec),
         );
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(egui::RichText::new("Full notices").size(12.0).color(th().text_sec)).id_salt("notices").show(ui, |ui| {
-            ui.label(egui::RichText::new(include_str!("../../THIRD-PARTY-NOTICES.txt")).size(11.0).color(th().text_sec));
+        // egui centres the triangle in the indent; this puts it at the left edge
+        ui.spacing_mut().indent = 12.0;
+        egui::CollapsingHeader::new(say("Full notices", ty::small(), th().text_sec)).id_salt("notices").show(ui, |ui| {
+            ui.label(say(include_str!("../../THIRD-PARTY-NOTICES.txt"), ty::small(), th().text_sec));
         });
     }
 }

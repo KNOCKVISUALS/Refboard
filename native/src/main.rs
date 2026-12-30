@@ -17,6 +17,7 @@ mod mem;
 mod model;
 mod palette;
 mod picture;
+mod pins;
 mod refb;
 mod screen_pick;
 mod storage;

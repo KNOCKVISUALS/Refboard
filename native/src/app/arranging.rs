@@ -78,7 +78,7 @@ fn clear_spot(block: Rect, obstacles: &[Rect], gap: f32) -> Pos2 {
             pos2(block.left(), below), pos2(o.left(), below), pos2(block.left(), above), pos2(o.left(), above),
         ] {
             let d = (p - block.min).length();
-            if best.map_or(true, |b| d < b.0) && free(Rect::from_min_size(p, size)) {
+            if best.is_none_or(|b| d < b.0) && free(Rect::from_min_size(p, size)) {
                 best = Some((d, p));
             }
         }
@@ -107,6 +107,7 @@ impl RefboardApp {
         let movable = |i: &BoardItem| {
             !i.locked
                 && !matches!(i.r#type.as_str(), "arrow" | "separator" | "section")
+                && (!ink::is_stroke(i) || i.group_id.is_some())
                 && !i.group_id.as_deref().is_some_and(|g| frozen.contains(g))
         };
         let inside = |s: &BoardItem, i: &BoardItem| item_rect(s).contains(item_rect(i).center());
@@ -131,7 +132,7 @@ impl RefboardApp {
             units = into_units(&targets, false);
         }
         if units.len() < 2 {
-            self.show_toast("Need at least two unlocked items to arrange", false);
+            self.show_toast("Select two or more unlocked items first", false);
             return;
         }
 
@@ -177,6 +178,12 @@ impl RefboardApp {
         let mut origin = if tidy { bounds.min } else { (bounds.center() - size * 0.5).round() };
         const PAD: f32 = 20.0;
         const HEAD: f32 = 34.0;
+        // a drawing on a picture goes where the picture goes
+        let riding: Vec<(String, String)> = ink::riders(items)
+            .into_iter()
+            .filter(|(s, host)| !s.locked && s.group_id.is_none() && targets.iter().any(|t| t.id == host.id))
+            .map(|(s, host)| (s.id.clone(), host.id.clone()))
+            .collect();
         let mut grow = None;
         if let Some(s) = home {
             let r = item_rect(s);
@@ -192,7 +199,7 @@ impl RefboardApp {
             let obstacles: Vec<Rect> = items
                 .iter()
                 .filter(|i| !matches!(i.r#type.as_str(), "arrow" | "separator"))
-                .filter(|i| !targets.iter().any(|t| t.id == i.id))
+                .filter(|i| !targets.iter().any(|t| t.id == i.id) && !riding.iter().any(|(s, _)| s == &i.id))
                 .map(bounds_of)
                 .filter(|r| whole_board || !r.intersects(bounds))
                 .collect();
@@ -218,6 +225,12 @@ impl RefboardApp {
             }
         }
         let n = moves.len();
+        let center = |id: &str| items.iter().find(|i| i.id == id).map(|i| item_rect(i).center());
+        for (stroke, host) in riding {
+            let (Some(at), Some(from), Some(&(to, k))) = (center(&stroke), center(&host), moves.get(&host)) else { continue };
+            rank.insert(stroke.clone(), rank[&host]);
+            moves.insert(stroke, (to + (at - from) * k, k));
+        }
         let last = units.len().max(2) as f32 - 1.0;
         self.push_undo();
         let mut glide = HashMap::new();
@@ -233,6 +246,9 @@ impl RefboardApp {
             let from = shown.as_ref().and_then(|g| g.rect_at(it, now)).unwrap_or_else(|| item_rect(it));
             it.w *= k;
             it.h *= k;
+            if ink::is_stroke(it) {
+                it.thickness = Some(ink::width_of(it) * k);
+            }
             it.x = c.x - it.w * 0.5;
             it.y = c.y - it.h * 0.5;
             let delay = rank.get(&it.id).map_or(0.0, |&r| r as f32 / last * GLIDE_STAGGER);
@@ -284,15 +300,14 @@ impl RefboardApp {
 
     pub(super) fn arrange_buttons(&mut self, ui: &mut egui::Ui) -> bool {
         let mut hit = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        icon_row(ui, |ui| {
             for (layout, icon, tip) in [
                 (Layout::Pack, Icon::Pack, "Pack tightly, keep sizes"),
                 (Layout::Grid, Icon::Grid, "Even grid"),
                 (Layout::Rows, Icon::Rows, "Rows of equal height"),
                 (Layout::Columns, Icon::Columns, "Columns of equal width"),
             ] {
-                if ui_icon_btn(ui, icon, 15.0, 28.0, false, false, tip).clicked() {
+                if ui_icon_btn(ui, icon, 16.0, ROW, false, false, tip).clicked() {
                     self.arrange_items(layout);
                     hit = true;
                 }
@@ -302,25 +317,20 @@ impl RefboardApp {
     }
 
     pub(super) fn respace_slider(&mut self, ui: &mut egui::Ui) {
-        if self.gap_slider(ui) {
+        if self.gap_slider(ui, say("Spacing", ty::small(), th().text_sec)) {
             self.arrange_with(self.last_layout, true);
         }
     }
 
-    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui) -> bool {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Spacing").size(11.0).color(th().text_sec));
-            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(60.0);
-            let slider = egui::Slider::new(&mut self.state.settings.arrange_gap, 0.0..=80.0).step_by(1.0).fixed_decimals(0);
-            let r = ui.add(slider);
-            if r.changed() {
-                self.gap_changed = true;
-                self.schedule_save();
-            }
-            let typing = ui.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
-            !r.dragged() && !typing && std::mem::take(&mut self.gap_changed)
-        })
-        .inner
+    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui, label: egui::RichText) -> bool {
+        let gap = &mut self.state.settings.arrange_gap;
+        let r = slide_row_as(ui, label, gap, 0.0..=80.0, false, "px");
+        if r.changed() {
+            *gap = gap.round();
+            self.gap_changed = true;
+            self.schedule_save();
+        }
+        !r.dragged() && !commands::typing(ui.ctx()) && std::mem::take(&mut self.gap_changed)
     }
 }
 

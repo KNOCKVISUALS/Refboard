@@ -1,13 +1,12 @@
 // winit only takes files. Chrome and Edge drag a picture as file contents without a file, so this
 // takes the window over from winit and reads files, file contents and the picture's address.
 
+use crate::pins::{self, ADDRESS};
 use eframe::egui::{pos2, DroppedFile, Event, HoveredFile, RawInput};
 use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-
-pub const ADDRESS: &str = "text/uri-list";
 
 const CF_HDROP: u16 = 15;
 const TYMED_HGLOBAL: u32 = 1;
@@ -179,8 +178,8 @@ unsafe fn picture_bytes(data: Data, index: i32) -> Option<Vec<u8>> {
     get(data, Format::new(format_id("FileContents"), index, TYMED_ISTREAM | TYMED_HGLOBAL))?.bytes()
 }
 
-unsafe fn picture_address(data: Data) -> Option<String> {
-    address_in(&String::from_utf8_lossy(&get(data, Format::new(format_id("HTML Format"), -1, TYMED_HGLOBAL))?.bytes()?))
+unsafe fn picture_addresses(data: Data) -> Option<Vec<String>> {
+    addresses_in(&String::from_utf8_lossy(&get(data, Format::new(format_id("HTML Format"), -1, TYMED_HGLOBAL))?.bytes()?))
 }
 
 // a dragged link has a .url file here, so the name decides
@@ -196,10 +195,23 @@ fn picture_in(group: &[u8]) -> Option<(i32, String)> {
     })
 }
 
-// only a dragged picture starts with its own tag, a dragged piece of a page does not count
-fn address_in(html: &str) -> Option<String> {
-    let tag = html.split_once("<!--StartFragment-->")?.1.trim_start().strip_prefix("<img")?;
-    let url = tag.split_once(" src=\"")?.1.split_once('"')?.0.replace("&amp;", "&");
+// a dragged picture starts with its own tag, or with the link around it if something covers the picture.
+// a dragged piece of a page does not count
+fn addresses_in(html: &str) -> Option<Vec<String>> {
+    let part = html.split_once("<!--StartFragment-->")?.1.trim_start();
+    let part = part.split_once("<!--EndFragment-->").map_or(part, |(p, _)| p);
+    let link = part.starts_with("<a ");
+    if !link && !part.starts_with("<img") {
+        return None;
+    }
+    if let Some(url) = part.split("<img").skip(1).find_map(|tag| address_of(tag, " src=\"")) {
+        return Some(pins::sizes(&url, part));
+    }
+    address_of(part, " href=\"").filter(|url| link && pins::is_pin(url)).map(|url| vec![url])
+}
+
+fn address_of(tag: &str, name: &str) -> Option<String> {
+    let url = tag.split_once(name)?.1.split_once('"')?.0.replace("&amp;", "&");
     (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
 }
 
@@ -208,7 +220,7 @@ unsafe fn hovered(data: Data) -> Vec<HoveredFile> {
     if !files.is_empty() {
         return files.into_iter().map(|p| HoveredFile { path: Some(p), ..Default::default() }).collect();
     }
-    if picture_name(data).is_some() || picture_address(data).is_some() {
+    if picture_name(data).is_some() || picture_addresses(data).is_some() {
         return vec![HoveredFile::default()];
     }
     Vec::new()
@@ -221,10 +233,10 @@ unsafe fn dropped(data: Data) -> Vec<DroppedFile> {
     }
     let picture = picture_name(data).map(|(i, name)| (name, picture_bytes(data, i).unwrap_or_default()));
     let readable = picture.as_ref().is_some_and(|(_, b)| image::guess_format(b).is_ok());
-    if !readable {
-        if let Some(name) = picture_address(data) {
-            return vec![DroppedFile { name, mime: ADDRESS.into(), ..Default::default() }];
-        }
+    // the contents are the size on the page, so a larger one goes first
+    if let Some(urls) = picture_addresses(data).filter(|urls| !readable || urls.len() > 1) {
+        let bytes = picture.filter(|_| readable).map(|(_, b)| b.into());
+        return vec![DroppedFile { name: urls.join("\n"), mime: ADDRESS.into(), bytes, ..Default::default() }];
     }
     // unreadable ones go on too, the import says what is wrong
     picture.map(|(name, b)| DroppedFile { name, bytes: Some(b.into()), ..Default::default() }).into_iter().collect()
@@ -472,6 +484,29 @@ mod tests {
             assert_eq!((shown, got.len()), (1, 1));
             assert_eq!((got[0].mime.as_str(), got[0].name.as_str()), (ADDRESS, "https://example.com/cat?w=1&h=2"));
         }
+    }
+
+    #[test]
+    fn a_pinterest_picture_arrives_with_its_larger_sizes() {
+        let at = |size: &str, ext: &str| format!("https://i.pinimg.com/{size}/aa/x1.{ext}");
+        let all = [at("originals", "png"), at("736x", "jpg"), at("236x", "jpg")].join("\n");
+        let img = format!("<img src=\"{0}\" srcset=\"{0} 1x, {1} 4x\">", at("236x", "jpg"), at("originals", "png"));
+        let pin = "https://www.pinterest.com/pin/12/";
+
+        let (shown, got) = Offer::new().names(&["x1.jpg"]).stream(&png()).html(&img).drop();
+        assert_eq!((shown, got.len()), (1, 1));
+        assert_eq!((got[0].mime.as_str(), &got[0].name), (ADDRESS, &all));
+        assert!(got[0].bytes.as_ref().unwrap().starts_with(&png()), "the small one stays as a spare");
+
+        // a layer over the picture makes it a drag of the link
+        let covered = format!("<a href=\"{pin}\" aria-label=\"Pin\">{img}<div></div></a>");
+        let (shown, got) = Offer::new().names(&["Pin.url"]).stream(b"[InternetShortcut]").html(&covered).drop();
+        assert_eq!((shown, got.len()), (1, 1));
+        assert_eq!((got[0].mime.as_str(), &got[0].name, got[0].bytes.is_none()), (ADDRESS, &all, true));
+
+        let (shown, got) = Offer::new().html(&format!("<a href=\"{pin}\">Cats</a>")).drop();
+        assert_eq!((shown, got.len()), (1, 1));
+        assert_eq!((got[0].mime.as_str(), got[0].name.as_str()), (ADDRESS, pin));
     }
 
     #[test]

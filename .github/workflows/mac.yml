@@ -1,17 +1,17 @@
 name: Mac app
 
+# release.yml starts this for pull requests, for main and for releases
 on:
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  # github has few arm machines, so only the app job waits for one
   test:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - run: cargo test --locked
@@ -28,6 +28,11 @@ jobs:
         run: |
           otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -w sdk
           test "$(otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -cE 'sdk 26')" = 2
+      - name: The package is for both kinds of Mac
+        run: |
+          pkgutil --expand dist-installer/Refboard-Mac-*.pkg expanded
+          grep 'hostArchitectures="arm64,x86_64"' expanded/Distribution
+          lipo dist-installer/Refboard.app/Contents/MacOS/refboard-native -verify_arch arm64 x86_64
       - name: Install the package
         run: |
           sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
@@ -62,9 +67,10 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
+  # an older system, on an intel mac
   older-mac:
     needs: app
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4

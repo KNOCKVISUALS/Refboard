@@ -7,7 +7,7 @@
 
 **To draw a fox, you look at pictures of foxes. Refboard puts them in one window and keeps it in front while you draw.**
 
-<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 Free for Windows and Mac. The Mac version needs macOS 11 or later.
@@ -23,7 +23,7 @@ It works the same for a game character, a tattoo, a costume, a 3D model or a roo
 
 ## Put in every picture you find
 
-Drag picture files in, or copy a picture in your browser and paste it. Then press **Auto-arrange**, and the pile becomes one tidy block.
+Drag picture files in, or copy a picture in your browser and paste it. On Windows, you can also drag a picture straight from Pinterest or another page. Then press **Auto-arrange**, and the pile becomes one tidy block.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/arrange-still.webp">
@@ -34,7 +34,7 @@ Drag picture files in, or copy a picture in your browser and paste it. Then pres
 
 ## Keep it in front of your work
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. In a wide window, you can also press the pin in the top bar.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. In a wide window, you can also press the pin in the top bar.
 
 To draw on what is below, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Your clicks then pass through Refboard. Press the same keys to stop.
 
@@ -44,15 +44,21 @@ There are foxes in this print, under the tree. Crop to them and the rest is out 
 
 <img src="docs/find.webp" width="830" alt="A dark print of a tree with tiny foxes at its roots, and a large crop that shows the foxes.">
 
-Select a picture, then press <kbd>Shift</kbd>+<kbd>C</kbd>.
+Select a picture, then press <kbd>C</kbd>.
 
 ## Look at light and colour
 
 <img src="docs/light.webp" width="385" alt="A drawing of a fox, half in colour and half in grey."> <img src="docs/colour.webp" width="385" alt="A magnifier over an orange flame in a print, with the colour code below it.">
 
-**Light and dark.** Turn the colour off and see if the fox still stands out from the night. Press <kbd>Shift</kbd>+<kbd>G</kbd> for the whole board, or select one picture and press <kbd>G</kbd>.
+**Light and dark.** Turn the colour off and see if the fox still stands out from the night. Press <kbd>Shift</kbd>+<kbd>G</kbd> for the whole board, or select one picture and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>.
 
-**Colour.** Press <kbd>E</kbd>, point at a picture and click to copy its colour. On Windows, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> does this anywhere on the screen.
+**Colour.** Press <kbd>I</kbd>, point at a picture and click to copy its colour. On Windows, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> does this anywhere on the screen.
+
+## Draw to explain
+
+Press <kbd>3</kbd> for the whiteboard. Draw with the brush or the highlighter, on an empty board or on top of your pictures.
+
+<kbd>B</kbd> is the brush, <kbd>E</kbd> the eraser. The keys and tool names follow Photoshop and Illustrator.
 
 ## What are you drawing?
 
@@ -60,7 +66,7 @@ Select a picture, then press <kbd>Shift</kbd>+<kbd>C</kbd>.
 
 The fox sits like the one in the old print. The moon came from another print.
 
-<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 <details>
@@ -71,6 +77,7 @@ The fox sits like the one in the old print. The moon came from another print.
 - Double-click a picture to see it large, compare it with another or take a palette from it.
 - On Windows, copy a picture in any program and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> to put it on your board.
 - Save a board as one `.refb` file to share, or as a PNG or JPG.
+- Choose one of ten themes. The board changes with it.
 - Your boards are saved on your computer.
 
 </details>
@@ -79,9 +86,9 @@ The fox sits like the one in the old print. The moon came from another print.
 
 ## Install
 
-Version 3.7.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
+Version 3.8.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
 
-**Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.7.0/Refboard-Setup-3.7.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
+**Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
 **Mac.** Open Terminal and paste this line. It works on Apple silicon and Intel.
 

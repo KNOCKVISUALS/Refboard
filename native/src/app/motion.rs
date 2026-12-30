@@ -62,6 +62,7 @@ impl Move {
 struct Exit {
     item: BoardItem,
     since: f64,
+    from: f32,
 }
 
 #[derive(Default)]
@@ -106,7 +107,8 @@ impl RefboardApp {
     pub(super) fn tick_motion(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
         if self.stage.windows_animates.is_none() || focused {
-            self.stage.windows_animates = Some(win32::animations_enabled());
+            // a test gives the same result on a computer with animations turned off
+            self.stage.windows_animates = Some(cfg!(test) || win32::animations_enabled());
         }
         let now = match self.state.settings.motion.as_str() {
             "off" => Level::Off,
@@ -201,8 +203,9 @@ impl RefboardApp {
         }
         let since = self.time();
         let view = self.canvas_rect;
+        let faded = std::mem::take(&mut self.ink.fading);
         let seen = gone.into_iter().filter(|i| view.intersects(self.item_screen_rect(i).expand(40.0))).take(MANY);
-        let exits: Vec<Exit> = seen.map(|item| Exit { item, since }).collect();
+        let exits: Vec<Exit> = seen.map(|item| Exit { from: faded.get(&item.id).copied().unwrap_or(1.0), item, since }).collect();
         self.stage.exits.extend(exits);
         let over = self.stage.exits.len().saturating_sub(MANY);
         self.stage.exits.drain(..over);
@@ -369,6 +372,7 @@ impl RefboardApp {
             return;
         }
         match *m {
+            Move::Enter if ink::is_stroke(item) => self.paint_scaled(p, item, light, 1.0, (t / 0.10).min(1.0)),
             Move::Enter if level() == Level::Subtle => {
                 self.paint_scaled(p, item, light, 1.0, (t / 0.16).min(1.0));
             }
@@ -408,7 +412,7 @@ impl RefboardApp {
     }
 
     fn paint_lift_shadow(&self, p: &Painter, item: &BoardItem, t: f32) {
-        if matches!(item.r#type.as_str(), "text" | "heading" | "arrow" | "separator" | "section" | "sticky") {
+        if matches!(item.r#type.as_str(), "text" | "heading" | "arrow" | "separator" | "section" | "sticky" | "stroke") {
             return;
         }
         let r = self.item_screen_rect(item);
@@ -426,15 +430,19 @@ impl RefboardApp {
         }
         let now = self.time();
         let full = level() == Level::Full;
-        let time = |e: &Exit| if full && is_sticky(&e.item) { PEEL_OFF } else { LEAVE };
+        let time = |e: &Exit| match () {
+            _ if ink::is_stroke(&e.item) => 0.12,
+            _ if full && is_sticky(&e.item) => PEEL_OFF,
+            _ => LEAVE,
+        };
         self.stage.exits.retain(|e| ((now - e.since) as f32) < time(e));
         for e in &self.stage.exits {
             let t = (now - e.since) as f32 / time(e);
             if full && is_sticky(&e.item) && self.paint_peeling_off(p, &e.item, t) {
                 continue;
             }
-            let k = if full { 1.0 - 0.14 * t * t } else { 1.0 };
-            self.paint_scaled(p, &e.item, light, k, 1.0 - t);
+            let k = if full && !ink::is_stroke(&e.item) { 1.0 - 0.14 * t * t } else { 1.0 };
+            self.paint_scaled(p, &e.item, light, k, e.from * (1.0 - t));
         }
         if !self.stage.exits.is_empty() {
             p.ctx().request_repaint();

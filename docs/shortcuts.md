@@ -1,17 +1,101 @@
 # Shortcuts
 
-Press <kbd>?</kbd> in Refboard to see this list, or <kbd>Ctrl</kbd>+<kbd>K</kbd> to find an action by name.
+The keys and the tool names follow Photoshop and Illustrator.
+
+Press <kbd>?</kbd> in Refboard to see this list, or <kbd>Ctrl</kbd>+<kbd>F</kbd> to find an action by name.
 
 On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>Alt</kbd>. Only switching boards keeps <kbd>Ctrl</kbd>+<kbd>Tab</kbd>.
 
-## Refboard
+## Tools
 
 | Action | Keys |
 | --- | --- |
-| Find anything | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
-| Keyboard shortcuts | <kbd>?</kbd> or <kbd>F1</kbd> |
-| Settings | <kbd>Ctrl</kbd>+<kbd>,</kbd> |
-| Quit Refboard | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
+| Selection tool | <kbd>V</kbd> |
+| Hand tool | <kbd>H</kbd> |
+| Brush tool | <kbd>B</kbd> |
+| Highlighter tool | <kbd>Shift</kbd>+<kbd>B</kbd> |
+| Eraser tool | <kbd>E</kbd> |
+| Decrease brush size | <kbd>[</kbd> (Whiteboard view) |
+| Increase brush size | <kbd>]</kbd> (Whiteboard view) |
+| Switch brush colors | <kbd>X</kbd> (Whiteboard view) |
+| Default brush colors | <kbd>D</kbd> (Whiteboard view) |
+| Type tool | <kbd>T</kbd> |
+| Note tool | <kbd>N</kbd> |
+| Swatch tool | <kbd>S</kbd> |
+| Frame tool | <kbd>K</kbd> or <kbd>Shift</kbd>+<kbd>O</kbd> |
+| Shape tools | <kbd>U</kbd> |
+| Next shape tool | <kbd>Shift</kbd>+<kbd>U</kbd> |
+| Rectangle tool | <kbd>M</kbd> |
+| Ellipse tool | <kbd>L</kbd> |
+| Line tool | <kbd>\</kbd> |
+| Zoom tool | <kbd>Z</kbd> |
+| Eyedropper tool | <kbd>I</kbd> |
+
+## Edit
+
+| Action | Keys |
+| --- | --- |
+| Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> |
+| Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> |
+| Copy | <kbd>Ctrl</kbd>+<kbd>C</kbd> |
+| Cut | <kbd>Ctrl</kbd>+<kbd>X</kbd> |
+| Duplicate | <kbd>Ctrl</kbd>+<kbd>J</kbd> |
+| Delete | <kbd>Del</kbd> or <kbd>Backspace</kbd> |
+| Select all | <kbd>Ctrl</kbd>+<kbd>A</kbd> |
+| Deselect | <kbd>Ctrl</kbd>+<kbd>D</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
+| Cancel | <kbd>Esc</kbd> |
+| Group | <kbd>Ctrl</kbd>+<kbd>G</kbd> |
+| Ungroup | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> |
+| Lock or unlock | <kbd>Ctrl</kbd>+<kbd>2</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> |
+| Unlock all | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>2</kbd> |
+| Bring to front | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> |
+| Bring forward | <kbd>Ctrl</kbd>+<kbd>]</kbd> |
+| Send backward | <kbd>Ctrl</kbd>+<kbd>[</kbd> |
+| Send to back | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> |
+| Rotate 90° clockwise | <kbd>R</kbd> |
+| Rotate 90° counterclockwise | <kbd>Shift</kbd>+<kbd>R</kbd> |
+
+## View
+
+| Action | Keys |
+| --- | --- |
+| Fit on screen | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
+| Zoom in | <kbd>Ctrl</kbd>+<kbd>+</kbd> |
+| Zoom out | <kbd>Ctrl</kbd>+<kbd>-</kbd> |
+| 100% | <kbd>Ctrl</kbd>+<kbd>1</kbd> |
+| Next frame | <kbd>Page Down</kbd> |
+| Previous frame | <kbd>Page Up</kbd> |
+| Reference view | <kbd>1</kbd> |
+| Moodboard view | <kbd>2</kbd> |
+| Whiteboard view | <kbd>3</kbd> |
+| Properties panel | <kbd>F7</kbd> |
+| Show or hide panels | <kbd>Tab</kbd> |
+| Full screen mode | <kbd>F</kbd> |
+| Value check | <kbd>Shift</kbd>+<kbd>G</kbd> |
+| Show or hide frame rate | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> |
+
+## Images
+
+| Action | Keys |
+| --- | --- |
+| Crop tool | <kbd>C</kbd> |
+| Flip horizontal | <kbd>Shift</kbd>+<kbd>H</kbd> |
+| Flip vertical | <kbd>Shift</kbd>+<kbd>V</kbd> |
+| Grayscale | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> |
+
+## Align and layout
+
+| Action | Keys |
+| --- | --- |
+| Auto-arrange | <kbd>Ctrl</kbd>+<kbd>P</kbd> |
+
+## Add
+
+| Action | Keys |
+| --- | --- |
+| Place images | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Paste | <kbd>Ctrl</kbd>+<kbd>V</kbd> |
+| Paste in place | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
 
 ## Boards
 
@@ -23,111 +107,50 @@ On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>
 | Next board | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> |
 | Previous board | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> |
 | Open board file | <kbd>Ctrl</kbd>+<kbd>O</kbd> |
-| Export board | <kbd>Ctrl</kbd>+<kbd>E</kbd> |
-| Save now | <kbd>Ctrl</kbd>+<kbd>S</kbd> |
-| Save as picture | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> |
-
-## Add
-
-| Action | Keys |
-| --- | --- |
-| Import images | <kbd>Ctrl</kbd>+<kbd>I</kbd> |
-| Paste | <kbd>Ctrl</kbd>+<kbd>V</kbd> |
-
-## Tools
-
-| Action | Keys |
-| --- | --- |
-| Selection tool | <kbd>V</kbd> |
-| Hand tool | <kbd>H</kbd> |
-| Type tool | <kbd>T</kbd> |
-| Note tool | <kbd>N</kbd> |
-| Swatch tool | <kbd>C</kbd> (Moodboard view) |
-| Frame tool | <kbd>S</kbd> (Moodboard view) |
-| Shape tool | <kbd>U</kbd> (Moodboard view) |
-| Next shape tool | <kbd>Shift</kbd>+<kbd>U</kbd> (Moodboard view) |
-| Eyedropper tool | <kbd>E</kbd> |
-
-## Edit
-
-| Action | Keys |
-| --- | --- |
-| Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> |
-| Redo | <kbd>Ctrl</kbd>+<kbd>Y</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> |
-| Copy | <kbd>Ctrl</kbd>+<kbd>C</kbd> |
-| Cut | <kbd>Ctrl</kbd>+<kbd>X</kbd> |
-| Duplicate | <kbd>Ctrl</kbd>+<kbd>D</kbd> |
-| Delete | <kbd>Del</kbd> or <kbd>Backspace</kbd> |
-| Select all | <kbd>Ctrl</kbd>+<kbd>A</kbd> |
-| Deselect | <kbd>Esc</kbd> |
-| Group | <kbd>Ctrl</kbd>+<kbd>G</kbd> |
-| Ungroup | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> |
-| Lock or unlock | <kbd>Ctrl</kbd>+<kbd>L</kbd> |
-| Bring to front | <kbd>]</kbd> |
-| Send to back | <kbd>[</kbd> |
-| Rotate 90° clockwise | <kbd>R</kbd> |
-| Rotate 90° counterclockwise | <kbd>Shift</kbd>+<kbd>R</kbd> |
-
-## Images
-
-| Action | Keys |
-| --- | --- |
-| Crop tool | <kbd>Shift</kbd>+<kbd>C</kbd> |
-| Flip horizontal | <kbd>Shift</kbd>+<kbd>H</kbd> |
-| Flip vertical | <kbd>Shift</kbd>+<kbd>V</kbd> |
-| Grayscale | <kbd>G</kbd> |
-
-## Arrange
-
-| Action | Keys |
-| --- | --- |
-| Auto-arrange | <kbd>Ctrl</kbd>+<kbd>P</kbd> |
-
-## View
-
-| Action | Keys |
-| --- | --- |
-| Fit on screen | <kbd>Alt</kbd>+<kbd>0</kbd> or <kbd>F</kbd> |
-| Zoom to selection | <kbd>Shift</kbd>+<kbd>F</kbd> |
-| Zoom in | <kbd>+</kbd> or <kbd>=</kbd> |
-| Zoom out | <kbd>-</kbd> |
-| Actual size | <kbd>0</kbd> |
-| Next frame | <kbd>Tab</kbd> |
-| Previous frame | <kbd>Shift</kbd>+<kbd>Tab</kbd> |
-| Reference view | <kbd>1</kbd> |
-| Moodboard view | <kbd>2</kbd> |
-| Properties panel | <kbd>I</kbd> |
-| Value check | <kbd>Shift</kbd>+<kbd>G</kbd> |
-| Show or hide frame rate | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> |
+| Save a copy | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> |
+| Save | <kbd>Ctrl</kbd>+<kbd>S</kbd> |
+| Export as | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> |
 
 ## Window
 
 | Action | Keys |
 | --- | --- |
-| Always on top | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
+| Always on top | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd> |
 | Click-through | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> |
+
+## Refboard
+
+| Action | Keys |
+| --- | --- |
+| Find anything | <kbd>Ctrl</kbd>+<kbd>F</kbd> |
+| Keyboard shortcuts | <kbd>?</kbd> or <kbd>F1</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> |
+| Settings | <kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>Ctrl</kbd>+<kbd>,</kbd> |
+| Quit Refboard | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
 
 ## Mouse
 
 | Action | How |
 | --- | --- |
 | Pan | Space+drag |
-| Pan | Middle drag |
-| Zoom | Ctrl+wheel |
+| Zoom | Alt+wheel |
+| Zoom | Ctrl+Space+drag |
 | View an image, edit text | Double-click |
-| Move without snapping | Alt+drag |
+| Duplicate | Alt+drag |
+| Move without snapping | Ctrl+drag |
+| Resize from the center | Alt+drag |
 | Move a little | Arrow keys |
 | Move ten times as far | Shift+Arrow keys |
 | Pick one from a group | Ctrl+Click |
 | Pick a shape tool | Right-click |
+| Draw or move straight | Shift+drag |
 
 ## In any program (Windows)
 
-These also work while Refboard is minimized or in the tray. Change them or turn them off in Settings > Keys.
+These also work while Refboard is minimized or in the tray. Change them or turn them off in Settings > Shortcuts.
 
 | Action | Keys |
 | --- | --- |
 | Paste the clipboard onto the current board | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> |
 | Show or hide Refboard | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F7</kbd> |
 | Turn click-through on or off | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> |
-| Pick a colour anywhere on the desktop | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> |
+| Pick a color anywhere on the desktop | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> |

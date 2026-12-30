@@ -113,10 +113,35 @@ impl RefboardApp {
         true
     }
 
+    pub(super) fn paste_in_place(&mut self) {
+        let now = win32::clipboard_seq();
+        match self.clip.as_ref().filter(|c| cfg!(test) || c.seq == now) {
+            Some(clip) => {
+                let ids = self.add_copies(cloned(&clip.items, &self.active_board().items));
+                self.show_arrival(&ids);
+            }
+            None => self.paste_clipboard(self.viewport_center_world()),
+        }
+    }
+
+    /// Leaves the originals and gives their copies to the hand.
+    pub(super) fn drag_copies(&mut self, held: &mut [DragItem], still: &mut Vec<Rect>) {
+        let all = &self.active_board().items;
+        let picked: Vec<BoardItem> =
+            held.iter().filter_map(|d| all.iter().find(|i| i.id == d.id)).map(|i| settled(i, all)).collect();
+        still.extend(picked.iter().map(item_rect));
+        let new = cloned(&picked, all);
+        for (d, c) in held.iter_mut().zip(&new) {
+            *d = DragItem { id: c.id.clone(), orig_x: c.x, orig_y: c.y, w: c.w, h: c.h };
+        }
+        self.add_copies(new);
+    }
+
     pub(super) fn duplicate_selected(&mut self) {
         let all = &self.active_board().items;
         let order = self.paint_order().into_iter();
-        let picked: Vec<BoardItem> = order.map(|i| &all[i]).filter(|i| self.selected.contains(&i.id)).map(|i| settled(i, all)).collect();
+        let ids = self.with_ink(&self.selected, true);
+        let picked: Vec<BoardItem> = order.map(|i| &all[i]).filter(|i| ids.contains(&i.id)).map(|i| settled(i, all)).collect();
         if picked.is_empty() {
             return;
         }
@@ -260,7 +285,7 @@ mod tests {
         let (s, w, c) = (&v[0], &v[1], &v[2]);
         assert!(s.id != a && s.group_id == w.group_id && s.group_id.is_some() && s.group_id.as_deref() != Some("g"));
         assert_eq!((c.start_item_id.as_ref(), c.end_item_id.as_ref()), (Some(&s.id), Some(&w.id)));
-        assert_eq!((s.x, s.y, w.x), (800.0, 960.0, 1100.0), "centred on the anchor");
+        assert_eq!((s.x, s.y, w.x), (800.0, 960.0, 1100.0), "centered on the anchor");
         assert!(s.z < w.z && w.z < c.z);
     }
 
