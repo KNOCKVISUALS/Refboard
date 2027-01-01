@@ -17,9 +17,11 @@ Free for Windows and Mac. The Mac version needs macOS 11 or later.
   <img src="docs/hero.webp" width="830" alt="Pictures of foxes, a moon and a robe lie over an empty drawing. They move into the Refboard window and form a tidy block. Beside it, a red fox under the moon gets drawn.">
 </picture>
 
-On the left, a drawing in any art program. On the right, Refboard.
+The drawing is on the left. Refboard is on the right. The artist can study the fox’s pose, pick a colour from a flame and borrow a moon from another print.
 
-It works the same for a game character, a tattoo, a costume, a 3D model or a room you want to paint. Artists call these pictures references, and a board full of them a reference board or moodboard.
+Press <kbd>1</kbd> for **Reference**, <kbd>2</kbd> for **Moodboard** or <kbd>3</kbd> for **Whiteboard**. All three views use the same board.
+
+On a Mac, use <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd> for the shortcuts below.
 
 ## Put in every picture you find
 
@@ -32,11 +34,21 @@ Drag picture files in, or copy a picture in your browser and paste it. On Window
 
 <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes, <kbd>Ctrl</kbd>+<kbd>P</kbd> arranges.
 
-## Keep it in front of your work
+## Where did that fox go?
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. You can also select **Settings → Window → Always on top**.
+You remember the fox. The file is called `IMG_0427.jpg`.
 
-To draw on what is below, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Your clicks then pass through Refboard. Press the same keys to stop.
+Press <kbd>Ctrl</kbd>+<kbd>F</kbd> and type **fox**. Refboard searches all your boards for matching notes, captions, file names and pictures. It looks for familiar subjects on your computer. Text results appear while it checks the pictures.
+
+Use the arrow keys to pick a result. Press <kbd>Enter</kbd> to go to it, even inside a folded frame.
+
+## Keep the pose in sight
+
+Double-click a picture to fill the window. Choose **Compare** to see it beside the next picture. Does the tail curl the same way in both?
+
+Turn on **Always on top** in **Settings → Window** to keep the references above your drawing. Press <kbd>Tab</kbd> to hide the top bar and left toolbar together. Press it again to bring them back.
+
+To draw through Refboard, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Press the same keys again to use Refboard.
 
 ## Crop to the part you need
 
@@ -44,7 +56,15 @@ There are foxes in this print, under the tree. Crop to them and the rest is out 
 
 <img src="docs/find.webp" width="830" alt="A dark print of a tree with tiny foxes at its roots, and a large crop that shows the foxes.">
 
-Select a picture, then press <kbd>C</kbd>.
+Select a picture and press <kbd>C</kbd> to crop it.
+
+## Lift the fox out of the landscape
+
+<img src="docs/fox-cutout.svg" width="830" alt="A red fox leaps across moonlit hills. The same fox appears on a chequered grid after the background is removed.">
+
+To study the silhouette, select an unlocked picture and choose **Remove background**. The cutout stays in place on the board. Press <kbd>Ctrl</kbd>+<kbd>Z</kbd> to bring the hills back.
+
+Background removal and image search both run on your computer.
 
 ## Look at light and colour
 
@@ -54,11 +74,20 @@ Select a picture, then press <kbd>C</kbd>.
 
 **Colour.** Press <kbd>I</kbd>, point at a picture and click to copy its colour. On Windows, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> does this anywhere on the screen.
 
-## Draw to explain
+**A whole palette.** Double-click the print and choose **Extract palette**. Click a swatch to copy its colour code.
 
-Press <kbd>3</kbd> for the whiteboard. Draw with the brush or the highlighter, on an empty board or on top of your pictures.
+## Draw over the print
 
-Press <kbd>B</kbd> for the brush or <kbd>E</kbd> for the eraser. Drag **Size** or use <kbd>[</kbd> and <kbd>]</kbd> to change the eraser diameter from 2 to 100 px. Touch a stroke to erase it. Press <kbd>Tab</kbd> to hide or show both toolbars.
+Press <kbd>3</kbd> for **Whiteboard**. Trace the curve of the fox’s back with the brush, then mark the angle of the ears with the highlighter. The marks move with the picture when you rearrange the board.
+
+| Tool | Key | Try it |
+| --- | --- | --- |
+| Brush | <kbd>B</kbd> | Hold <kbd>Shift</kbd> to draw a straight line. |
+| Highlighter | <kbd>Shift</kbd>+<kbd>B</kbd> | Mark a detail and keep the print visible underneath. |
+| Eraser | <kbd>E</kbd> | Touch a stroke to erase it in one pass. |
+| Shape | <kbd>U</kbd> | Right-click the tool for more shapes. |
+
+Drag **Size** or press <kbd>[</kbd> and <kbd>]</kbd> to change the size of the brush, highlighter or eraser. The eraser ranges from 2 to 100 px. The brush, highlighter and eraser each remember their own size while Refboard is open.
 
 ## What are you drawing?
 
@@ -66,25 +95,29 @@ Press <kbd>B</kbd> for the brush or <kbd>E</kbd> for the eraser. Drag **Size** o
 
 The fox sits like the one in the old print. The moon came from another print.
 
+## Take the board to the studio
+
+Refboard saves your boards automatically on your computer by default. When you want to share one, choose what the next person needs.
+
+**A printout.** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> to export landscape A4 pages. Refboard keeps overlapping items together and adds pages as needed. Choose **PDF** for one document. Choose **PNG** or **JPG** for a separate image of each page.
+
+**A board they can edit.** Click the board name and choose **Save a copy**. The `.refb` file includes the pictures. Open it on another computer with <kbd>Ctrl</kbd>+<kbd>O</kbd>.
+
 <a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Mac-3.9.0.dmg"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 <details>
-<summary>More that Refboard can do</summary>
+<summary>More ways to work</summary>
 
-- Flip a picture to see it with fresh eyes: <kbd>Shift</kbd>+<kbd>H</kbd> or <kbd>Shift</kbd>+<kbd>V</kbd>.
-- Add notes, text, frames, shapes and colour swatches.
-- Double-click a picture to see it large, compare it with another or take a palette from it.
-- On Windows, copy a picture in any program and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> to put it on your board.
-- Select an image and click **Remove background** beside **Extract palette**. Undo restores the original.
-- Press **Ctrl+F** to search all boards. Refboard checks text and file names first. It also identifies common subjects in images on your computer.
-- Press **Ctrl+Shift+E** to export landscape A4 pages as PDF, PNG or JPG. You can also share an editable `.refb` file.
-- Choose one of ten themes. For a board with a fixed background, select **Settings → Appearance → Match theme**.
-- Your boards are saved on your computer.
+- Flip a picture with <kbd>Shift</kbd>+<kbd>H</kbd> or <kbd>Shift</kbd>+<kbd>V</kbd>.
+- Add a note with <kbd>N</kbd>, a frame with <kbd>K</kbd> or a colour swatch with <kbd>S</kbd>.
+- Choose from ten themes. To make a fixed board background follow the theme again, select **Settings → Appearance → Match theme**.
+- Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd> to toggle **Always on top**.
+- On Windows, copy a picture in another program and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> to add it to your board.
 
 </details>
 
-[All shortcuts](docs/shortcuts.md). On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>Alt</kbd>.
+Press <kbd>?</kbd> in Refboard or see [all shortcuts](docs/shortcuts.md).
 
 ## Install
 

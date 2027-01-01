@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 258" width="830" height="258" role="img" aria-labelledby="title desc">
+  <title id="title">A fox in midair</title>
+  <desc id="desc">On the left, a red fox leaps over the hills by moonlight. On the right the same fox is isolated on a transparency grid.</desc>
+  <defs>
+    <pattern id="paper" width="32" height="32" patternUnits="userSpaceOnUse">
+      <rect width="32" height="32" fill="#e2e7ea"/>
+      <path fill="#cdd6dd" d="M0 0h16v16H0zm16 16h16v16H16z"/>
+    </pattern>
+    <g id="fox">
+      <path fill="#c44320" d="M157 119q-18 34-43 39l-16 39 9 1q8 0 7 9H85l11-62 41-38zm83 2 29 23 46 4q14 2 13 13h-69l-42-26z"/>
+      <path fill="#1d1e23" d="M91 174h17l-10 23 9 1q8 0 7 9H85zm206-28 18 2q14 2 13 13h-31z"/>
+      <path fill="#e7572e" d="M145 92C93 108 93 40 20 58c38 18 16 84 111 80z"/>
+      <path fill="#fff4e4" d="M20 58q36-9 64 10L66 77l4 13-13-1-8 17C41 87 41 69 20 58"/>
+      <path fill="#c44320" d="m255 74 1-49 29 43z"/>
+      <path fill="#ea582f" d="M126 95C165 72 206 101 232 75L216 29l53 29q18 3 34 17l40 17-63 28q-16 17-39 22c-33 9-51-9-80 2l-41 19-53 12-10-12 52-23q-3-32 17-45"/>
+      <path fill="#202126" d="m225 41 30 17-20 8zM79 153l8 18-31 7q-6-9 2-16z"/>
+      <path fill="#c44320" d="M112 138q24-3 38-23-9 22-38 23"/>
+      <path fill="#fff4e4" d="M343 92q-33 0-66 8l-22 8 10 3q-18 19-53 23c-22 3-33 1-51 10 29-11 47 7 80-2q23-5 39-22z"/>
+      <path fill="#ea582f" d="m208 118 48 12 56 46 25 5q11 3 9 14l-44-4-78-42q-13-7-16-31"/>
+      <path fill="#202126" d="m287 156 25 20 25 5q11 3 9 14l-44-4-23-12z"/>
+      <circle cx="285" cy="81" r="6.5" fill="#202126"/>
+      <circle cx="287" cy="79" r="2.2" fill="#fff4e4"/>
+      <circle cx="342" cy="92" r="6.5" fill="#202126"/>
+    </g>
+  </defs>
+  <path fill="#1d374e" d="M0 0h415v258H0z"/>
+  <path fill="#24425b" d="M0 81h415v177H0z"/>
+  <path fill="#2e566f" d="M0 144h415v114H0z"/>
+  <circle cx="168" cy="84" r="66" fill="#ffedcb"/>
+  <path fill="#1c2e3d" d="M0 214c130 9 276 25 415-19v63H0z"/>
+  <path fill="#151f2b" d="M0 229c92-14 223 37 415-13v42H0z"/>
+  <path fill="#f9b83d" d="M40 219q-15-7-6-20 6-9 4-15c14 17 17 30 2 35m170 19q-10-5-4-14 4-6 3-11c10 12 12 21 1 25"/>
+  <path fill="url(#paper)" d="M415 0h415v258H415z"/>
+  <use href="#fox" x="19" y="3"/>
+  <use href="#fox" x="440" y="3"/>
+  <circle cx="415" cy="129" r="24" fill="#ffb932"/>
+  <path d="M404 129h21m-9-9 9 9-9 9" fill="none" stroke="#202126" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
