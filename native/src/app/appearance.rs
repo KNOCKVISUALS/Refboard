@@ -54,6 +54,23 @@ impl RefboardApp {
         if let Some(id) = picked {
             self.set_theme(id);
         }
+        if self.active_board().background != BG_THEME {
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(say("This board has a fixed background.", ty::body(), th().text_sec));
+                if text_btn(ui, "Match theme").clicked() {
+                    self.match_board_theme();
+                }
+            });
+        }
+    }
+
+    pub(super) fn match_board_theme(&mut self) {
+        if self.active_board().background != BG_THEME {
+            self.push_undo();
+            self.active_board_mut().background = BG_THEME.into();
+            self.schedule_save();
+        }
     }
 
     fn motion_row(&mut self, ui: &mut egui::Ui) {

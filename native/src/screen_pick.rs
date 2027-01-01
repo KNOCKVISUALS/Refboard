@@ -1,4 +1,3 @@
-// reads a colour from anywhere on the desktop. freezes the screen, shows a loupe, one click takes the pixel
 pub enum Pick {
     Color([u8; 3], bool),
     Cancel,
@@ -150,7 +149,6 @@ mod imp {
         shot: isize,
         org: Point,
         size: Point,
-        // our own window, the app reads its images itself there
         hole: isize,
         hole_at: Area,
         look: Look,
@@ -323,7 +321,6 @@ mod imp {
             Self { picks, window, stop }
         }
 
-        // none while the user is still looking, cancel also when the window could not be made
         pub fn take(&self) -> Option<Pick> {
             match self.picks.try_recv() {
                 Ok(p) => Some(p),

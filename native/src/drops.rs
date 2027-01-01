@@ -1,6 +1,3 @@
-// winit only takes files. Chrome and Edge drag a picture as file contents without a file, so this
-// takes the window over from winit and reads files, file contents and the picture's address.
-
 use crate::pins::{self, ADDRESS};
 use eframe::egui::{pos2, DroppedFile, Event, HoveredFile, RawInput};
 use std::ffi::{c_void, OsString};
@@ -182,7 +179,6 @@ unsafe fn picture_addresses(data: Data) -> Option<Vec<String>> {
     addresses_in(&String::from_utf8_lossy(&get(data, Format::new(format_id("HTML Format"), -1, TYMED_HGLOBAL))?.bytes()?))
 }
 
-// a dragged link has a .url file here, so the name decides
 fn picture_in(group: &[u8]) -> Option<(i32, String)> {
     const ENTRY: usize = 592;
     const NAME: usize = 72;
@@ -195,8 +191,6 @@ fn picture_in(group: &[u8]) -> Option<(i32, String)> {
     })
 }
 
-// a dragged picture starts with its own tag, or with the link around it if something covers the picture.
-// a dragged piece of a page does not count
 fn addresses_in(html: &str) -> Option<Vec<String>> {
     let part = html.split_once("<!--StartFragment-->")?.1.trim_start();
     let part = part.split_once("<!--EndFragment-->").map_or(part, |(p, _)| p);
@@ -233,12 +227,10 @@ unsafe fn dropped(data: Data) -> Vec<DroppedFile> {
     }
     let picture = picture_name(data).map(|(i, name)| (name, picture_bytes(data, i).unwrap_or_default()));
     let readable = picture.as_ref().is_some_and(|(_, b)| image::guess_format(b).is_ok());
-    // the contents are the size on the page, so a larger one goes first
     if let Some(urls) = picture_addresses(data).filter(|urls| !readable || urls.len() > 1) {
         let bytes = picture.filter(|_| readable).map(|(_, b)| b.into());
         return vec![DroppedFile { name: urls.join("\n"), mime: ADDRESS.into(), bytes, ..Default::default() }];
     }
-    // unreadable ones go on too, the import says what is wrong
     picture.map(|(name, b)| DroppedFile { name, bytes: Some(b.into()), ..Default::default() }).into_iter().collect()
 }
 
@@ -254,7 +246,6 @@ pub struct Drops(Arc<Mutex<Waiting>>);
 impl Drops {
     pub fn listen(hwnd: isize, wake: impl Fn() + 'static) -> Self {
         let waiting = Arc::new(Mutex::new(Waiting::default()));
-        // lives as long as the window, and there is one window
         let target = Box::into_raw(Box::new(Target::new(hwnd, waiting.clone(), wake)));
         unsafe {
             RevokeDragDrop(hwnd);
@@ -268,7 +259,6 @@ impl Drops {
         let mut w = lock(&self.0);
         raw.hovered_files.extend(w.hovered.iter().cloned());
         raw.dropped_files.append(&mut w.dropped);
-        // no mouse events arrive during a drag
         if let Some(p) = w.at.take() {
             raw.events.push(Event::PointerMoved(pos2(p.x as f32, p.y as f32) / pixels_per_point));
         }
@@ -316,7 +306,6 @@ unsafe extern "system" fn count(_this: *mut Target) -> u32 {
     1
 }
 
-// the data is read before the lock: a call into the other program can run our own window in between
 unsafe extern "system" fn enter(this: *mut Target, data: Data, _keys: u32, _at: Point, effect: *mut u32) -> i32 {
     let this = &*this;
     let found = hovered(data);
@@ -376,7 +365,6 @@ mod tests {
 
     const PAGE: &str = "Version:0.9\r\nStartHTML:0000000105\r\n<html>\r\n<body>\r\n<!--StartFragment-->";
 
-    // what a program offers in a drag, held by the data object of Windows itself
     struct Offer(Data);
 
     impl Offer {
@@ -419,7 +407,6 @@ mod tests {
             self.memory(format_id("HTML Format"), -1, format!("{PAGE}{fragment}<!--EndFragment--></body>").as_bytes())
         }
 
-        // the whole way through the drop target: what the window shows, then what it gets
         fn drop(&self) -> (usize, Vec<DroppedFile>) {
             let waiting = Arc::new(Mutex::new(Waiting::default()));
             let mut target = Target::new(0, waiting.clone(), || {});
@@ -498,7 +485,6 @@ mod tests {
         assert_eq!((got[0].mime.as_str(), &got[0].name), (ADDRESS, &all));
         assert!(got[0].bytes.as_ref().unwrap().starts_with(&png()), "the small one stays as a spare");
 
-        // a layer over the picture makes it a drag of the link
         let covered = format!("<a href=\"{pin}\" aria-label=\"Pin\">{img}<div></div></a>");
         let (shown, got) = Offer::new().names(&["Pin.url"]).stream(b"[InternetShortcut]").html(&covered).drop();
         assert_eq!((shown, got.len()), (1, 1));

@@ -1,6 +1,5 @@
 name: Build and release
 
-# builds both apps for every pull request and change to the code. a tag like v3.8.0 also publishes them
 on:
   pull_request:
   push:
@@ -42,7 +41,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: cargo test --locked
         working-directory: native
-      - run: cargo build --release --locked
+      - run: ./tools/build-windows.ps1
         working-directory: native
       - name: Make the installer
         run: |

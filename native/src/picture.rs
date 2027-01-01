@@ -13,7 +13,7 @@ pub struct Shot {
     pub bg: Color32,
     pub gray: bool,
     pub parts: Vec<(Rect, Mesh)>,
-    pub font: ColorImage,
+    pub font: std::sync::Arc<ColorImage>,
     pub files: Vec<Option<String>>,
 }
 
@@ -25,6 +25,7 @@ pub struct Single {
 }
 
 pub enum Job {
+    Pages(Vec<Shot>),
     Board(Box<Shot>),
     Image(Single),
 }
@@ -39,6 +40,7 @@ const MAX_PIXELS: u64 = 100_000_000;
 
 pub fn render(job: &Job, assets_dir: &Path) -> Result<(RgbaImage, usize), String> {
     match job {
+        Job::Pages(_) => Err("Select a file for A4 export".into()),
         Job::Board(s) => board(s, assets_dir),
         Job::Image(s) => single(s, assets_dir).map(|i| (i, 0)),
     }
@@ -58,9 +60,13 @@ pub fn save(img: &RgbaImage, path: &Path) -> Result<(), String> {
         img.write_to(&mut out, ImageFormat::Png)
     };
     done.map_err(|e| format!("Encode failed: {e}"))?;
+    write_bytes(path, out.into_inner())
+}
+
+fn write_bytes(path: &Path, bytes: Vec<u8>) -> Result<(), String> {
     let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let written = fs::write(&part, out.into_inner()).and_then(|_| fs::rename(&part, path));
+    part.push(format!(".{}.part", crate::model::uid("img")));
+    let written = fs::write(&part, bytes).and_then(|_| fs::rename(&part, path));
     written.map_err(|e| {
         let _ = fs::remove_file(&part);
         format!("Write failed: {e}")
@@ -232,7 +238,7 @@ fn cross(a: Pos2, b: Pos2, c: Pos2) -> f64 {
 fn needed_edge(m: &Mesh, ppp: f32, w: u32, h: u32) -> u32 {
     let edge = w.max(h).max(1);
     let mut ratio = f64::INFINITY;
-    for tri in m.indices.chunks_exact(3) {
+    for tri in m.indices.as_chunks::<3>().0 {
         let Some([a, b, c]) = corners(m, tri) else { continue };
         let on_screen = cross(a.pos, b.pos, c.pos).abs() * (ppp as f64).powi(2);
         if on_screen > 2.0 {
@@ -247,7 +253,7 @@ fn fill(out: &mut RgbaImage, area: Area, m: &Mesh, ppp: f32, tex: &ColorImage) {
     if tex.pixels.is_empty() || tex.pixels.len() != tex.size[0] * tex.size[1] {
         return;
     }
-    for tri in m.indices.chunks_exact(3) {
+    for tri in m.indices.as_chunks::<3>().0 {
         if let Some(v) = corners(m, tri) {
             triangle(out, area, v, ppp, tex);
         }
@@ -312,13 +318,13 @@ fn triangle(out: &mut RgbaImage, area: Area, v: [&Vertex; 3], ppp: f32, tex: &Co
             let src: [f32; 4] = std::array::from_fn(|k| t[k] * tint[k]);
             if src[3] >= 254.99 {
                 let c = src.map(|c| (c + 0.5) as u8);
-                line.chunks_exact_mut(4).for_each(|d| d.copy_from_slice(&[c[0], c[1], c[2], 255]));
+                line.as_chunks_mut::<4>().0.iter_mut().for_each(|d| d.copy_from_slice(&[c[0], c[1], c[2], 255]));
             } else if src != [0.0; 4] {
-                line.chunks_exact_mut(4).for_each(|d| blend(d, src));
+                line.as_chunks_mut::<4>().0.iter_mut().for_each(|d| blend(d, src));
             }
             continue;
         }
-        for (i, d) in line.chunks_exact_mut(4).enumerate() {
+        for (i, d) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let i = i as f64;
             let t = once.unwrap_or_else(|| {
                 sample(tex, (start[0] + slopes[0].0 * i) as f32, (start[1] + slopes[1].0 * i) as f32)
@@ -360,6 +366,102 @@ fn blend(d: &mut [u8], src: [f32; 4]) {
     }
 }
 
+pub fn save_pages(pages: &[Shot], assets: &Path, path: &Path) -> Result<usize, String> {
+    if path.extension().is_some_and(|s| s.eq_ignore_ascii_case("pdf")) {
+        let mut part = path.as_os_str().to_owned();
+        part.push(format!(".{}.part", crate::model::uid("pdf")));
+        let file = fs::File::create_new(&part).map_err(|e| e.to_string())?;
+        let result = write_pdf(file, pages, assets).and_then(|_| fs::rename(&part, path).map_err(|e| e.to_string()));
+        if result.is_err() {
+            let _ = fs::remove_file(part);
+        }
+        result?;
+    } else {
+        let mut paths = vec![path.to_owned()];
+        for n in 2..=pages.len() {
+            let mut name = path.file_stem().unwrap_or_default().to_owned();
+            name.push(format!("-{n:03}."));
+            name.push(path.extension().unwrap_or_default());
+            let next = path.with_file_name(name);
+            if next.exists() {
+                return Err(format!("{} already exists. Choose another name.", next.display()));
+            }
+            paths.push(next);
+        }
+        for (page, file) in pages.iter().zip(paths) {
+            let img = page_pixels(page, assets)?;
+            let mut bytes = Vec::new();
+            if file.extension().is_some_and(|s| s.eq_ignore_ascii_case("png")) {
+                let mut encoder = png::Encoder::new(&mut bytes, img.width(), img.height());
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: 8350, yppu: 8350, unit: png::Unit::Meter }));
+                encoder.write_header().and_then(|mut writer| writer.write_image_data(&img)).map_err(|e| e.to_string())?;
+            } else {
+                use image::codecs::jpeg::{JpegEncoder, PixelDensity};
+                let mut encoder = JpegEncoder::new_with_quality(&mut bytes, 95);
+                encoder.set_pixel_density(PixelDensity::dpi(212));
+                encoder.encode_image(&DynamicImage::ImageRgba8(img).into_rgb8()).map_err(|e| e.to_string())?;
+            }
+            write_bytes(&file, bytes)?;
+        }
+    }
+    Ok(0)
+}
+fn page_pixels(page: &Shot, assets: &Path) -> Result<RgbaImage, String> {
+    let (img, missing) = board(page, assets)?;
+    if missing != 0 {
+        return Err("An image is missing. Restore the original and try again.".into());
+    }
+    Ok(img)
+}
+
+fn write_pdf(mut file: fs::File, pages: &[Shot], assets: &Path) -> Result<(), String> {
+    use std::io::{Seek, Write};
+    let mut offsets = vec![];
+    let mut object = |f: &mut fs::File, body: String, stream: Option<&[u8]>| -> std::io::Result<()> {
+        offsets.push(f.stream_position()?);
+        writeln!(f, "{} 0 obj\n<< {body} >>", offsets.len())?;
+        if let Some(bytes) = stream {
+            writeln!(f, "stream")?;
+            f.write_all(bytes)?;
+            writeln!(f, "\nendstream")?;
+        }
+        writeln!(f, "endobj")
+    };
+    let err = |e: std::io::Error| e.to_string();
+    writeln!(file, "%PDF-1.4").map_err(err)?;
+    object(&mut file, "/Type /Catalog /Pages 2 0 R".into(), None).map_err(err)?;
+    let kids = (0..pages.len()).map(|i| format!("{} 0 R ", 3 + i * 3)).collect::<String>();
+    object(&mut file, format!("/Type /Pages /Count {} /Kids [{kids}]", pages.len()), None).map_err(err)?;
+    for (i, page) in pages.iter().enumerate() {
+        let img = DynamicImage::ImageRgba8(page_pixels(page, assets)?).into_rgb8();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode_image(&img).map_err(|e| e.to_string())?;
+        let n = i * 3 + 3;
+        object(
+            &mut file,
+            format!(
+                "/Type /Page /Parent 2 0 R /MediaBox [0 0 841.89 595.28] /Resources << /XObject << /Im {} 0 R >> >> /Contents {} 0 R",
+                n + 1,
+                n + 2
+            ),
+            None,
+        )
+        .map_err(err)?;
+        object(&mut file,format!("/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {}",img.width(),img.height(),jpeg.len()),Some(&jpeg)).map_err(err)?;
+        let cmd = b"q 841.89 0 0 595.28 0 0 cm /Im Do Q";
+        object(&mut file, format!("/Length {}", cmd.len()), Some(cmd)).map_err(err)?;
+    }
+    let start = file.stream_position().map_err(err)?;
+    let size = offsets.len() + 1;
+    writeln!(file, "xref\n0 {size}\n0000000000 65535 f ").map_err(err)?;
+    for offset in offsets {
+        writeln!(file, "{offset:010} 00000 n ").map_err(err)?;
+    }
+    writeln!(file, "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF").map_err(err)?;
+    file.sync_all().map_err(err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,7 +482,7 @@ mod tests {
     }
 
     fn shot(w: u32, h: u32, parts: Vec<(Rect, Mesh)>) -> Shot {
-        Shot { size: [w, h], ppp: 1.0, bg: BG, gray: false, parts, font: flat(Color32::WHITE), files: vec![] }
+        Shot { size: [w, h], ppp: 1.0, bg: BG, gray: false, parts, font: flat(Color32::WHITE).into(), files: vec![] }
     }
 
     fn draw(s: Shot, dir: &Path) -> (RgbaImage, usize) {
@@ -494,8 +596,8 @@ mod tests {
     #[test]
     fn the_font_texture_tints_with_the_text_colour() {
         let mut s = shot(4, 2, vec![]);
-        s.font = ColorImage::new([2, 1], Color32::WHITE);
-        s.font.pixels[1] = Color32::from_rgba_premultiplied(51, 51, 51, 51);
+        s.font = ColorImage::new([2, 1], Color32::WHITE).into();
+        std::sync::Arc::make_mut(&mut s.font).pixels[1] = Color32::from_rgba_premultiplied(51, 51, 51, 51);
         let mut m = Mesh::default();
         m.add_rect_with_uv(Rect::from_min_size(Pos2::ZERO, vec2(2.0, 2.0)), unit(), Color32::from_rgb(200, 100, 0));
         s.parts = vec![(all(), m)];
@@ -667,7 +769,6 @@ mod tests {
         let drawn = t.elapsed();
         save(&out, &d.join("out.png")).unwrap();
         println!("{w} x {h}: drawn in {drawn:?}, saved after {:?}", t.elapsed());
-        // an unoptimized build on a slow virtual mac needs 33
         assert!(drawn.as_secs() < 60, "{drawn:?}");
         let _ = fs::remove_dir_all(d);
     }

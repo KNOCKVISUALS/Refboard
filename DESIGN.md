@@ -31,7 +31,7 @@ rounded:
   lg: 14px
 ---
 
-# Refboard design rules
+# Refboard 3.9.0 design rules
 
 For anyone who changes how Refboard looks, moves or reads. The first half says what Refboard is. The second half bans what makes an interface look generic. **When a banned pattern seems right, use the exception written beside it or ask the owner. Do not invent an exception.**
 
@@ -94,6 +94,10 @@ The tokens above are the default "Refboard" theme. The source of truth is `nativ
 - Add is the only filled button in the top bar. It stays grey, because yellow there would beat the images.
 
 ## Layout
+
+Keep the first 80 points of the Mac title bar clear for the native window buttons. Apply the same spacing in the image viewer. Let the filename shorten before the action buttons overlap. Keep the full name available on hover.
+
+Use one Size field for the active drawing tool. The eraser needs no colour controls. Its ring shows the diameter on screen at every board zoom level.
 
 - The board gets the space. Chrome floats, hides or folds away.
 - Group with distance first, a hairline second, a box last.

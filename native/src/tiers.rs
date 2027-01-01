@@ -9,11 +9,9 @@ pub fn offscreen_budget(on_screen: usize) -> usize {
     TEXTURE_BUDGET.saturating_sub(on_screen).max(OFFSCREEN_MIN)
 }
 
-// 12 mb of decoding at once is plenty
 const IN_FLIGHT_BUDGET: usize = 12 * 1024 * 1024;
 
 pub fn may_load(in_flight: usize, tier: u32) -> bool {
-    // always let one through, even a huge one
     in_flight == 0 || in_flight + load_cost(tier) <= IN_FLIGHT_BUDGET
 }
 

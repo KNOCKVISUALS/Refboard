@@ -1,17 +1,16 @@
 use super::*;
 
-pub(super) const OPACITY_IN_BAR: f32 = 1360.0;
-
-/// A filled button of the top bar, as wide as `take` makes it.
-fn labelled_btn(ui: &egui::Ui, p: &Painter, id: &str, icon: Icon, label: &str, take: impl FnOnce(f32) -> Rect, on: bool, tip: &str) -> bool {
+fn labelled_btn(ui: &egui::Ui, id: &str, icon: Icon, label: &str, take: impl FnOnce(f32) -> Rect, on: bool, tip: &str) -> bool {
+    let p = ui.painter();
     let ctx = ui.ctx();
     let g = p.layout_no_wrap(label.into(), ty::body(), Color32::PLACEHOLDER);
     let r = take(g.size().x + 40.0);
     let resp = ui.interact(r, Id::new(id), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
     let at = ease(ctx, resp.id.with("act"), on, T_STATE);
     let pt = press(ctx, resp.id, resp.is_pointer_button_down_on());
-    let br = r.shrink(pt * 1.2);
+    let br = r.shrink2(r.size() * (0.015 * pt));
     p.rect_filled(br, R_SM, lerp_color(th().button, th().button_hover, ht.max(at)));
     let c = pos2(r.left() + 16.0, r.center().y);
     let col = lerp_color(th().text, th().accent_bright, at);
@@ -33,17 +32,20 @@ fn labelled_btn(ui: &egui::Ui, p: &Painter, id: &str, icon: Icon, label: &str, t
 
 impl RefboardApp {
     pub(super) fn update_topbar_visibility(&mut self, ctx: &egui::Context) {
+        if self.panels_hidden {
+            self.topbar_visible = false;
+            return;
+        }
         let now = Instant::now();
         let ptr = ctx.input(|i| i.pointer.hover_pos()).filter(|_| self.click_through.is_none());
-        let menu_open = matches!(self.popup, Some(Popup::BoardMenu | Popup::AddMenu | Popup::WindowMenu { .. }));
+        let menu_open = matches!(self.popup, Some(Popup::Board | Popup::Add));
         let in_top_trigger = ptr
             .map(|p| p.y <= 14.0 || (self.topbar_visible && p.y <= TOPBAR_H + 10.0))
             .unwrap_or(false);
 
-        if (self.state.settings.pin_topbar && !self.panels_hidden)
+        if self.state.settings.pin_topbar
             || in_top_trigger
             || menu_open
-            || self.topbar_dragging_opacity
             || now < self.launch_peek_until
         {
             self.topbar_visible = true;
@@ -51,16 +53,16 @@ impl RefboardApp {
         } else if self.topbar_visible && now.duration_since(self.topbar_last_active) > Duration::from_millis(240) {
             self.topbar_visible = false;
         }
-        if !self.state.settings.pin_topbar || self.panels_hidden {
+        if !self.state.settings.pin_topbar {
             if self.topbar_visible && now < self.launch_peek_until {
                 ctx.request_repaint_after(Duration::from_millis(100));
-            } else if self.topbar_visible && !in_top_trigger && !menu_open && !self.topbar_dragging_opacity {
+            } else if self.topbar_visible && !in_top_trigger && !menu_open {
                 ctx.request_repaint_after(Duration::from_millis(60));
             }
         }
     }
 
-    pub(super) fn draw_topbar(&mut self, ctx: &egui::Context, anim: f32) {
+    pub(super) fn draw_topbar(&mut self, ctx: &egui::Context, anim: f32, native_buttons: bool) {
         if anim <= 0.01 {
             return;
         }
@@ -79,8 +81,7 @@ impl RefboardApp {
 
                 let compact = bar.width() < 480.0;
                 let roomy = bar.width() >= 520.0;
-                // Windows keeps its own buttons this size, in the very corner
-                let corner = cfg!(target_os = "windows") && bar.width() >= 760.0;
+                let corner = !native_buttons && cfg!(target_os = "windows") && bar.width() >= 760.0;
                 let chip = vec2(if compact { 23.0 } else { ROW }, ROW);
                 let ico = if compact { 14.0 } else { 16.0 };
                 let gap = if compact { 1.0 } else { 2.0 };
@@ -101,9 +102,9 @@ impl RefboardApp {
                 };
                 let button = |ui: &egui::Ui, r: Rect, id: &str, icon: Icon, on: bool, tip: &str| {
                     let resp = ui.interact(r, Id::new(id), Sense::click());
-                    // what belongs to the window steps back behind what works on the board
-                    let quiet = matches!(id, "win_pin" | "win_menu" | "top_settings");
-                    draw_icon_btn(ctx, &p, resp.id, r, icon, ico, on, resp.hovered(), if quiet { th().text_muted } else { th().text_sec });
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+                    let quiet = id == "top_settings";
+                    draw_icon_btn(&p, &resp, icon, ico, on, if quiet { th().text_muted } else { th().text_sec });
                     resp.on_hover_text(tip).clicked()
                 };
                 let radius = self.window_radius();
@@ -132,45 +133,39 @@ impl RefboardApp {
                     resp.on_hover_text(tip).clicked()
                 };
 
-                let what = if self.closes_to_tray() { "Close. Refboard stays in the tray" } else { "Close" };
-                if window_button(ui, &mut rx, "win_close", Icon::WinClose, what) {
-                    self.close_window(ctx);
-                }
-                let what = if self.full_screen {
-                    tip("full_screen", "Exit full screen")
-                } else if self.maximized {
-                    "Restore".into()
-                } else {
-                    "Maximize".into()
-                };
-                if window_button(ui, &mut rx, "win_max", Icon::WinMax, &what) {
-                    if self.full_screen {
-                        self.toggle_full_screen(ctx);
+                if !native_buttons {
+                    let what = if self.closes_to_tray() { "Close. Refboard stays in the tray" } else { "Close" };
+                    if window_button(ui, &mut rx, "win_close", Icon::WinClose, what) {
+                        self.close_window(ctx);
+                    }
+                    let what = if self.full_screen {
+                        tip("full_screen", "Exit full screen")
+                    } else if self.maximized {
+                        "Restore".into()
                     } else {
-                        self.maximized = !self.maximized;
-                        ctx.send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+                        "Maximize".into()
+                    };
+                    if window_button(ui, &mut rx, "win_max", Icon::WinMax, &what) {
+                        if self.full_screen {
+                            self.toggle_full_screen(ctx);
+                        } else {
+                            self.maximized = !self.maximized;
+                            ctx.send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+                        }
                     }
-                }
-                if window_button(ui, &mut rx, "win_min", Icon::WinMin, "Minimize") {
-                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-                }
-                rx -= if corner { 8.0 } else { 0.0 };
-                if roomy {
-                    let r = take(&mut rx, chip.x);
-                    let what = if self.always_on_top { "On top of other windows. Click to stop" } else { "Keep on top of other windows" };
-                    if button(ui, r, "win_pin", Icon::Pin, self.always_on_top, &tip("pin", what)) {
-                        self.toggle_pin(ctx);
+                    if window_button(ui, &mut rx, "win_min", Icon::WinMin, "Minimize") {
+                        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                     }
+                    rx -= if corner { 8.0 } else { 0.0 };
                 }
                 let r = take(&mut rx, chip.x);
-                let win_open = matches!(self.popup, Some(Popup::WindowMenu { .. }));
-                if button(ui, r, "win_menu", Icon::PanelTop, win_open, "Window: opacity, on top, click-through") {
-                    self.popup_opened_at = Instant::now();
-                    self.popup = if win_open { None } else { Some(Popup::WindowMenu { right: r.right() }) };
-                }
-                let r = take(&mut rx, chip.x);
-                if button(ui, r, "top_settings", Icon::Settings, matches!(self.modal, Some(Modal::Settings)), &tip("settings", "")) {
+                let settings_tip = if self.always_on_top { "Settings (Always on top is on)" } else { "Settings" };
+                if button(ui, r, "top_settings", Icon::Settings, matches!(self.modal, Some(Modal::Settings)), &tip("settings", settings_tip)) {
+                    self.popup = None;
                     self.run_actions(ctx, ["settings"]);
+                }
+                if self.always_on_top {
+                    p.circle_filled(r.right_top() + vec2(-4., 4.), 2.5, th().accent_bright);
                 }
                 divider(&mut rx);
 
@@ -179,24 +174,24 @@ impl RefboardApp {
                 if button(ui, r, "top_insp", Icon::Sidebar, self.inspector_open, &tip("insp", what)) {
                     self.run_actions(ctx, ["insp"]);
                 }
-                let add_open = matches!(self.popup, Some(Popup::AddMenu));
+                let add_open = matches!(self.popup, Some(Popup::Add));
                 let add_tip = "Add images, links, notes and more";
                 let apart = if bar.width() >= 1000.0 { 4.0 } else { 0.0 };
                 rx -= apart;
                 let add = if bar.width() >= 860.0 {
-                    labelled_btn(ui, &p, "top_add", Icon::Plus, "Add", |w| take(&mut rx, w), add_open, add_tip)
+                    labelled_btn(ui, "top_add", Icon::Plus, "Add", |w| take(&mut rx, w), add_open, add_tip)
                 } else {
                     let r = take(&mut rx, chip.x);
                     button(ui, r, "top_add", Icon::Plus, add_open, add_tip)
                 };
                 if add {
                     self.popup_opened_at = Instant::now();
-                    self.popup = if add_open { None } else { Some(Popup::AddMenu) };
+                    self.popup = if add_open { None } else { Some(Popup::Add) };
                 }
                 rx -= apart;
-                let what = tip("pack", "Tidy up the board, or the selected items");
+                let what = tip("pack", "Auto-arrange tool");
                 let arrange = if bar.width() >= 1280.0 {
-                    labelled_btn(ui, &p, "top_arrange", Icon::AutoArrange, "Auto-arrange", |w| take(&mut rx, w), false, &what)
+                    labelled_btn(ui, "top_arrange", Icon::AutoArrange, "Auto-arrange", |w| take(&mut rx, w), false, &what)
                 } else {
                     let r = take(&mut rx, chip.x);
                     button(ui, r, "top_arrange", Icon::AutoArrange, false, &what)
@@ -204,20 +199,8 @@ impl RefboardApp {
                 if arrange {
                     self.auto_arrange();
                 }
-                if roomy {
-                    let r = take(&mut rx, chip.x);
-                    if button(ui, r, "top_eyedropper", Icon::Eyedropper, self.eyedropper.is_some(), &tip("eyedropper", "")) {
-                        self.toggle_eyedropper();
-                    }
-                }
-                if bar.width() >= OPACITY_IN_BAR {
-                    rx -= 8.0;
-                    let r = take(&mut rx, 88.0);
-                    self.opacity_slider(ui, &p, r);
-                    rx -= 8.0;
-                }
-
-                let mut b_left = bar.left() + if compact { 5.0 } else { 8.0 };
+                let inset = if native_buttons { traffic_light_inset(ctx) } else if compact { 5.0 } else { 8.0 };
+                let mut b_left = bar.left() + inset;
                 if roomy {
                     let r = Rect::from_center_size(pos2(b_left + 14.0, cy), Vec2::splat(ROW));
                     let resp = ui.interact(r, Id::new("top_home"), Sense::click());
@@ -233,7 +216,6 @@ impl RefboardApp {
                     b_left = r.right() + 2.0;
                 }
 
-                // in the middle of the window while the sides leave it room
                 const TAB_W: f32 = 110.0;
                 let pad = 2.0;
                 let used = b_left + self.board_selector_width(&p) + 8.0 + chip.x;
@@ -248,20 +230,13 @@ impl RefboardApp {
                 let mut b_right = self.board_selector(ui, &p, bar, b_left, tabs.left() - 4.0);
 
                 let free = tabs.left() - b_right;
-                let full = free >= 270.0;
-                if full || free >= chip.x + 20.0 && roomy {
-                    let w = if full { 178.0 } else { chip.x };
-                    let r = Rect::from_center_size(pos2(b_right + 8.0 + w * 0.5, cy), vec2(w, chip.y));
+                if free >= chip.x + 20.0 && roomy {
+                    let r = Rect::from_center_size(pos2(b_right + 8.0 + chip.x * 0.5, cy), chip);
                     let resp = ui.interact(r, Id::new("top_find"), Sense::click());
                     let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
                     let col = lerp_color(th().text_sec, th().text, ht);
                     let g = Rect::from_center_size(pos2(r.left() + 14.0, cy), Vec2::splat(ico));
-                    if full {
-                        p.rect_filled(r, R_SM, th().well);
-                        p.text(pos2(r.left() + 29.0, cy), Align2::LEFT_CENTER, "Find anything", ty::body(), col);
-                    } else {
-                        p.rect_filled(r, R_SM, th().ink((HOVER as f32 * ht) as u8));
-                    }
+                    p.rect_filled(r, R_SM, th().ink((HOVER as f32 * ht) as u8));
                     paint_search(&p, g, col);
                     if resp.has_focus() {
                         focus_ring(&p, r, R_SM);
@@ -306,18 +281,22 @@ impl RefboardApp {
         {
             let i = n as f32;
             let on = self.workspace == ws;
-            let resp = ui.interact(tab(i), Id::new(id), Sense::click());
+            let resp = ui.interact(tab(i), Id::new(id), Sense::click_and_drag());
+            if resp.drag_stopped() {
+                if let Some(pt) = resp.interact_pointer_pos().filter(|pt| r.contains(*pt)) {
+                    let index = ((pt.x - r.left() - pad) / tab_w).floor().clamp(0., 2.) as usize;
+                    self.open_view([Workspace::Reference, Workspace::Moodboard, Workspace::Whiteboard][index]);
+                }
+            }
             let at = ease(ctx, resp.id.with("act"), on, T_STATE);
             let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
             let pt = press(ctx, resp.id, !on && resp.is_pointer_button_down_on());
             let word = lerp_color(th().faint(ht), th().text, cover[n]);
-            // only the chosen one turns yellow, not the one the thumb passes over
             let tint = lerp_color(word, th().accent_bright, cover[n] * at);
             let c = tab(i).center();
             let g = p.layout_no_wrap(label.into(), ty::body(), Color32::PLACEHOLDER);
-            // icon and word are centred as one
             let left = if named { c.x - (ico + 6.0 + g.size().x) * 0.5 } else { c.x - ico * 0.5 };
-            icons::draw(p, Rect::from_center_size(pos2(left + ico * 0.5, c.y), Vec2::splat(ico * (1.0 - 0.1 * pt))), icon, tint);
+            icons::draw(p, Rect::from_center_size(pos2(left + ico * 0.5, c.y), Vec2::splat(ico * (1.0 - 0.03 * pt))), icon, tint);
             if named {
                 p.galley(pos2(left + ico + 6.0, c.y - g.size().y * 0.5), g, word);
             }
@@ -329,45 +308,6 @@ impl RefboardApp {
                 self.open_view(ws);
             }
         }
-    }
-
-    pub(super) fn opacity_slider(&mut self, ui: &egui::Ui, p: &Painter, r: Rect) {
-        let ctx = ui.ctx();
-        let resp = ui.interact(r, Id::new("opacity_slider"), Sense::click_and_drag()).on_hover_text(format!(
-            "See-through window: {}%. Double-click for 100%.",
-            (self.state.settings.canvas_opacity * 100.0).round() as i32
-        ));
-        let track = Rect::from_center_size(r.center(), vec2(r.width(), 20.0));
-        let (x0, x1) = (track.left() + 7.0, track.right() - 7.0);
-        let mut set = None;
-        if resp.double_clicked() {
-            set = Some(1.0);
-            self.show_toast("Opacity reset to 100%", false);
-        } else if resp.dragged() || resp.clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                set = Some(0.15 + ((pos.x - x0) / (x1 - x0)).clamp(0.0, 1.0) * 0.85);
-            }
-        } else if resp.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll.abs() > 0.5 {
-                set = Some((self.state.settings.canvas_opacity + 0.05 * scroll.signum()).clamp(0.15, 1.0));
-            }
-        }
-        if let Some(op) = set {
-            self.state.settings.canvas_opacity = op;
-            win32::set_window_opacity(self.hwnd, op);
-            if !resp.dragged() {
-                self.schedule_save();
-            }
-        }
-        if self.topbar_dragging_opacity && !resp.dragged() {
-            self.schedule_save();
-        }
-        self.topbar_dragging_opacity = resp.dragged();
-
-        let frac = ((self.state.settings.canvas_opacity - 0.15) / 0.85).clamp(0.0, 1.0);
-        let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.dragged(), T_HOVER);
-        paint_slider(p, track, frac, 6.0 + ht, resp.has_focus());
     }
 
     fn board_selector_width(&self, p: &Painter) -> f32 {
@@ -385,12 +325,19 @@ impl RefboardApp {
         let named = room >= 46.0;
         let want = self.board_selector_width(p);
         let w = if named { want.min(room) } else { 24.0 };
-        let r = Rect::from_center_size(pos2(left + w * 0.5, bar.center().y), vec2(w, ROW));
-        let mut resp = ui.interact(r, Id::new("board_sel_btn"), Sense::click());
-        if !matches!(self.popup, Some(Popup::BoardMenu)) {
-            resp = resp.on_hover_text(if want > w { format!("{name}: switch or manage boards") } else { "Switch or manage boards".into() });
+        let r = Rect::from_center_size(pos2(left + w * 0.5, bar.center().y), vec2(w, 24.0));
+        let mut resp = ui.interact(r, Id::new("board_sel_btn"), Sense::click_and_drag());
+        if resp.drag_stopped() {
+            let delta = ctx.input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos()).map(|(a, b)| b - a)).unwrap_or_default();
+            if delta.x.abs() > 36. && delta.x.abs() > delta.y.abs() {
+                self.step_board(if delta.x < 0. { 1 } else { -1 });
+            }
         }
-        let open = matches!(self.popup, Some(Popup::BoardMenu));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Boards and files, {name}")));
+        if !matches!(self.popup, Some(Popup::Board)) {
+            resp = resp.on_hover_text(if want > w { format!("{name} (Boards and files)") } else { "Boards and files".into() });
+        }
+        let open = matches!(self.popup, Some(Popup::Board));
         let ht = ease(ctx, resp.id.with("hov"), resp.hovered() || resp.has_focus() || open, T_HOVER);
         let turn = ease(ctx, resp.id.with("open"), open, T_STATE);
         p.rect_filled(r, R_SM, th().ink((HOVER as f32 * ht) as u8));
@@ -418,7 +365,7 @@ impl RefboardApp {
         );
         if resp.clicked() {
             self.popup_opened_at = Instant::now();
-            self.popup = if open { None } else { Some(Popup::BoardMenu) };
+            self.popup = if open { None } else { Some(Popup::Board) };
         }
         r.right()
     }
@@ -427,7 +374,6 @@ impl RefboardApp {
         if anim <= 0.01 {
             return;
         }
-        // the tools as in the toolbar of an Adobe program, a divider before each inner list
         const DRAW: [&[(Tool, &str)]; 4] = [
             &[(Tool::Select, "t_select")],
             &[(Tool::Brush, "t_brush"), (Tool::Highlighter, "t_highlighter"), (Tool::Eraser, "t_eraser")],
@@ -453,7 +399,6 @@ impl RefboardApp {
             let tools = parts.iter().map(|g| g.len()).sum::<usize>() as f32;
             ((room - DIVIDER * (parts.len() as f32 - 1.0)) / tools).clamp(16.0, 36.0)
         };
-        // Space and the wheel do the work of the last two
         if cell_for(parts) < 24.0 {
             parts = &parts[..parts.len() - 1];
         }
@@ -527,7 +472,7 @@ impl RefboardApp {
                     let pt = press(ctx, resp.id, resp.is_pointer_button_down_on());
                     p.rect_filled(r.shrink(pt), R_SM, th().ink((HOVER as f32 * ht * (1.0 - at)) as u8));
                     let col = lerp_color(lerp_color(th().text_sec, th().text, ht), th().accent_bright, at);
-                    icons::draw(&p, Rect::from_center_size(r.center(), Vec2::splat(ico * (1.0 - 0.1 * pt))), icon, col.gamma_multiply(fresh));
+                    icons::draw(&p, Rect::from_center_size(r.center(), Vec2::splat(ico * (1.0 - 0.03 * pt))), icon, col.gamma_multiply(fresh));
                     if resp.has_focus() {
                         focus_ring(&p, r, R_SM);
                     }
@@ -537,12 +482,13 @@ impl RefboardApp {
                         p.add(egui::Shape::convex_polygon(vec![k - vec2(4.0, 0.0), k, k - vec2(0.0, 4.0)], col, Stroke::NONE));
                     }
                     let text = match *id {
-                        "t_shape_group" => format!("{} (U). Right-click for more shapes", action(name).name),
+                        "t_shape_group" => format!("{}. Right-click for more shapes", tip(id, "")),
                         "t_pan" => format!("{}. Double-click fits the board on screen", tip(id, "")),
                         "t_zoom" => format!("{}. Double-click for 100%", tip(id, "")),
-                        "t_eraser" => format!("{}. Removes whole brush strokes", tip(id, "")),
+                        "t_eraser" => format!("{}. Erases whole strokes. Use [ and ] to change size", tip(id, "")),
                         _ => tip(id, ""),
                     };
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, current == Some(i), &text));
                     let resp = resp.on_hover_text(text);
                     if resp.clicked() {
                         self.use_tool(tool);
@@ -556,7 +502,7 @@ impl RefboardApp {
                     }
                     if group && resp.secondary_clicked() {
                         self.popup_opened_at = Instant::now();
-                        self.popup = Some(Popup::ShapeToolMenu { pos: pos2(rail.right() + 6.0, r.top()) });
+                        self.popup = Some(Popup::ShapeTool { pos: pos2(rail.right() + 6.0, r.top()) });
                     }
                 }
             });
@@ -567,7 +513,6 @@ impl RefboardApp {
     }
 
     pub(super) fn draw_context_bar(&mut self, ctx: &egui::Context, top_pad: f32) {
-        // no room for both, the panel has the same buttons anyway
         let squeezed = self.inspector_open && self.canvas_rect.width() < 260.0;
         let show = !self.selected.is_empty() && !self.panels_hidden && !squeezed && self.click_through.is_none() && self.modal.is_none() && self.lightbox.is_none() && !self.tool_mode_active();
         let alpha = ease(ctx, Id::new("ctx_bar_anim"), show, T_STATE);
@@ -586,7 +531,6 @@ impl RefboardApp {
             .iter()
             .filter(|i| self.selected.contains(&i.id))
             .all(|i| i.locked);
-        let can_turn = self.active_board().items.iter().any(|i| i.r#type != "section" && self.selected.contains(&i.id));
         let has_group = self
             .active_board()
             .items
@@ -677,39 +621,19 @@ impl RefboardApp {
                                     if ui_icon_btn(ui, Icon::Maximize, 16.0, ROW, false, false, "View full size (double-click)").clicked() {
                                         self.open_focus_view(&it.id);
                                     }
-                                    let is_cover = it.fit.as_deref() == Some("cover");
-                                    if ui_icon_btn(
-                                        ui,
-                                        Icon::Fit,
-                                        16.0,
-                                        ROW,
-                                        is_cover,
-                                        false,
-                                        if is_cover { "Show the whole image" } else { "Fill the box" },
-                                    )
-                                    .clicked()
-                                    {
-                                        self.push_undo();
-                                        if let Some(s) = self.active_board_mut().items.iter_mut().find(|x| x.id == it.id) {
-                                            s.fit = Some(if is_cover { "contain" } else { "cover" }.into());
-                                        }
-                                        self.schedule_save();
+                                    if ui_icon_btn(ui, Icon::Crop, 14., 26., crate::crop::is_cropped(it), false, &tip("crop", "")).clicked() {
+                                        self.start_crop(&it.id);
                                     }
                                     if ui_icon_btn(ui, Icon::Palette, 16.0, ROW, false, false, "Extract palette").clicked() {
                                         if let Some(ref aid) = it.asset_id {
                                             self.request_extract_palette(aid);
                                         }
                                     }
-                                    if ui_icon_btn(ui, Icon::Shuffle, 16.0, ROW, false, false, "Try other colors from this image").clicked() {
-                                        if let Some(ref aid) = it.asset_id {
-                                            self.request_shuffle_palette(aid, None);
-                                        }
+                                    if ui_icon_btn(ui, Icon::Cutout, 16., 26., self.cutting.as_ref() == Some(&it.id), false, "Remove background").clicked()
+                                    {
+                                        self.remove_bg(it);
                                     }
                                     ctx_sep(ui);
-                                    if sr.width() >= 540.0 {
-                                        self.image_edit_buttons(ui, Some(it));
-                                        ctx_sep(ui);
-                                    }
                                 } else if it.r#type == "palette" {
                                     if let Some(ref aid) = it.asset_id {
                                         if ui_icon_btn(ui, Icon::Shuffle, 16.0, ROW, false, false, "Try other colors from this image").clicked() {
@@ -747,35 +671,11 @@ impl RefboardApp {
                             if n >= 2 {
                                 if ui_icon_btn(ui, Icon::Pack, 16.0, ROW, false, false, &tip("pack", "")).clicked() { self.auto_arrange(); }
                                 ctx_sep(ui);
-                                if ui_icon_btn(ui, Icon::AlignLeft, 16.0, ROW, false, false, &tip("al_left", "")).clicked() { self.align_selected("left"); }
-                                if ui_icon_btn(ui, Icon::AlignCenterH, 16.0, ROW, false, false, &tip("al_center", "")).clicked() { self.align_selected("centerH"); }
-                                if ui_icon_btn(ui, Icon::AlignRight, 16.0, ROW, false, false, &tip("al_right", "")).clicked() { self.align_selected("right"); }
-                                if ui_icon_btn(ui, Icon::AlignTop, 16.0, ROW, false, false, &tip("al_top", "")).clicked() { self.align_selected("top"); }
-                                if ui_icon_btn(ui, Icon::AlignCenterV, 16.0, ROW, false, false, &tip("al_middle", "")).clicked() { self.align_selected("centerV"); }
-                                if ui_icon_btn(ui, Icon::AlignBottom, 16.0, ROW, false, false, &tip("al_bottom", "")).clicked() { self.align_selected("bottom"); }
-                                if n >= 3 {
-                                    if ui_icon_btn(ui, Icon::DistH, 16.0, ROW, false, false, &tip("dist_h", "")).clicked() { self.distribute_selected(true); }
-                                    if ui_icon_btn(ui, Icon::DistV, 16.0, ROW, false, false, &tip("dist_v", "")).clicked() { self.distribute_selected(false); }
-                                }
-                                ctx_sep(ui);
-                                if ui_icon_btn(ui, Icon::Group, 16.0, ROW, false, false, &tip("group", "")).clicked() { self.group_selected(); }
+                                if ui_icon_btn(ui, Icon::Group, 14.0, 26.0, false, false, &tip("group", "")).clicked() { self.group_selected(); }
                             }
-                            if has_group {
-                                if ui_icon_btn(ui, Icon::Ungroup, 16.0, ROW, false, false, &tip("ungroup", "")).clicked() { self.ungroup_selected(); }
-                            }
+                            if has_group
+                                && ui_icon_btn(ui, Icon::Ungroup, 16.0, ROW, false, false, &tip("ungroup", "")).clicked() { self.ungroup_selected(); }
 
-                            // every selection has the rest, so it steps back behind what is only for this one
-                            ui.visuals_mut().override_text_color = Some(th().text_muted);
-                            let part = if sr.width() >= 540.0 { 6.0 } else { 0.0 };
-                            if ui_icon_btn(ui, Icon::BringFront, 16.0, ROW, false, false, &tip("front", "")).clicked() { self.reorder_selected("front"); }
-                            if ui_icon_btn(ui, Icon::SendBack, 16.0, ROW, false, false, &tip("back", "")).clicked() { self.reorder_selected("back"); }
-                            if can_turn {
-                                ui.add_space(part);
-                                if ui_icon_btn(ui, Icon::RotateCcw, 16.0, ROW, false, false, &tip("rot_ccw", "")).clicked() { self.rotate_selected(-90.0); }
-                                if ui_icon_btn(ui, Icon::RotateCw, 16.0, ROW, false, false, &tip("rot_cw", "")).clicked() { self.rotate_selected(90.0); }
-                            }
-                            ui.add_space(part);
-                            if ui_icon_btn(ui, Icon::Copy, 16.0, ROW, false, false, &tip("dup", "")).clicked() { self.duplicate_selected(); }
                             if ui_icon_btn(
                                 ui,
                                 if all_locked { Icon::Unlock } else { Icon::Lock },
@@ -789,15 +689,22 @@ impl RefboardApp {
                             {
                                 self.toggle_lock_selected();
                             }
-                            ctx_sep(ui);
-                            if ui_icon_btn(ui, Icon::Trash, 16.0, ROW, false, true, &tip("del", "")).clicked() {
-                                self.delete_with_undo();
+                            let more = ui_icon_btn(ui, Icon::More, 16., 26., false, false, "More actions for the selection");
+                            if more.clicked() && matches!(self.popup, Some(Popup::Context { .. })) {
+                                self.popup = None;
+                            } else if more.clicked() {
+                                let pos = more.rect.left_bottom() + vec2(0., 8.);
+                                self.popup_opened_at = Instant::now();
+                                self.popup = Some(Popup::Context {
+                                    pos,
+                                    item_id: self.selected.first().cloned(),
+                                    world_pt: self.screen_to_world(pos),
+                                });
                             }
                         });
                     });
             });
         let (rect, layer) = (area_resp.response.rect, area_resp.response.layer_id);
-        // the place above is for the old width, so other buttons would jump sideways one frame later
         let off = (bar_sz.x - rect.width()) * 0.5;
         if self.context_bar_pos.is_none() && off.abs() > 0.5 {
             let to = (rect.left() + off).clamp(min_x, (self.canvas_rect.right() - rect.width() - 6.0).max(min_x));
@@ -859,7 +766,7 @@ impl RefboardApp {
                     };
                     let button = |r: Rect, id: &str, icon: Icon, tip: &str| {
                         let resp = ui.interact(r, Id::new(id), Sense::click());
-                        draw_icon_btn(ctx, &p, resp.id, r, icon, 16.0, false, resp.hovered(), th().text_sec);
+                        draw_icon_btn(&p, &resp, icon, 16.0, false, th().text_sec);
                         resp.on_hover_text(tip).clicked()
                     };
                     let mid = self.canvas_rect.center();
@@ -944,7 +851,7 @@ impl RefboardApp {
 
                 let cancel = Rect::from_center_size(pos2(cr.right() - 23.0, track.center().y), Vec2::splat(24.0));
                 let resp = ui.interact(cancel, Id::new("imp_cancel"), Sense::click());
-                draw_icon_btn(ctx, &p, resp.id, cancel, Icon::X, 14.0, false, resp.hovered(), th().text_sec);
+                draw_icon_btn(&p, &resp, Icon::X, 14.0, false, th().text_sec);
                 if resp.on_hover_text("Stop").clicked() {
                     self.cancel_imports();
                 }

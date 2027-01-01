@@ -3,7 +3,6 @@ use eframe::egui::{emath::GuiRounding, epaint::Mesh, FontFamily, Shape};
 
 pub(super) const TONE: &str = "lined";
 pub(super) const SIZE: Vec2 = vec2(300.0, 200.0);
-// distance between the lines on the paper
 const PITCH: f32 = 19.2;
 const RULE: f32 = 1.6;
 const RADIUS: f32 = 10.0;

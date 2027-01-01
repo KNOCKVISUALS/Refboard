@@ -25,7 +25,6 @@ pub fn arrange(boxes: &[BoxIn], layout: Layout, gap: f32, aspect: f32) -> Vec<Pl
         return Vec::new();
     }
     let gap = gap.max(0.0);
-    // weird window shapes make weird layouts, so keep it sane
     let aspect = if aspect.is_finite() { aspect.clamp(0.4, 3.0) } else { 1.5 };
     let boxes: Vec<BoxIn> = boxes
         .iter()

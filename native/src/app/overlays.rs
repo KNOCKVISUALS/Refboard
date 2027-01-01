@@ -7,25 +7,33 @@ impl RefboardApp {
             return;
         };
         let layer = match &popup {
-            Popup::BoardMenu => "board_menu_area",
-            Popup::AddMenu => "add_menu_area",
-            Popup::WindowMenu { .. } => "window_menu_area",
-            Popup::ShapeToolMenu { .. } => "shape_tool_menu_area",
-            Popup::SwatchMenu { .. } => "swatch_menu_area",
-            Popup::ContextMenu { .. } => "ctx_menu_area",
+            Popup::Board => "board_menu_area",
+            Popup::Add => "add_menu_area",
+            Popup::ShapeTool { .. } => "shape_tool_menu_area",
+            Popup::Swatch { .. } => "swatch_menu_area",
+            Popup::Context { .. } => "ctx_menu_area",
         };
         let layer = LayerId::new(Order::Foreground, Id::new(layer));
         let menu_h = (ctx.screen_rect().height() - TOPBAR_H - 28.0).max(80.0);
         let age = (Instant::now() - self.popup_opened_at).as_secs_f32();
-        let pop_t = (age / motion::secs(T_HOVER).max(1e-4)).clamp(0.0, 1.0);
+        let pop_t = (age / motion::secs(0.15).max(1e-4)).clamp(0.0, 1.0);
+        let pop_ease = egui::emath::easing::cubic_out(pop_t);
+        let from = match &popup {
+            Popup::Board => ctx.read_response(Id::new("board_sel_btn")).map_or(pos2(60., TOPBAR_H), |r| r.rect.center_bottom()),
+            Popup::Add => {
+                ctx.read_response(Id::new("top_add")).map_or(pos2(ctx.screen_rect().right() - 200.0, TOPBAR_H), |r| r.rect.center_bottom())
+            }
+            Popup::ShapeTool { pos } | Popup::Swatch { pos, .. } | Popup::Context { pos, .. } => *pos,
+        };
         if pop_t < 1.0 {
             ctx.request_repaint();
         }
         let mut keep = true;
         match popup {
-            Popup::BoardMenu => {
-                let menu_w = 232.0;
-                let x = if ctx.screen_rect().width() >= 520.0 { 38.0 } else { 8.0 };
+            Popup::Board => {
+                let menu_w = 264.0;
+                let left = ctx.read_response(Id::new("board_sel_btn")).map_or(8., |r| r.rect.left());
+                let x = left.clamp(8., (ctx.screen_rect().right() - menu_w - 16.).max(8.));
                 egui::Area::new(Id::new("board_menu_area"))
                     .order(Order::Foreground)
                     .fixed_pos(pos2(x, TOPBAR_H + 5.0))
@@ -35,36 +43,42 @@ impl RefboardApp {
                             ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
                             ui.set_max_height(menu_h);
                             egui::ScrollArea::vertical().max_height(menu_h).show(ui, |ui| {
-                                menu_header(ui, "Switch to");
+                                menu_header(ui, "Boards");
+                                let mut recent: Vec<_> = self.state.boards.iter().collect();
+                                let active = &self.state.active_board_id;
+                                let order = |b: &&crate::model::Board| (&b.id != active, std::cmp::Reverse(b.updated_at.max(b.created_at)));
+                                if recent.len() > 4 {
+                                    recent.select_nth_unstable_by_key(4, order);
+                                    recent.truncate(4);
+                                }
+                                recent.sort_by_key(order);
                                 let mut go = None;
-                                egui::ScrollArea::vertical().id_salt("board_list").max_height((menu_h - 250.0).max(110.0)).show(ui, |ui| {
-                                    for b in &self.state.boards {
-                                        let on = b.id == self.state.active_board_id;
-                                        let back = ui.painter().add(egui::Shape::Noop);
-                                        // the quiet grey is too faint on the fill of the open board
-                                        ui.visuals_mut().override_text_color = on.then(|| th().text);
-                                        let r = menu_row(ui, menu_w, None, &b.name, Some(&b.items.len().to_string()), false, false);
-                                        if on {
-                                            ui.painter().set(back, egui::Shape::rect_filled(r.rect, R_SM, th().ink(SELECT)));
-                                        }
-                                        let dot = pos2(r.rect.left() + 16.0, r.rect.center().y);
-                                        ui.painter().circle_filled(dot, 4.0, parse_hex(&b.color).unwrap_or(th().accent));
-                                        if r.clicked() {
-                                            go = Some(b.id.clone());
-                                        }
+                                for b in recent {
+                                    let on = &b.id == active;
+                                    let back = ui.painter().add(egui::Shape::Noop);
+                                    let resp = menu_row(ui, menu_w, None, &b.name, Some(&b.items.len().to_string()), false, false);
+                                    if on {
+                                        ui.painter().set(back, egui::Shape::rect_filled(resp.rect, R_SM, th().ink(SELECT)));
                                     }
-                                });
+                                    let dot = pos2(resp.rect.left() + 16.0, resp.rect.center().y);
+                                    ui.painter().circle_filled(dot, 4.0, parse_hex(&b.color).unwrap_or(th().accent));
+                                    if resp.on_hover_text(&b.name).clicked() {
+                                        go = Some(b.id.clone());
+                                    }
+                                }
                                 if let Some(id) = go {
                                     self.switch_board(id);
                                     keep = false;
                                 }
-                                for group in [&["boards", "new_board", "new_whiteboard"][..], &["rename_board", "dup_board"], &["open", "export", "picture"], &["delete_board"]] {
-                                    if group[0] == "delete_board" && self.state.boards.len() < 2 {
-                                        continue;
-                                    }
-                                    menu_sep(ui);
-                                    keep &= !self.action_rows(ui, menu_w, group);
+                                keep &= !self.action_rows(ui, menu_w, &["boards"]);
+                                menu_sep(ui);
+                                keep &= !self.action_rows(ui, menu_w, &["new_board", "new_whiteboard", "rename_board", "dup_board"]);
+                                if self.state.boards.len() > 1 {
+                                    keep &= !self.action_rows(ui, menu_w, &["delete_board"]);
                                 }
+                                menu_sep(ui);
+                                menu_header(ui, "Files");
+                                keep &= !self.action_rows(ui, menu_w, &["open", "export", "picture", "pages"]);
                             });
                         });
                     });
@@ -73,10 +87,10 @@ impl RefboardApp {
                     keep = false;
                 }
                 if keep {
-                    self.popup = Some(Popup::BoardMenu);
+                    self.popup = Some(Popup::Board);
                 }
             }
-            Popup::AddMenu => {
+            Popup::Add => {
                 let sr = ctx.screen_rect();
                 let menu_w = 224.0;
                 let btn = ctx.read_response(Id::new("top_add")).map_or(sr.right() - 200.0, |r| r.rect.center().x);
@@ -91,8 +105,9 @@ impl RefboardApp {
                             let c = self.viewport_center_world();
                             ui.set_max_height(menu_h);
                             egui::ScrollArea::vertical().max_height(menu_h).show(ui, |ui| {
-                            menu_header(ui, "From elsewhere");
+                            menu_header(ui, "Sources");
                             keep &= !self.action_rows(ui, menu_w, &["import", "paste", "add_image_url", "add_link"]);
+                            keep &= !self.action_rows(ui, menu_w, &["eyedropper"]);
                             menu_sep(ui);
                             menu_header(ui, "On the board");
                             for (tool, ic, lbl) in [
@@ -126,66 +141,10 @@ impl RefboardApp {
                     keep = false;
                 }
                 if keep {
-                    self.popup = Some(Popup::AddMenu);
+                    self.popup = Some(Popup::Add);
                 }
             }
-            Popup::WindowMenu { right } => {
-                let menu_w = 248.0;
-                let x = (right - menu_w - 10.0).max(8.0);
-                egui::Area::new(Id::new("window_menu_area"))
-                    .order(Order::Foreground)
-                    .fixed_pos(pos2(x, TOPBAR_H + 5.0))
-                    .show(ctx, |ui| {
-                        float(ui, egui::Margin::same(4), pop_t, |ui| {
-                            ui.set_width(menu_w);
-                            ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-                            ui.set_max_height(menu_h);
-                            egui::ScrollArea::vertical().max_height(menu_h).show(ui, |ui| {
-                                menu_header(ui, "This window");
-                                if ctx.screen_rect().width() < shell::OPACITY_IN_BAR {
-                                    let (r, _) = ui.allocate_exact_size(vec2(menu_w, 30.0), Sense::hover());
-                                    let p = ui.painter().clone();
-                                    let y = r.center().y;
-                                    p.text(pos2(r.left() + 10.0, y), Align2::LEFT_CENTER, "Opacity", ty::body(), th().text);
-                                    let pct = format!("{}%", (self.state.settings.canvas_opacity * 100.0).round());
-                                    p.text(pos2(r.right() - 10.0, y), Align2::RIGHT_CENTER, pct, ty::value(), th().text_sec);
-                                    let track = Rect::from_min_max(pos2(r.left() + 68.0, r.top()), pos2(r.right() - 48.0, r.bottom()));
-                                    self.opacity_slider(ui, &p, track);
-                                }
-                                for (id, on) in [
-                                    ("pin", self.always_on_top),
-                                    ("click_through", self.click_through.is_some()),
-                                    ("pin_topbar", self.state.settings.pin_topbar),
-                                    ("panels", self.panels_hidden),
-                                    ("full_screen", self.full_screen),
-                                ] {
-                                    let a = action(id);
-                                    let r = menu_row(ui, menu_w, a.icon, a.name, keys(id).as_deref(), on, false);
-                                    let r = if id == "click_through" {
-                                        r.on_hover_text("Clicks reach the app underneath, for tracing. The same keys turn it off.")
-                                    } else {
-                                        r
-                                    };
-                                    if r.clicked() {
-                                        self.run_actions(ctx, [id]);
-                                        keep = id == "pin_topbar";
-                                    }
-                                }
-                                menu_sep(ui);
-                                menu_header(ui, "Refboard");
-                                keep &= !self.action_rows(ui, menu_w, &["palette", "shortcuts", "welcome", "settings", "about", "quit"]);
-                            });
-                        });
-                    });
-                let over_top = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y <= TOPBAR_H).unwrap_or(false));
-                if ctx.input(|i| i.pointer.any_click()) && !ctx.is_pointer_over_area() && !over_top {
-                    keep = false;
-                }
-                if keep {
-                    self.popup = Some(Popup::WindowMenu { right });
-                }
-            }
-            Popup::ShapeToolMenu { pos } => {
+            Popup::ShapeTool { pos } => {
                 let menu_w = 186.0;
                 egui::Area::new(Id::new("shape_tool_menu_area"))
                     .order(Order::Foreground)
@@ -208,10 +167,10 @@ impl RefboardApp {
                     keep = false;
                 }
                 if keep {
-                    self.popup = Some(Popup::ShapeToolMenu { pos });
+                    self.popup = Some(Popup::ShapeTool { pos });
                 }
             }
-            Popup::SwatchMenu { pos, hex } => {
+            Popup::Swatch { pos, hex } => {
                 let menu_w = 168.0;
                 let clamped = pos2(
                     pos.x.min(ctx.screen_rect().right() - menu_w - 16.0).max(8.0),
@@ -233,10 +192,10 @@ impl RefboardApp {
                     keep = false;
                 }
                 if keep {
-                    self.popup = Some(Popup::SwatchMenu { pos, hex });
+                    self.popup = Some(Popup::Swatch { pos, hex });
                 }
             }
-            Popup::ContextMenu { pos, item_id, world_pt } => {
+            Popup::Context { pos, item_id, world_pt } => {
                 let menu_w = 228.0;
                 let clamped = pos2(
                     pos.x.min(ctx.screen_rect().right() - menu_w - 20.0).max(8.0),
@@ -264,7 +223,11 @@ impl RefboardApp {
                                             if let Some(ref aid) = it.asset_id { self.request_extract_palette(aid); }
                                             keep = false;
                                         }
-                                        if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colors", None, false, false).clicked() {
+                                        if menu_row(ui, menu_w, Some(Icon::Cutout), "Remove background", None, false, false).clicked() {
+                                            self.remove_bg(&it);
+                                            keep = false;
+                                        }
+                                        if menu_row(ui, menu_w, Some(Icon::Shuffle), "Try other colours", None, false, false).clicked() {
                                             if let Some(ref aid) = it.asset_id { self.request_shuffle_palette(aid, None); }
                                             keep = false;
                                         }
@@ -374,8 +337,21 @@ impl RefboardApp {
                                     }
                                     if self.selected.len() >= 2 {
                                         menu_sep(ui);
-                                        menu_header(ui, "Layout");
-                                        if in_line(ui, |ui| self.arrange_buttons(ui)) { keep = false; }
+                                        menu_header(ui, "Arrange");
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.;
+                                            for id in ["al_left", "al_center", "al_right", "al_top", "al_middle", "al_bottom"] {
+                                                let a = action(id);
+                                                if ui_icon_btn(ui, a.icon.unwrap(), 14., 26., false, false, &tip(id, "")).clicked() {
+                                                    self.run_actions(ctx, [id]);
+                                                    keep = false;
+                                                }
+                                            }
+                                        });
+                                        if self.selected.len() >= 3 {
+                                            keep &= !self.action_rows(ui, menu_w, &["dist_h", "dist_v"]);
+                                        }
+                                        if self.arrange_buttons(ui) { keep = false; }
                                         if action_row(ui, menu_w, "group").clicked() { self.group_selected(); keep = false; }
                                     }
                                     let others: Vec<(String, String)> = self
@@ -435,10 +411,12 @@ impl RefboardApp {
                     keep = false;
                 }
                 if keep {
-                    self.popup = Some(Popup::ContextMenu { pos, item_id, world_pt });
+                    self.popup = Some(Popup::Context { pos, item_id, world_pt });
                 }
             }
         }
+        self.fx.slots[Slot::Popup as usize].origin = Some(from);
+        grow(ctx, layer, from, pop_ease);
         self.fx.track(ctx, Slot::Popup, Some(layer));
     }
 
@@ -532,7 +510,7 @@ impl RefboardApp {
                 });
                 keep = out == DialogOut::Open;
                 if out == DialogOut::Aside {
-                    (self.unsaved, self.save_queued, self.save_dirty_at) = (false, false, None);
+                    (self.unsaved, self.pending_save, self.save_dirty_at) = (false, None, None);
                     self.exit(ctx);
                 } else if out == DialogOut::Confirm {
                     match self.save_now() {
@@ -586,7 +564,6 @@ impl RefboardApp {
             }
             if let Some(label) = aside {
                 let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                // its words, not its hover box, start at the left edge
                 left.add_space(-12.0);
                 if dialog_btn(&mut left, label, Look::Quiet, 32.0).clicked() {
                     out = DialogOut::Aside;
@@ -719,8 +696,7 @@ impl RefboardApp {
 
     fn draw_settings(&mut self, ctx: &egui::Context) -> bool {
         const NAV: f32 = 140.0;
-        let tabs = [("appearance", "Appearance"), ("canvas", "General"), ("keys", "Shortcuts"), ("storage", "Storage"), ("updates", "Updates"), ("about", "About")];
-        // the mac build has nothing to show there yet
+        let tabs = [("appearance", "Appearance"), ("window", "Window"), ("keys", "Shortcuts"), ("storage", "Storage"), ("updates", "Updates"), ("about", "About")];
         let tabs: Vec<_> = tabs.into_iter().filter(|t| t.0 != "keys" || cfg!(target_os = "windows")).collect();
         let sr = ctx.screen_rect();
         let place = settings_rect(sr);
@@ -743,18 +719,27 @@ impl RefboardApp {
                 body.min.x += NAV + 10.0;
             } else {
                 let mut top = ui.new_child(egui::UiBuilder::new().max_rect(all));
-                go = segmented_control(&mut top, Id::new("settings_tabs"), &tabs, cur);
-                body.min.y += ROW + 16.0;
+                let cols = if all.width() < 400.0 { 3 } else { tabs.len() };
+                top.spacing_mut().item_spacing.y = 4.0;
+                for (n, row) in tabs.chunks(cols).enumerate() {
+                    let picked = segmented_control(&mut top, Id::new(("settings_tabs", n)), row, cur);
+                    go = go.or(picked);
+                }
+                body.min.y = top.min_rect().bottom() + 12.0;
             }
             let e = ease_in(ui.ctx(), ui.input(|i| i.time), app.fx.tab_since, T_STATE);
             let mut page = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(cur));
             page.multiply_opacity(e);
             scroll_area(&mut page, cur, body.height(), th().elevated, |ui| match cur {
-                "canvas" => app.canvas_settings(ui),
+                "window" => close |= app.window_settings(ui),
                 "keys" => app.keys_settings(ui),
                 "storage" => imported = app.storage_settings(ui),
                 "updates" => app.update_section(ui),
-                "about" => app.about_section(ui),
+                "about" => {
+                    app.about_section(ui);
+                    group_sep(ui);
+                    close |= app.action_rows(ui, ui.available_width(), &["shortcuts", "welcome"]);
+                }
                 _ => app.appearance_section(ui),
             });
         });
@@ -765,29 +750,27 @@ impl RefboardApp {
         !(dismissed || close || imported)
     }
 
-    fn canvas_settings(&mut self, ui: &mut egui::Ui) {
-        setting_name(ui, "Grid");
-        let grid = self.state.settings.grid_mode.clone();
-        if let Some(m) =
-            segmented_control(ui, Id::new("set_grid"), &[("none", "None"), ("dots", "Dots"), ("lines", "Lines")], &grid)
-        {
-            self.state.settings.grid_mode = m.into();
+    fn window_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx().clone();
+        let mut opacity = (self.state.settings.canvas_opacity * 100.0).round();
+        let slider = slide_row(ui, "Window opacity", &mut opacity, 15.0..=100.0, false, "%");
+        if slider.double_clicked() {
+            opacity = 100.0;
+        }
+        if slider.changed() || slider.double_clicked() {
+            self.state.settings.canvas_opacity = opacity / 100.0;
+            win32::set_window_opacity(self.hwnd, self.state.settings.canvas_opacity);
             self.schedule_save();
         }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        let mut pinned = self.always_on_top;
+        if toggle_row(ui, "Always on top", "", &mut pinned) {
+            self.toggle_pin(&ctx);
+        }
         let mut changed = toggle_row(
             ui,
-            "Snap to other items",
-            on_mac(
-                "Lines up edges and centers while you drag. Hold Ctrl to skip it once.",
-                "Lines up edges and centers while you drag. Hold Cmd to skip it once.",
-            ),
-            &mut self.state.settings.snap_enabled,
-        );
-        changed |= toggle_row(
-            ui,
             "Keep top bar visible",
-            "When off, it slides in as the pointer reaches the top edge.",
+            "When off, move the pointer to the top edge to show it.",
             &mut self.state.settings.pin_topbar,
         );
         changed |= toggle_row(ui, "Show frame rate", "At the bottom left.", &mut self.state.settings.show_fps);
@@ -795,7 +778,7 @@ impl RefboardApp {
             && toggle_row(
                 ui,
                 "Keep running in the tray",
-                "Closing the window leaves Refboard next to the clock. To end it, right-click that icon or press Ctrl+Q.",
+                "Close the window to hide it. Press Ctrl+Q to quit.",
                 &mut self.state.settings.close_to_tray,
             )
         {
@@ -807,8 +790,27 @@ impl RefboardApp {
         if changed {
             self.schedule_save();
         }
-        ui.add_space(8.0);
-        self.gap_slider(ui, say("Spacing between images in Auto-arrange", ty::body(), th().text));
+        group_sep(ui);
+        let width = ui.available_width();
+        for (id, label) in [
+            ("panels", if self.panels_hidden { "Show panels" } else { "Hide panels" }),
+            ("full_screen", if self.full_screen { "Exit full screen" } else { "Enter full screen" }),
+            ("click_through", "Enable click-through"),
+        ] {
+            let a = action(id);
+            let row = menu_row(ui, width, a.icon, label, keys(id).as_deref(), false, false);
+            let row = if id == "click_through" {
+                row.on_hover_text("Clicks go to the app underneath. Use the shortcut to turn this off.")
+            } else {
+                row
+            };
+            if row.clicked() {
+                self.run_actions(&ctx, [id]);
+                return true;
+            }
+        }
+        group_sep(ui);
+        self.action_rows(ui, width, &["quit"])
     }
 
     fn storage_settings(&mut self, ui: &mut egui::Ui) -> bool {
@@ -903,9 +905,10 @@ impl RefboardApp {
         }
     }
 
-    pub(super) fn draw_lightbox(&mut self, ctx: &egui::Context) {
-        let images: Vec<BoardItem> = match &self.lightbox {
-            Some(_) => self.active_board().items.iter().filter(|i| i.r#type == "image").cloned().collect(),
+    pub(super) fn draw_lightbox(&mut self, ctx: &egui::Context, native_buttons: bool) {
+        // only copy the images the viewer needs this frame
+        let images: Vec<usize> = match &self.lightbox {
+            Some(_) => self.active_board().items.iter().enumerate().filter_map(|(ix, i)| (i.r#type == "image").then_some(ix)).collect(),
             None => Vec::new(),
         };
         let Some(mut lb) = self.lightbox.take().filter(|_| !images.is_empty()) else {
@@ -918,9 +921,14 @@ impl RefboardApp {
         };
         let now = ctx.input(|i| i.time);
         let n = images.len();
-        let mut idx = images.iter().position(|i| i.id == lb.item_id).unwrap_or(0);
+        let items = &self.active_board().items;
+        let idx = images.iter().position(|&ix| items[ix].id == lb.item_id).unwrap_or(0);
+        let current = items[images[idx]].clone();
+        let next = (n > 1).then(|| items[images[(idx + 1) % n]].clone());
         let sr = ctx.screen_rect();
-        let small = sr.width() < 640.0;
+        let bar = Rect::from_min_size(sr.min, vec2(sr.width(), TOPBAR_H));
+        let inset = if native_buttons { traffic_light_inset(ctx) } else { 14.0 };
+        let wide = sr.width() - inset >= 640.0;
         let opened = self.fx.focus.get_or_insert_with(|| FocusFx { since: now, ..Default::default() }).since;
         let t = ease_in(ctx, now, opened, OPEN_TIME);
 
@@ -935,16 +943,24 @@ impl RefboardApp {
             .fixed_pos(sr.min)
             .constrain(false)
             .show(ctx, |ui| {
-                close |= ui.allocate_rect(sr, Sense::click_and_drag()).clicked();
+                close |= ui.allocate_rect(Rect::from_min_max(bar.left_bottom(), sr.max), Sense::click_and_drag()).clicked();
                 let p = ui.painter().clone();
-                p.rect_filled(sr, 0.0, th().well.gamma_multiply(t));
+                p.rect_filled(sr, 0.0, th().board.gamma_multiply(t));
 
-                let side = if small { 12.0 } else { 64.0 };
+                let has_palette = current.asset_id.as_deref().and_then(|id| self.asset_by_id(id))
+                    .is_some_and(|asset| !asset.palette.is_empty());
+                let side = if n > 1 && sr.width() >= 640.0 { 58.0 } else { 12.0 };
+                let bottom = if has_palette { 56.0 } else { 12.0 };
                 let area = Rect::from_min_max(
-                    pos2(sr.left() + side, sr.top() + 58.0),
-                    pos2(sr.right() - side, sr.bottom() - if sr.height() < 420.0 { 14.0 } else { 58.0 }),
+                    pos2(sr.left() + side, bar.bottom() + 12.0),
+                    pos2(sr.right() - side, sr.bottom() - bottom),
                 );
-                let area = Rect::from_center_size(area.center(), area.size() * (0.94 + 0.06 * t));
+                let nav_y = sr.center().y;
+                let area = if motion::level() == motion::Level::Full && t < 1. && !lb.compare {
+                    let origin = extras::item_rect(&current);
+                    let start = Rect::from_min_max(self.world_to_screen(origin.min), self.world_to_screen(origin.max));
+                    if start.intersects(sr) { start.lerp_towards(&area, t) } else { area }
+                } else { area };
                 let compare = lb.compare && n > 1;
                 let (mut from, mut dir, mut since) = (None, 0.0, now);
                 if let Some(f) = &self.fx.focus {
@@ -953,21 +969,20 @@ impl RefboardApp {
                 let s = if from.is_some() { ease_in(ctx, now, since, SWITCH_TIME) } else { 1.0 };
                 let shift = vec2((sr.width() * 0.12).min(90.0) * dir, 0.0);
                 if s < 1.0 {
-                    if let Some(old) = from.and_then(|id| images.iter().find(|i| i.id == id)) {
-                        self.paint_focus_image(&p, sr, area.translate(-shift * s), old, (1.0 - s) * t);
+                    if let Some(old) = from.and_then(|id| self.active_board().items.iter().find(|i| i.id == id).cloned()) {
+                        self.paint_focus_image(&p, sr, area.translate(-shift * s), &old, (1.0 - s) * t);
                     }
                 }
                 let area = area.translate(shift * (1.0 - s));
-                let mut shown = vec![(area, &images[idx])];
-                if compare {
+                let mut shown = vec![(area, &current)];
+                if let Some(other) = next.as_ref().filter(|_| compare) {
                     let (a, b) = if area.width() >= area.height() {
                         area.split_left_right_at_fraction(0.5)
                     } else {
                         area.split_top_bottom_at_fraction(0.5)
                     };
-                    // the names of the two go under them
                     let room = |r: Rect| Rect::from_min_max(r.min + vec2(6.0, 6.0), r.max - vec2(6.0, 26.0));
-                    shown = vec![(room(a), &images[idx]), (room(b), &images[(idx + 1) % n])];
+                    shown = vec![(room(a), &current), (room(b), other)];
                 }
                 for (k, (r, it)) in shown.into_iter().enumerate() {
                     let dst = self.paint_focus_image(&p, sr, r, it, s * t);
@@ -979,60 +994,83 @@ impl RefboardApp {
                     ui.interact(dst, Id::new(("focus_img", k)), Sense::click_and_drag());
                 }
                 if let Some(f) = &mut self.fx.focus {
-                    let cur = images[idx].asset_id.as_deref();
+                    let cur = current.asset_id.as_deref();
                     f.tex = cur
                         .and_then(|a| self.full_textures.get(a).or_else(|| self.textures.get(a).map(|s| &s.tex)))
                         .into_iter()
-                        .chain(images.get((idx + 1) % n).and_then(|i| i.asset_id.as_deref()).and_then(|a| self.textures.get(a)).map(|s| &s.tex))
+                        .chain(next.as_ref().and_then(|i| i.asset_id.as_deref()).and_then(|a| self.textures.get(a)).map(|s| &s.tex))
                         .cloned()
                         .collect();
                 }
 
                 ui.set_opacity(t);
                 let p = ui.painter().clone();
-                let cur = &images[idx];
+                let cur = &current;
 
-                let mut x = sr.right() - 14.0;
-                let y = sr.top() + 14.0;
-                if focus_btn(ui, &mut x, y, Icon::X, "Close", "Close (Esc)", !small, Look::Plain).clicked() {
+                p.rect_filled(bar, 0.0, th().chrome);
+                p.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0_f32, th().ink(LINE)));
+                let cy = bar.center().y;
+                let y = cy - ROW * 0.5;
+                let mut x = bar.right() - 8.0;
+                if focus_btn(ui, &mut x, y, Icon::X, "Close", "Close (Esc)", false, false).clicked() {
                     close = true;
                 }
+                x -= 4.0;
+                p.vline(x, cy - 8.0..=cy + 8.0, Stroke::new(1.0_f32, th().ink(LINE)));
+                x -= 8.0;
                 if n > 1 {
-                    let look = if lb.compare { Look::Active } else { Look::Plain };
-                    if focus_btn(ui, &mut x, y, Icon::Columns, "Compare", "Compare with the next image", !small, look).clicked() {
+                    let tip = if lb.compare { "Show one image" } else { "Compare with the next image" };
+                    if focus_btn(ui, &mut x, y, Icon::Columns, "Compare", tip, wide, lb.compare).clicked() {
                         lb.compare = !lb.compare;
                     }
                 }
-                if focus_btn(ui, &mut x, y, Icon::Palette, "Extract palette", "Extract the image's main colors", !small, Look::Plain)
-                    .clicked()
-                {
+                if focus_btn(ui, &mut x, y, Icon::Palette, "Extract palette", "Extract palette", wide, false).clicked() {
                     if let Some(aid) = &cur.asset_id {
                         self.request_extract_palette(aid);
                     }
                 }
-                let asset = cur.asset_id.as_deref().and_then(|a| self.asset_by_id(a));
-                let title = asset.map_or("Reference", |a| a.name.as_str());
-                let count = p.layout_no_wrap(format!("{} / {n}", idx + 1), ty::value(), th().text_sec);
-                let left_edge = sr.left() + 16.0;
-                let room = x - left_edge - count.size().x - 14.0;
-                let mut job = egui::text::LayoutJob::simple_singleline(title.into(), ty::body(), th().text);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
-                let mut tx = left_edge;
-                if room > 30.0 {
-                    let g = p.layout_job(job);
-                    tx += g.size().x + 10.0;
-                    p.galley(pos2(left_edge, y + 16.0 - g.size().y * 0.5), g, th().text);
-                }
-                if tx + count.size().x < x {
-                    p.galley(pos2(tx, y + 16.0 - count.size().y * 0.5), count, th().text_sec);
+                let working = self.cutting.as_ref() == Some(&cur.id);
+                let tip = if working { "Removing background…" } else { "Remove background" };
+                let cut = focus_btn(ui, &mut x, y, Icon::Cutout, "Remove background", tip, wide, working);
+                if working {
+                    paint_progress(&p, cut.rect);
+                } else if cut.clicked() {
+                    self.remove_bg(cur);
                 }
 
+                let asset = cur.asset_id.as_deref().and_then(|a| self.asset_by_id(a));
+                let title = asset.map_or("Reference", |a| a.name.as_str());
+                let mut left = bar.left() + inset;
                 if n > 1 {
-                    let inset = if small { 28.0 } else { 34.0 };
-                    if round_btn(ui, pos2(sr.left() + inset, sr.center().y), true, "Previous (←)").clicked() {
+                    let count = p.layout_no_wrap(format!("{} / {n}", idx + 1), ty::value(), th().text_sec);
+                    let w = count.size().x;
+                    if left + w < x {
+                        p.galley(pos2(left, cy - count.size().y * 0.5), count, th().text_sec);
+                        left += w + 12.0;
+                        if x - left > 56.0 {
+                            p.vline(left, cy - 7.0..=cy + 7.0, Stroke::new(1.0_f32, th().ink(LINE)));
+                            left += 12.0;
+                        }
+                    }
+                }
+                let room = (x - left - 10.0).clamp(0.0, 360.0);
+                if room >= 28.0 {
+                    paint_text_truncated(&p, pos2(left, cy), Align2::LEFT_CENTER, title, ty::label(), th().text, room);
+                }
+                let info = Rect::from_min_max(pos2(bar.left() + inset, bar.top()), pos2(x, bar.bottom()));
+                ui.interact(info, Id::new("focus_title"), Sense::hover()).on_hover_ui(|ui| {
+                    ui.label(say(title, ty::label(), th().text));
+                    if let Some(a) = asset {
+                        ui.label(say(format!("{} × {} px", a.width, a.height), ty::value(), th().text_sec));
+                    }
+                });
+
+                if n > 1 {
+                    let inset = if sr.width() < 640.0 { 28.0 } else { 32.0 };
+                    if step_btn(ui, pos2(sr.left() + inset, nav_y), true, "Previous (←)").clicked() {
                         step = -1;
                     }
-                    if round_btn(ui, pos2(sr.right() - inset, sr.center().y), false, "Next (→)").clicked() {
+                    if step_btn(ui, pos2(sr.right() - inset, nav_y), false, "Next (→)").clicked() {
                         step = 1;
                     }
                 }
@@ -1064,13 +1102,15 @@ impl RefboardApp {
             return;
         }
         if step != 0 && n > 1 {
-            let old = images[idx].id.clone();
-            idx = (idx as i32 + step).rem_euclid(n as i32) as usize;
-            lb.item_id = images[idx].id.clone();
+            let old = current.id;
+            let target = (idx as i32 + step).rem_euclid(n as i32) as usize;
+            let item = &self.active_board().items[images[target]];
+            lb.item_id = item.id.clone();
+            let asset = item.asset_id.clone();
             if let Some(f) = &mut self.fx.focus {
                 (f.from, f.dir, f.switched) = (Some(old), step as f32, now);
             }
-            if let Some(aid) = &images[idx].asset_id {
+            if let Some(aid) = &asset {
                 self.request_full_image(aid);
             }
             ctx.request_repaint();
@@ -1080,6 +1120,11 @@ impl RefboardApp {
 
     pub(super) fn draw_toast(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
+        if self.cutting.is_some() {
+            if let Some((msg, _, _, expires)) = &mut self.toast {
+                if msg == "Removing background…" { *expires = now + Duration::from_secs(1); }
+            }
+        }
         if matches!(self.toast, Some((_, _, _, exp)) if now >= exp) {
             self.toast = None;
             self.flow.toast_undo = None;
@@ -1089,7 +1134,7 @@ impl RefboardApp {
         let Some((ref msg, is_err, started, exp)) = self.toast else { return };
         let in_t = ((now - started).as_secs_f32() / motion::secs(0.18).max(1e-4)).clamp(0.0, 1.0);
         let out_rem = (exp - now).as_secs_f32();
-        let out_t = (out_rem / motion::secs(0.24).max(1e-4)).clamp(0.0, 1.0);
+        let out_t = (out_rem / motion::secs(0.144).max(1e-4)).clamp(0.0, 1.0);
         let in_e = egui::emath::easing::cubic_out(in_t);
         let out_e = egui::emath::easing::cubic_in_out(out_t);
 
@@ -1102,7 +1147,24 @@ impl RefboardApp {
             l.rect = l.rect.translate(vec2(0.0, sr.top() + 56.0 - l.rect.top()));
         }
         let r = l.rect.translate(vec2(0.0, (1.0 - in_e) * 14.0 + (1.0 - out_e) * 8.0));
-        p.add(panel(r, R_MD, th().elevated, Lift::Float));
+        let (fill, edge) = if is_err {
+            (lerp_color(th().elevated, th().danger, 0.22), th().danger)
+        } else {
+            (th().elevated, th().ink(34))
+        };
+        p.add(panel(r, R_MD, fill, Lift::Float));
+        p.rect_stroke(r, 10.0, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+        if !is_err && (msg.starts_with("Saved ") || msg == "Background removed") && motion::level() == motion::Level::Full {
+            let t = ((now - started).as_secs_f32() / 0.45).min(1.);
+            if t < 1. {
+                let pulse = (t * std::f32::consts::PI).sin();
+                p.rect_stroke(r.expand(2. * pulse), 11., Stroke::new(1.5_f32, th().success.gamma_multiply(pulse)), StrokeKind::Outside);
+                ctx.request_repaint();
+            }
+        }
+        if self.cutting.is_some() && msg == "Removing background…" {
+            paint_progress(&p,r);
+        }
         if is_err {
             p.circle_filled(pos2(r.left() + 18.0, r.top() + l.first), 4.0, th().danger);
         }
@@ -1146,10 +1208,9 @@ impl RefboardApp {
 }
 
 const BEFORE_RESTORE: &str = "before-restore.json";
-const OPEN_TIME: f32 = 0.18;
-const CLOSE_TIME: f32 = 0.13;
+const OPEN_TIME: f32 = 0.15;
+const CLOSE_TIME: f32 = 0.12;
 const RESIZE_TIME: f32 = 0.22;
-/// From this window width on, the pages of Settings are listed at the left.
 const SETTINGS_WIDE: f32 = 720.0;
 const SWITCH_TIME: f32 = 0.22;
 
@@ -1197,6 +1258,7 @@ struct SlotFx {
     last: Vec<egui::epaint::ClippedShape>,
     tex: Vec<TextureHandle>,
     closing: Option<f64>,
+    origin: Option<Pos2>,
 }
 
 impl Fx {
@@ -1239,7 +1301,6 @@ impl Fx {
         ctx.request_repaint();
         let sr = ctx.screen_rect();
         let full = motion::level() == motion::Level::Full;
-        // the contents go first, then the panel they were on
         let gone = |a: f32, b: f32| 1.0 - egui::emath::easing::cubic_in_out(((t - a) / (b - a)).clamp(0.0, 1.0));
         let solid = match slot {
             Slot::Popup | Slot::Bar => 1,
@@ -1247,11 +1308,12 @@ impl Fx {
             Slot::Focus => 1,
         };
         let (k, up) = match slot {
+            Slot::Popup if full => (1.0 - 0.05 * t, 0.0),
             Slot::Bar if full => (1.0, -6.0 * t),
             Slot::Dialog if full => (1.0 - 0.02 * t, 0.0),
             _ => (1.0, 0.0),
         };
-        let tf = egui::emath::TSTransform::new(sr.center().to_vec2() * (1.0 - k) + vec2(0.0, up), k);
+        let tf = egui::emath::TSTransform::new(s.origin.unwrap_or(sr.center()).to_vec2() * (1.0 - k) + vec2(0.0, up), k);
         let mut p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new(("closing", slot as u8))));
         for (n, e) in s.last.iter().enumerate() {
             let mut shape = e.shape.clone();
@@ -1277,18 +1339,15 @@ enum DialogOut {
 pub(super) enum Look {
     Plain,
     Primary,
-    Active,
     Danger,
-    /// Only words, in the colour of danger, until the pointer is on them.
     Quiet,
 }
 
-// only the picture grows, clicks already land where things end up
 fn grow(ctx: &egui::Context, layer: LayerId, from: Pos2, e: f32) {
     if e >= 1.0 || motion::level() != motion::Level::Full {
         return;
     }
-    let k = 0.98 + 0.02 * e;
+    let k = 1.0 - (if layer == dialog_layer() { 0.02 } else { 0.05 }) * (1.0 - e);
     let tf = egui::emath::TSTransform::new(from.to_vec2() * (1.0 - k), k);
     let sr = ctx.screen_rect();
     ctx.graphics_mut(|g| {
@@ -1304,7 +1363,6 @@ fn grow(ctx: &egui::Context, layer: LayerId, from: Pos2, e: f32) {
     });
 }
 
-/// A row of icon buttons in a menu, the first one under the icons of the rows above.
 fn in_line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 8, ..Default::default() }).show(ui, body).inner
 }
@@ -1314,7 +1372,6 @@ fn settings_rect(sr: Rect) -> Rect {
     Rect::from_center_size(sr.center(), vec2(w, 500.0).min(sr.size() - Vec2::splat(20.0)))
 }
 
-/// What is wrong with a typed address, and what a good one looks like.
 pub(super) fn address_problem(typed: &str) -> Option<&'static str> {
     let s = typed.trim();
     if s.is_empty() {
@@ -1368,19 +1425,17 @@ pub(super) fn look_colors(look: Look, h: f32) -> (Color32, Color32) {
     match look {
         Look::Plain => (lerp_color(t.button, t.button_hover, h), t.text),
         Look::Primary => (lerp_color(t.accent, t.accent_bright, h * 0.6), t.on_accent),
-        Look::Active => (t.elevated.blend(t.ink(SELECT)), t.accent_bright),
         Look::Danger => {
             let f = lerp_color(t.danger, Color32::WHITE, h * 0.12);
             (f, on_color(f))
         }
-        // the red fill takes contrast from red words, so the words move to the text colour with it
         Look::Quiet => (t.danger.gamma_multiply(0.16 * h), lerp_color(t.danger, t.text, 0.4 * h)),
     }
 }
 
 fn paint_btn(ui: &egui::Ui, r: Rect, resp: &egui::Response, look: Look, radius: f32) -> Color32 {
     let (fill, fg) = look_colors(look, hover_t(ui, resp));
-    let br = r.shrink(1.2 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on()));
+    let br = r.shrink2(r.size() * (0.015 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on())));
     ui.painter().rect_filled(br, radius, fill);
     if resp.has_focus() {
         focus_ring(ui.painter(), r.expand(3.0), radius + 3.0);
@@ -1399,18 +1454,28 @@ pub(super) fn dialog_btn(ui: &mut egui::Ui, label: &str, look: Look, height: f32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn focus_btn(ui: &egui::Ui, x: &mut f32, y: f32, icon: Icon, label: &str, tip: &str, wide: bool, look: Look) -> egui::Response {
-    let g = ui.painter().layout_no_wrap(label.into(), ty::body(), Color32::PLACEHOLDER);
-    let w = if wide { g.size().x + 44.0 } else { 32.0 };
-    let r = Rect::from_min_size(pos2(*x - w, y), vec2(w, 32.0));
-    *x -= w + 8.0;
+fn focus_btn(ui: &egui::Ui, x: &mut f32, y: f32, icon: Icon, label: &str, tip: &str, wide: bool, active: bool) -> egui::Response {
+    let text = wide.then(|| ui.painter().layout_no_wrap(label.into(), ty::body(), Color32::PLACEHOLDER));
+    let w = text.as_ref().map_or(ROW, |g| g.size().x + 38.0);
+    let r = Rect::from_min_size(pos2(*x - w, y), vec2(w, ROW));
+    *x -= w + 4.0;
     let resp = ui.interact(r, Id::new(("focus_btn", label)), Sense::click()).on_hover_text(tip);
-    let fg = paint_btn(ui, r, &resp, look, R_SM);
-    let ic = if wide { pos2(r.left() + 19.0, r.center().y) } else { r.center() };
-    icons::draw(ui.painter(), Rect::from_center_size(ic, Vec2::splat(16.0)), icon, fg);
-    if wide {
-        ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y * 0.5), g, th().text);
+    let h = hover_t(ui, &resp);
+    let at = ease(ui.ctx(), resp.id.with("active"), active, T_STATE);
+    let pt = press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let p = ui.painter();
+    let br = r.shrink2(r.size() * (0.015 * pt));
+    p.rect_filled(br, R_SM, th().ink((HOVER as f32 * h).max(SELECT as f32 * at) as u8));
+    let fg = lerp_color(lerp_color(th().text_sec, th().text, h), th().accent_bright, at);
+    let ic = if wide { pos2(r.left() + 15.0, r.center().y) } else { r.center() };
+    icons::draw(p, Rect::from_center_size(ic, Vec2::splat(16.0 * (1.0 - 0.03 * pt))), icon, fg);
+    if let Some(g) = text {
+        p.galley(pos2(r.left() + 28.0, r.center().y - g.size().y * 0.5), g, th().text);
     }
+    if resp.has_focus() {
+        focus_ring(p, br, R_SM);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, tip));
     resp
 }
 
@@ -1428,10 +1493,20 @@ fn nav_row(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
     resp
 }
 
-fn round_btn(ui: &egui::Ui, c: Pos2, left: bool, tip: &str) -> egui::Response {
-    let r = Rect::from_center_size(c, Vec2::splat(36.0));
+fn step_btn(ui: &egui::Ui, c: Pos2, left: bool, tip: &str) -> egui::Response {
+    let r = Rect::from_center_size(c, Vec2::splat(32.0));
     let resp = ui.interact(r, Id::new(("focus_step", left)), Sense::click()).on_hover_text(tip);
-    let fg = paint_btn(ui, r, &resp, Look::Plain, 18.0);
+    let h = hover_t(ui, &resp);
+    let pt = press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let br = r.shrink(0.48 * pt);
+    let p = ui.painter();
+    p.rect_filled(br, R_MD, lerp_color(th().chrome, th().button_hover, h));
+    p.rect_stroke(br, R_MD, Stroke::new(1.0_f32, th().ink(LINE)), StrokeKind::Inside);
+    if resp.has_focus() {
+        focus_ring(p, br, R_MD);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let fg = lerp_color(th().text_sec, th().text, h);
     let d = if left { 1.0 } else { -1.0 };
     let pts = vec![c + vec2(2.5 * d, -6.0), c + vec2(-3.5 * d, 0.0), c + vec2(2.5 * d, 6.0)];
     ui.painter().add(egui::Shape::line(pts, Stroke::new(1.5_f32, fg)));
@@ -1450,7 +1525,6 @@ fn palette_chips(sr: Rect, n: usize) -> Vec<Rect> {
         .collect()
 }
 
-/// The name of a setting. What it does stands below, in `field_label`.
 pub(super) fn setting_name(ui: &mut egui::Ui, label: &str) {
     ui.label(say(label, ty::body(), th().text));
 }
@@ -1459,7 +1533,6 @@ pub(super) fn field_label(ui: &mut egui::Ui, label: &str) {
     ui.label(say(label, ty::small(), th().text_sec));
 }
 
-/// A field with its label above and what is wrong with it below. True when the text has changed.
 fn text_field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, focus: bool, wrong: Option<&str>) -> bool {
     field_label(ui, label);
     let resp = ui
@@ -1518,7 +1591,7 @@ pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, about: &str, on: &mut b
     let track = Rect::from_center_size(pos2(r.right() - 17.0, r.center().y), vec2(34.0, 20.0));
     p.rect_filled(track, 10.0, lerp_color(lerp_color(th().well, th().button_hover, h), th().accent, t));
     p.rect_stroke(track, 10.0, Stroke::new(1.0_f32, th().ink(STRONG).gamma_multiply(1.0 - t)), StrokeKind::Inside);
-    let wide = 14.0 + 3.0 * held;
+    let wide = 14.0 * (1.0 + 0.12 * (4.0 * t * (1.0 - t)).max(held));
     let knob = Rect::from_min_size(pos2(track.left() + 3.0 + (28.0 - wide) * t, track.center().y - 7.0), vec2(wide, 14.0));
     p.rect_filled(knob, 7.0, lerp_color(th().text_sec, th().on_accent, t));
     if resp.has_focus() {
@@ -1560,6 +1633,11 @@ fn find_hex(msg: &str) -> Option<Color32> {
     })
 }
 
+fn clicked_away(ctx: &egui::Context, opened: Pos2) -> bool {
+    let away = ctx.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_none_or(|p| p.distance(opened) > 2.0));
+    away && !ctx.is_pointer_over_area()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1595,9 +1673,4 @@ mod tests {
         assert_eq!(find_hex("Copied #D6D1CF"), Some(Color32::from_rgb(0xD6, 0xD1, 0xCF)));
         assert_eq!(find_hex("Board #12 é#é é"), None);
     }
-}
-
-fn clicked_away(ctx: &egui::Context, opened: Pos2) -> bool {
-    let away = ctx.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_none_or(|p| p.distance(opened) > 2.0));
-    away && !ctx.is_pointer_over_area()
 }

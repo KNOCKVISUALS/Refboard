@@ -9,9 +9,7 @@ struct Inks {
     back: Color32,
 }
 
-/// The master, for dark surfaces. App icons and installer art always use it, because nobody knows what they stand on.
 const ON_DARK: Inks = Inks { coral: Color32::from_rgb(0xEA, 0x55, 0x2F), note: Color32::from_rgb(0xF7, 0xB5, 0x3E), back: Color32::from_rgb(0xE0, 0x93, 0x1F) };
-/// Deeper, because the marigold fades away on a light surface.
 const ON_LIGHT: Inks = Inks { coral: Color32::from_rgb(0xD6, 0x3E, 0x1A), note: Color32::from_rgb(0xE2, 0x87, 0x0C), back: Color32::from_rgb(0xB5, 0x64, 0x1B) };
 pub const PAPER: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xE6);
 #[cfg(test)]
@@ -67,7 +65,6 @@ pub fn rounded(corners: &[(f32, f32, f32)]) -> Vec<Pos2> {
 }
 
 impl Inks {
-    /// The set of the theme, blended while the theme changes.
     fn now() -> Self {
         let t = crate::theme::th().lightness();
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
@@ -146,13 +143,25 @@ fn tiles(px: f32, t: f32, inks: Inks) -> Vec<(Vec<Pos2>, Color32)> {
 }
 
 pub fn mark(p: &Painter, r: Rect, t: f32) {
+    paint_mark(p, r, t, false);
+}
+pub fn watermark(p: &Painter, right: Pos2, h: f32) {
+    let start = right - vec2(wordmark_width(h), 0.);
+    paint_mark(p, Rect::from_center_size(start - vec2(h, 0.), Vec2::splat(h * 1.35)), 1., true);
+    wordmark(p, start, h, Color32::WHITE);
+}
+fn paint_mark(p: &Painter, r: Rect, t: f32, white: bool) {
     let ppp = p.ctx().pixels_per_point();
     let px = r.width().min(r.height()) * ppp;
     let (px, snap) = if t >= 1.0 && px < 72.0 { (px.round(), true) } else { (px, false) };
     let o = r.center() - Vec2::splat(px / ppp * 0.5);
     let o = if snap { pos2((o.x * ppp).round() / ppp, (o.y * ppp).round() / ppp) } else { o };
     for (pts, col) in tiles(px, t, Inks::now()) {
-        p.add(Shape::convex_polygon(pts.into_iter().map(|q| o + q.to_vec2() / ppp).collect(), col, Stroke::NONE));
+        p.add(Shape::convex_polygon(
+            pts.into_iter().map(|q| o + q.to_vec2() / ppp).collect(),
+            if white { Color32::WHITE } else { col },
+            Stroke::NONE,
+        ));
     }
 }
 
@@ -441,10 +450,21 @@ mod assets {
         }
     }
 
+    fn sheet_output(name: &str) -> std::path::PathBuf {
+        let path = std::env::var_os("BRAND_SHEET").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::var_os("REFBOARD_BRAND_OUTPUT").map(std::path::PathBuf::from).unwrap_or_default().join(name));
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        path
+    }
+
     #[test]
     #[ignore]
     fn brand_assets() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let dir = std::env::var_os("REFBOARD_BRAND_OUTPUT").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"));
+        std::fs::create_dir_all(&dir).unwrap();
         icon(256).save(dir.join("icon.png")).unwrap();
         mac_icon().save(dir.join("icon-mac.png")).unwrap();
         std::fs::write(dir.join("icon.ico"), ico(&[16, 20, 24, 32, 36, 40, 48, 64, 128, 256])).unwrap();
@@ -487,7 +507,7 @@ mod assets {
                 draw_mark_in(&mut s, vec2(990.0 + (i % 3) as f32 * 160.0, row + 40.0 + (i / 3) as f32 * 160.0), 110.0, t, inks);
             }
         }
-        s.save(std::env::var("BRAND_SHEET").unwrap_or("brand-sheet.png".into())).unwrap();
+        s.save(sheet_output("brand-sheet.png")).unwrap();
     }
 
     fn paint_egui(size: Vec2, ppp: f32, ground: Color32, draw: impl Fn(&Painter)) -> RgbaImage {
@@ -551,6 +571,6 @@ mod assets {
             wordmark(p, pos2(260.0, 142.0), 14.0, PAPER);
         });
         let out = image::imageops::resize(&img, img.width() * 3, img.height() * 3, image::imageops::FilterType::Nearest);
-        out.save(std::env::var("BRAND_SHEET").unwrap_or("icon-sheet.png".into())).unwrap();
+        out.save(sheet_output("icon-sheet.png")).unwrap();
     }
 }

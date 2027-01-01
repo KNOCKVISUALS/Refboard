@@ -7,7 +7,7 @@
 
 **To draw a fox, you look at pictures of foxes. Refboard puts them in one window and keeps it in front while you draw.**
 
-<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 Free for Windows and Mac. The Mac version needs macOS 11 or later.
@@ -34,7 +34,7 @@ Drag picture files in, or copy a picture in your browser and paste it. On Window
 
 ## Keep it in front of your work
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. In a wide window, you can also press the pin in the top bar.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F5</kbd>, and Refboard stays in front of Photoshop, Blender or any other program. You can also select **Settings → Window → Always on top**.
 
 To draw on what is below, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd>. Your clicks then pass through Refboard. Press the same keys to stop.
 
@@ -58,7 +58,7 @@ Select a picture, then press <kbd>C</kbd>.
 
 Press <kbd>3</kbd> for the whiteboard. Draw with the brush or the highlighter, on an empty board or on top of your pictures.
 
-<kbd>B</kbd> is the brush, <kbd>E</kbd> the eraser. The keys and tool names follow Photoshop and Illustrator.
+Press <kbd>B</kbd> for the brush or <kbd>E</kbd> for the eraser. Drag **Size** or use <kbd>[</kbd> and <kbd>]</kbd> to change the eraser diameter from 2 to 100 px. Touch a stroke to erase it. Press <kbd>Tab</kbd> to hide or show both toolbars.
 
 ## What are you drawing?
 
@@ -66,7 +66,7 @@ Press <kbd>3</kbd> for the whiteboard. Draw with the brush or the highlighter, o
 
 The fox sits like the one in the old print. The moon came from another print.
 
-<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
 <a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 <details>
@@ -76,8 +76,10 @@ The fox sits like the one in the old print. The moon came from another print.
 - Add notes, text, frames, shapes and colour swatches.
 - Double-click a picture to see it large, compare it with another or take a palette from it.
 - On Windows, copy a picture in any program and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd> to put it on your board.
-- Save a board as one `.refb` file to share, or as a PNG or JPG.
-- Choose one of ten themes. The board changes with it.
+- Select an image and click **Remove background** beside **Extract palette**. Undo restores the original.
+- Press **Ctrl+F** to search all boards. Refboard checks text and file names first. It also identifies common subjects in images on your computer.
+- Press **Ctrl+Shift+E** to export landscape A4 pages as PDF, PNG or JPG. You can also share an editable `.refb` file.
+- Choose one of ten themes. For a board with a fixed background, select **Settings → Appearance → Match theme**.
 - Your boards are saved on your computer.
 
 </details>
@@ -86,9 +88,9 @@ The fox sits like the one in the old print. The moon came from another print.
 
 ## Install
 
-Version 3.8.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
+Version 3.9.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases/latest)
 
-**Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.8.0/Refboard-Setup-3.8.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
+**Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
 **Mac.** Open Terminal and paste this line. It works on Apple silicon and Intel.
 

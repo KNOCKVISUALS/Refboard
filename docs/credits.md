@@ -1,4 +1,4 @@
-# Credits
+# Refboard 3.9.0 credits
 
 ## Pictures on the project page
 
@@ -20,6 +20,10 @@ The fox drawing is original. Its pose comes from "New Year's Eve Foxfires at the
 | [The Plains of Musashi](https://www.metmuseum.org/art/collection/search/45262) | Unknown | 17th century |
 | [Robe (kosode) with landscape and seasonal flowers](https://www.metmuseum.org/art/collection/search/785522) | Unknown | mid-19th century |
 | [Netsuke of Kyōgen Mask; Kitsune](https://www.metmuseum.org/art/collection/search/59600) | Unknown | 19th century |
+
+## Local image processing
+
+Refboard uses [IS-Net](https://github.com/xuebinqin/DIS) for background removal and [MobileNetV2](https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet) for image search. Search uses [ImageNet class names](https://github.com/pytorch/hub/blob/master/imagenet_classes.txt). The models run on your computer.
 
 ## Icons
 

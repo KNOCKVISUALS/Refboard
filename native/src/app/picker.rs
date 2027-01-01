@@ -5,7 +5,6 @@ pub(super) enum Of {
     Swatch(String),
     Palette(String, usize),
     Text(String),
-    /// The own colour of the brush or the highlighter.
     Ink(Tool),
 }
 
@@ -26,7 +25,7 @@ pub(super) struct Picker {
 const W: f32 = 224.0;
 const PAD: f32 = 10.0;
 const CONTROLS_H: f32 = PAD * 2.0 + 10.0 + 12.0 + 12.0 + 28.0;
-const PER_ROW: usize = 8; // swatches per row
+const PER_ROW: usize = 8;
 
 fn to_rgb([h, s, v]: [f32; 3]) -> Color32 {
     let part = |n: f32| {
@@ -179,7 +178,6 @@ impl RefboardApp {
         }
     }
 
-    /// Opens or closes the picker for a button that draws itself.
     pub(super) fn toggle_picker(&mut self, of: Of, button: Rect) {
         if self.picker.take_if(|k| k.of == of).is_none() {
             self.open_picker(of, Some(button), true);

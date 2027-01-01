@@ -3,7 +3,6 @@ use crate::brand;
 
 const BUILD: f32 = 0.58;
 const CLEAR: f32 = 0.27;
-// short exit when you click during the intro
 const CUT: f32 = 0.10;
 
 pub(super) struct Launch {

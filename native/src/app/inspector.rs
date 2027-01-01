@@ -36,7 +36,6 @@ impl RefboardApp {
                     };
                     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                     paint_text_truncated(ui.painter(), head.left_center(), Align2::LEFT_CENTER, &title, ty::head(), th().text, head.width() - 88.0);
-                    // the glyphs, not their hover boxes, end where the fields below end
                     let row = head.translate(vec2(7.0, 0.0));
                     let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
                     tools.spacing_mut().item_spacing.x = 0.0;
@@ -71,22 +70,11 @@ impl RefboardApp {
     }
 
     pub(super) fn draw_board_inspector(&mut self, ui: &mut egui::Ui) {
-        field_label(ui, "Name");
-        let mut name = self.active_board().name.clone();
-        if text_box(ui, &mut name, "Untitled", false, None).changed() {
-            self.active_board_mut().name = name;
-            self.active_board_mut().updated_at = now_ms();
-            self.schedule_save();
-        }
-        ui.add_space(12.0);
-
         field_label(ui, "Background");
         let cur_bg = self.active_board().background.clone();
         chip_row(ui, |ui| {
             if theme_chip(ui, cur_bg == BG_THEME).clicked() {
-                self.push_undo();
-                self.active_board_mut().background = BG_THEME.into();
-                self.schedule_save();
+                self.match_board_theme();
             }
             for (bid, label, col) in PS_BACKGROUNDS {
                 let resp = color_chip(ui, *col, cur_bg == *bid);
@@ -97,8 +85,13 @@ impl RefboardApp {
                 }
             }
         });
-        ui.add_space(12.0);
-
+        let mut gray = self.active_board().grayscale;
+        ui.add_space(8.0);
+        if toggle_row(ui, "Preview in grayscale", "", &mut gray) {
+            self.toggle_board_gray();
+        }
+        group_sep(ui);
+        section_title(ui, "Layout");
         field_label(ui, "Grid");
         if let Some(m) = segmented_control(ui, Id::new("seg_grid"), &[("none", "None"), ("dots", "Dots"), ("lines", "Lines")], self.state.settings.grid_mode.as_str()) {
             self.state.settings.grid_mode = m.into();
@@ -108,26 +101,13 @@ impl RefboardApp {
         if toggle_row(ui, "Snap to other items", "", &mut self.state.settings.snap_enabled) {
             self.schedule_save();
         }
-        let mut gray = self.active_board().grayscale;
-        if toggle_row(ui, "Value check in grayscale", "", &mut gray) {
-            self.toggle_board_gray();
-        }
-        group_sep(ui);
-        section_title(ui, "Layout");
+        ui.add_space(12.0);
+        field_label(ui, "Arrange");
         self.arrange_buttons(ui);
         self.respace_slider(ui);
-        group_sep(ui);
-        for (id, about) in [
-            ("export", "The board and its images in one .refb file"),
-            ("picture", "The whole board as a PNG or JPG"),
-            ("open", "Opens a .refb file as a new board"),
-        ] {
-            self.panel_action(ui, id, about);
-        }
     }
 
-    /// An action as a menu row, its icon under the left edge of the fields above.
-    fn panel_action(&mut self, ui: &mut egui::Ui, id: &'static str, about: &str) {
+    fn panel_action(&mut self, ui: &mut egui::Ui, id: &'static str) {
         let why = self.blocked(id);
         let hit = ui
             .add_enabled_ui(why.is_none(), |ui| {
@@ -137,7 +117,6 @@ impl RefboardApp {
                 let mut row = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 let resp = action_row(&mut row, r.width(), id);
                 ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(full.width(), ROW)));
-                let resp = if about.is_empty() { resp } else { resp.on_hover_text(about) };
                 resp.on_disabled_hover_text(why.unwrap_or("")).clicked()
             })
             .inner;
@@ -185,7 +164,7 @@ impl RefboardApp {
             self.match_selected_size(n == 0);
         }
         group_sep(ui);
-        self.panel_action(ui, "group", "");
+        self.panel_action(ui, "group");
         self.item_buttons(ui, None);
     }
 
@@ -224,12 +203,45 @@ impl RefboardApp {
         if item.r#type == "image" {
             if let Some(ref aid) = item.asset_id {
                 if let Some(asset) = self.asset_by_id(aid).cloned() {
-                    let (r, name) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
-                    paint_text_truncated(ui.painter(), r.left_center(), Align2::LEFT_CENTER, &asset.name, ty::body(), th().text, r.width());
-                    name.on_hover_text(&asset.name);
-                    ui.label(say(format!("{} × {} px", asset.width, asset.height), ty::value(), th().text_sec));
-                    ui.add_space(12.0);
-                    field_label(ui, "Fitting");
+                    let fw = ui.available_width();
+                    let (header, response) = ui.allocate_exact_size(vec2(fw, 54.), Sense::hover());
+                    response.on_hover_text(&asset.name);
+                    let p = ui.painter();
+                    let tile = Rect::from_center_size(pos2(header.left()+23.,header.center().y),Vec2::splat(46.));
+                    p.rect_filled(tile, R_SM, th().well);
+                    if let Some(tex) = self.tex(aid) {
+                        let size = tex.size_vec2();
+                        let dst = Rect::from_center_size(tile.center(), size * (42. / size.max_elem()));
+                        p.image(tex.id(),dst,Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+                    }
+                    let x = tile.right()+10.;
+                    paint_text_truncated(p,pos2(x,header.center().y-10.),Align2::LEFT_CENTER,&asset.name,
+                        crate::fonts::strong(14.),th().text,header.right()-x);
+                    paint_text_truncated(p,pos2(x,header.center().y+10.),Align2::LEFT_CENTER,
+                        &format!("{} × {} px",asset.width,asset.height),FontId::proportional(13.),th().text_sec,header.right()-x);
+                    ui.add_space(6.);
+                    let working = self.cutting.as_deref() == Some(item_id);
+                    let label = if working { "Removing background…" } else { "Remove background" };
+                    let remove = ui_pill_btn(ui, label, fw, false, self.cutting.is_none());
+                    if working {
+                        paint_progress(ui.painter(), remove.rect);
+                    }
+                    if remove.on_hover_text("Undo restores the original.").clicked() {
+                        self.remove_bg(item);
+                    }
+                    ui.add_space(4.);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.;
+                        if ui_pill_btn(ui, "Extract palette", fw - 74., false, true).clicked() {
+                            extract_for = Some(aid.clone());
+                        }
+                        if ui_pill_btn(ui, "Shuffle", 68., false, true).on_hover_text("Try other colours from this image").clicked() {
+                            shuffle_for = Some((aid.clone(), None));
+                        }
+                    });
+                    inspector_sep(ui);
+                    field_label(ui, "In its frame");
+                    ui.add_space(3.0);
                     let fit = item.fit.as_deref().unwrap_or("contain");
                     if let Some(m) = segmented_control(ui, Id::new("seg_fit"), &[("contain", "Fit"), ("cover", "Fill")], if fit == "cover" { "cover" } else { "contain" }) {
                         let mut c = item.clone();
@@ -287,11 +299,6 @@ impl RefboardApp {
                     if !asset.palette.is_empty() {
                         copy_hex = hex_chips(ui, &asset.palette);
                         ui.add_space(4.0);
-                    }
-                    match pair(ui, ["Extract palette", "Other colors"], None) {
-                        Some(0) => extract_for = Some(aid.clone()),
-                        Some(_) => shuffle_for = Some((aid.clone(), None)),
-                        None => {}
                     }
                     group_sep(ui);
                 }
@@ -473,11 +480,11 @@ impl RefboardApp {
                 changed_item = Some(c);
             }
             group_sep(ui);
-        } else if ink::is_stroke(&item) {
+        } else if ink::is_stroke(item) {
             field_label(ui, "Color");
             self.color_button(ui, picker::Of::Text(item.id.clone()), ui.available_width());
             ui.add_space(4.0);
-            let (mut width, mut seen) = (ink::width_of(&item), item.opacity.unwrap_or(1.0) * 100.0);
+            let (mut width, mut seen) = (ink::width_of(item), item.opacity.unwrap_or(1.0) * 100.0);
             if slide_row(ui, "Size", &mut width, 0.2..=200.0, true, "px").changed() {
                 let mut c = item.clone();
                 c.thickness = Some(width);
@@ -505,34 +512,41 @@ impl RefboardApp {
             group_sep(ui);
         }
 
-        section_title(ui, "Transform");
-        let (mut gx, mut gy, mut gw, mut gh, mut gr) = (item.x, item.y, item.w, item.h, item.rotation);
-        let mut geo_changed = false;
-        let bw = (ui.available_width() - 6.0) * 0.5;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-            let any = f32::MIN..=f32::MAX;
-            ui.horizontal(|ui| {
-                geo_changed |= num_box(ui, "X", &mut gx, any.clone(), "", bw).changed();
-                geo_changed |= num_box(ui, "Y", &mut gy, any, "", bw).changed();
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(egui::RichText::new("Position and size").size(13.).color(th().text))
+            .id_salt("inspector_geometry")
+            .show_unindented(ui, |ui| {
+                let (mut gx, mut gy, mut gw, mut gh, mut gr) = (item.x, item.y, item.w, item.h, item.rotation);
+                let mut geo_changed = false;
+                let bw = ((ui.available_width() - 6.0) * 0.5).floor();
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+                    let w = &mut ui.visuals_mut().widgets;
+                    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    w.inactive.bg_stroke = Stroke::NONE;
+                    let any = f32::MIN..=f32::MAX;
+                    ui.horizontal(|ui| {
+                        geo_changed |= num_box(ui, "X", &mut gx, any.clone(), "", bw).changed();
+                        geo_changed |= num_box(ui, "Y", &mut gy, any, "", bw).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        geo_changed |= num_box(ui, "W", &mut gw, 20.0..=10000.0, "", bw).changed();
+                        geo_changed |= num_box(ui, "H", &mut gh, 12.0..=10000.0, "", bw).changed();
+                    });
+                    if item.r#type != "section" {
+                        geo_changed |= num_box(ui, "Turn", &mut gr, -180.0..=180.0, "°", bw).changed();
+                    }
+                });
+                if geo_changed {
+                    let mut c = changed_item.take().unwrap_or_else(|| item.clone());
+                    c.x = gx;
+                    c.y = gy;
+                    c.w = gw;
+                    c.h = gh;
+                    c.rotation = normalize_angle(gr);
+                    changed_item = Some(c);
+                }
             });
-            ui.horizontal(|ui| {
-                geo_changed |= num_box(ui, "W", &mut gw, 20.0..=10000.0, "", bw).changed();
-                geo_changed |= num_box(ui, "H", &mut gh, 12.0..=10000.0, "", bw).changed();
-            });
-            if item.r#type != "section" {
-                geo_changed |= num_box(ui, "Rotate", &mut gr, -180.0..=180.0, "°", bw).changed();
-            }
-        });
-        if geo_changed {
-            let mut c = changed_item.unwrap_or_else(|| item.clone());
-            c.x = gx;
-            c.y = gy;
-            c.w = gw;
-            c.h = gh;
-            c.rotation = normalize_angle(gr);
-            changed_item = Some(c);
-        }
 
         if let Some(updated) = changed_item.filter(|_| !item.locked) {
             self.panel_undo(ui.ctx(), item_id);
@@ -569,7 +583,7 @@ impl RefboardApp {
     }
 
     fn item_buttons(&mut self, ui: &mut egui::Ui, locked: Option<bool>) {
-        self.panel_action(ui, "dup", "");
+        self.panel_action(ui, "dup");
         if let Some(on) = locked {
             let full = ui.available_rect_before_wrap();
             let r = Rect::from_min_size(full.min - vec2(8.0, 0.0), vec2(full.width() + 16.0, ROW));
@@ -580,7 +594,7 @@ impl RefboardApp {
             }
             ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(full.width(), ROW)));
         }
-        self.panel_action(ui, "del", "");
+        self.panel_action(ui, "del");
     }
 }
 
@@ -606,14 +620,13 @@ pub(super) fn num_box(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::o
     let (r, _) = ui.allocate_exact_size(vec2(w, ROW), Sense::hover());
     let resp = number(ui, r, v, range, unit);
     ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, label, ty::small(), th().text_sec);
-    resp.on_hover_text(if label == "Size" { "Brush size ([ and ])" } else { "Drag to change, or click to type" })
+    resp.on_hover_text(if label == "Size" { "Drag or type a size. Press [ or ] to change it." } else { "Drag to change, or click to type" })
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {
     ui.label(say(text, ty::label(), th().text));
 }
 
-/// Two buttons of one width on one line. Says which one was clicked.
 fn pair(ui: &mut egui::Ui, labels: [&str; 2], blocked: Option<&str>) -> Option<usize> {
     let w = (ui.available_width() - 6.0) * 0.5;
     ui.horizontal(|ui| {
@@ -633,7 +646,6 @@ fn pair(ui: &mut egui::Ui, labels: [&str; 2], blocked: Option<&str>) -> Option<u
 
 const CHIP: f32 = 24.0;
 
-/// Colour chips from the left edge to the right one, with even gaps.
 fn chip_row<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
         let w = ui.available_width();
@@ -644,7 +656,6 @@ fn chip_row<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     .inner
 }
 
-/// The colours of an image, as wide together as the panel. Gives back the one that was clicked.
 fn hex_chips(ui: &mut egui::Ui, colors: &[String]) -> Option<String> {
     let mut hit = None;
     let known: Vec<_> = colors.iter().filter_map(|h| Some((h, parse_hex(h)?))).collect();
@@ -682,7 +693,6 @@ fn color_chip(ui: &mut egui::Ui, col: Color32, active: bool) -> egui::Response {
     split_chip(ui, col, None, active)
 }
 
-/// The background that follows the theme: its colour now, and the one of the other mode.
 fn theme_chip(ui: &mut egui::Ui, active: bool) -> egui::Response {
     let other = theme::by_id(if th().light { "refboard" } else { "daylight" }).board;
     let resp = split_chip(ui, th().board, Some(other), active);

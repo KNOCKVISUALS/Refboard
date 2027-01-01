@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Flow {
-    started: bool,
+    pub(super) started: bool,
     pub recent: Vec<&'static str>,
     pub toast_undo: Option<ToastUndo>,
     pub previews: boards::Previews,
@@ -11,7 +11,6 @@ pub(super) struct Flow {
 pub(super) enum ToastUndo {
     Step(usize),
     Board(usize, Box<Board>),
-    /// Nothing to undo, the button opens the library folder.
     Folder,
 }
 
@@ -175,7 +174,6 @@ pub(super) fn layout_card(ui: &mut egui::Ui, which: usize, size: Vec2, selected:
     resp
 }
 
-/// With `line`, one line under the cards says what the one at the pointer holds. Without it, a tooltip does.
 pub(super) fn layout_picker(ui: &mut egui::Ui, cols: usize, current: Option<usize>, line: bool) -> Option<usize> {
     const GAP: f32 = 8.0;
     let w = ((ui.available_width() - GAP * (cols - 1) as f32) / cols as f32).floor();
@@ -274,10 +272,6 @@ fn paint_stack(p: &Painter, c: Pos2, t: f32, note: bool, live: f32) {
 impl RefboardApp {
     pub(super) fn start_flow(&mut self) {
         if std::mem::replace(&mut self.flow.started, true) || self.state.settings.welcomed {
-            return;
-        }
-        // opened with a file, so skip the hello screen
-        if std::env::args_os().len() > 1 {
             return;
         }
         if has_content(&self.state) {
@@ -520,7 +514,7 @@ impl RefboardApp {
         if show && resp.response.secondary_clicked() {
             if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
                 self.popup_opened_at = Instant::now();
-                self.popup = Some(Popup::ContextMenu { pos, item_id: None, world_pt: self.screen_to_world(pos) });
+                self.popup = Some(Popup::Context { pos, item_id: None, world_pt: self.screen_to_world(pos) });
             }
         }
     }
@@ -570,7 +564,6 @@ impl RefboardApp {
         self.flow.toast_undo = Some(u);
     }
 
-    /// The button on the message, when it has one.
     pub(super) fn toast_action(&self) -> Option<&'static str> {
         match &self.flow.toast_undo {
             Some(ToastUndo::Step(n)) => (self.undo_stack.len() == *n).then_some("Undo"),

@@ -65,7 +65,6 @@ impl RefboardApp {
             say("Solar by 480 Design (CC BY 4.0) and Vadivam by Praveen Juge (MIT), both changed a little for Refboard.", ty::small(), th().text_sec),
         );
         ui.add_space(4.0);
-        // egui centres the triangle in the indent; this puts it at the left edge
         ui.spacing_mut().indent = 12.0;
         egui::CollapsingHeader::new(say("Full notices", ty::small(), th().text_sec)).id_salt("notices").show(ui, |ui| {
             ui.label(say(include_str!("../../THIRD-PARTY-NOTICES.txt"), ty::small(), th().text_sec));

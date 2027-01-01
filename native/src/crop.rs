@@ -17,7 +17,6 @@ pub fn sane(crop: Option<Region>) -> Region {
     c
 }
 
-// a crop of the full image counts as no crop
 pub fn is_cropped(item: &BoardItem) -> bool {
     sane(item.crop) != FULL
 }
@@ -96,7 +95,7 @@ impl Frame {
         item.crop = (!near_full).then(|| mirror(shown, item.flip_h, item.flip_v));
     }
 
-    pub fn to_uv(&self, p: Pos2) -> Pos2 {
+    pub fn to_uv(self, p: Pos2) -> Pos2 {
         let l = rotate(p - self.center, -self.rotation);
         pos2(l.x / self.size.x.max(1e-3) + 0.5, l.y / self.size.y.max(1e-3) + 0.5)
     }

@@ -1,13 +1,7 @@
-// Pinterest shows small copies of its pictures. This finds the larger ones, and the picture of a pin.
-
-/// A dropped thing with this type has web addresses as its name, one on each line, the best first.
-/// Its bytes, if any, are for when none of them works.
 pub const ADDRESS: &str = "text/uri-list";
 
 const PICTURES: &str = "https://i.pinimg.com/";
 
-/// The addresses to try for a picture, the largest first and the given one last.
-/// `near` is the text the address came from. It can name the original, which can have another file type.
 pub fn sizes(url: &str, near: &str) -> Vec<String> {
     let mut out = Vec::new();
     let parts = url.strip_prefix(PICTURES).and_then(|r| r.split_once('/')).filter(|(size, _)| *size != "originals");
@@ -28,7 +22,6 @@ pub fn sizes(url: &str, near: &str) -> Vec<String> {
     out
 }
 
-/// True for the page of one pin, in any country: `https://in.pinterest.com/pin/123/`.
 pub fn is_pin(url: &str) -> bool {
     let Some((host, path)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else { return false };
     let labels: Vec<&str> = host.split('.').collect();
@@ -37,7 +30,6 @@ pub fn is_pin(url: &str) -> bool {
     known && path.strip_prefix("pin/").is_some_and(|id| !id.is_empty() && !id.starts_with(['/', '?', '#']))
 }
 
-/// The picture that the page of a pin names as its own.
 pub fn picture_on(page: &str) -> Option<String> {
     page.split("<meta").skip(1).find_map(|m| {
         let tag = m.split_once('>')?.0;

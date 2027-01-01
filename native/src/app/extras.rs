@@ -60,13 +60,12 @@ impl RefboardApp {
         }
     }
 
-    pub(super) fn paint_quad(
+    fn paint_quad(
         &self,
         p: &Painter,
         view: Rect,
         tex: egui::TextureId,
-        pts: [Pos2; 4],
-        uvs: [Pos2; 4],
+        (pts, uvs): ([Pos2; 4], [Pos2; 4]),
         alpha: f32,
         gray: bool,
     ) {
@@ -86,7 +85,7 @@ impl RefboardApp {
         let gray = item.grayscale && !self.board_all_gray();
         let rad = item.rotation.to_radians();
         let Some(radius) = self.corner(item).filter(|r| *r > 0.0) else {
-            self.paint_quad(p, self.canvas_rect, tex, rotated_rect_corners(rect, rad), uvs, 1.0, gray);
+            self.paint_quad(p, self.canvas_rect, tex, (rotated_rect_corners(rect, rad), uvs), 1.0, gray);
             return;
         };
         let soft = 1.0 / p.ctx().pixels_per_point();
@@ -109,7 +108,6 @@ impl RefboardApp {
         let Some(tex) = self.full_textures.get(aid).or_else(|| self.tex(aid)) else {
             p.rect_filled(dst, 0.0, th().button.gamma_multiply(0.6 * alpha));
             let missing = self.failed_tex.get(aid) == Some(&0);
-            // a word that flashes past says less than none
             if missing || self.overlay_age(p.ctx()) > 0.4 {
                 let what = if missing { "The image file is missing" } else { "Loading…" };
                 p.text(dst.center(), Align2::CENTER_CENTER, what, ty::body(), th().text_sec.gamma_multiply(alpha));
@@ -118,7 +116,7 @@ impl RefboardApp {
         };
         let uvs = crop::corner_uvs(region, item.flip_h, item.flip_v);
         let gray = item.grayscale || self.active_board().grayscale;
-        self.paint_quad(p, view, tex.id(), rotated_rect_corners(dst, 0.0), uvs, alpha, gray);
+        self.paint_quad(p, view, tex.id(), (rotated_rect_corners(dst, 0.0), uvs), alpha, gray);
         dst
     }
 
@@ -331,8 +329,8 @@ impl RefboardApp {
         if let Some(tex) = c.base.asset_id.as_deref().and_then(|a| self.tex(a)) {
             let tex = tex.id();
             let gray = c.base.grayscale || self.active_board().grayscale;
-            self.paint_quad(p, self.canvas_rect, tex, quad(FULL), uvs(FULL), 0.28, gray);
-            self.paint_quad(p, self.canvas_rect, tex, pts, uvs(c.shown), 1.0, gray);
+            self.paint_quad(p, self.canvas_rect, tex, (quad(FULL), uvs(FULL)), 0.28, gray);
+            self.paint_quad(p, self.canvas_rect, tex, (pts, uvs(c.shown)), 1.0, gray);
         }
         p.add(egui::Shape::closed_line(quad(FULL).to_vec(), Stroke::new(1.0_f32, veil(255, 110))));
         for k in [1.0 / 3.0, 2.0 / 3.0] {
@@ -376,7 +374,6 @@ impl RefboardApp {
                 float(ui, egui::Margin::same(4), 1.0, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        // as wide for any size, so the buttons stay under the pointer
                         let (r, _) = ui.allocate_exact_size(vec2(112.0, ROW), Sense::hover());
                         ui.painter().text(r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, size, ty::value(), th().text_sec);
                         ctx_sep(ui);
@@ -463,7 +460,6 @@ impl RefboardApp {
         }
     }
 
-    // inside our window the eyedropper reads the image files, so that part stays open
     fn start_screen_pick(&mut self, hole: isize) {
         if self.hwnd == 0 || !cfg!(target_os = "windows") {
             return;
@@ -788,6 +784,7 @@ impl RefboardApp {
 
     pub fn open_board_files(&mut self, paths: Vec<PathBuf>) {
         for path in paths.into_iter().filter(|p| refb::is_refb(p)) {
+            self.flow.started = true;
             self.show_toast("Opening board…", false);
             let _ = self.worker.tx.send(WorkerCmd::OpenBoard { path });
         }

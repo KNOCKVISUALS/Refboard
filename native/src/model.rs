@@ -30,7 +30,7 @@ pub struct AppState {
     pub active_board_id: String,
     #[serde(default)]
     pub settings: Settings,
-    /// Lists from older versions. Nothing shows them, they only stay in the file.
+    // older boards need these lists to survive a save
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collections: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -68,7 +68,6 @@ pub struct Settings {
     pub motion: String,
     #[serde(default)]
     pub welcomed: bool,
-    /// Boards made before a board could follow the theme have moved over.
     #[serde(default)]
     pub boards_follow: bool,
     #[serde(default)]
@@ -90,7 +89,6 @@ pub struct Settings {
 }
 
 impl AppState {
-    /// Boards that still have the old default background take the one of the theme, once.
     pub fn follow_theme(&mut self) {
         if std::mem::replace(&mut self.settings.boards_follow, true) {
             return;
@@ -358,7 +356,6 @@ pub struct BoardItem {
     pub y2: Option<f32>,
     #[serde(default)]
     pub thickness: Option<f32>,
-    /// The path of a stroke, as parts of its width and height.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -505,7 +502,6 @@ pub enum Tool {
     Eraser,
 }
 
-/// The background that takes its colour from the theme. The others stay as they are in every theme.
 pub const BG_THEME: &str = "bg-theme";
 
 pub const PS_BACKGROUNDS: &[(&str, &str, Color32)] = &[
@@ -529,7 +525,6 @@ pub fn bg_color(id: &str) -> Color32 {
     Color32::from_rgb(0x1D, 0x1D, 0x1D)
 }
 
-/// How light a board is. The two greys in the middle need stronger inks than the ends.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tone {
     Dark,
@@ -553,7 +548,6 @@ impl Tone {
         matches!(self, Self::Gray | Self::Light)
     }
 
-    /// The colour of quiet words that lie on the bare board.
     pub fn quiet(self) -> Color32 {
         Color32::from_gray([0xA8, 0xD8, 0x44, 0x54][self as usize])
     }
@@ -595,7 +589,6 @@ pub const BOARD_PRESETS: &[(&str, &str, &str)] = &[
 
 pub fn parse_hex(input: &str) -> Option<Color32> {
     let h = input.trim().trim_start_matches('#');
-    // people paste all kinds of stuff in here
     if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }

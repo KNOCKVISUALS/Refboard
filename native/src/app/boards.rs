@@ -158,7 +158,6 @@ impl RefboardApp {
     pub(super) fn draw_boards(&mut self, ctx: &egui::Context, renaming: &mut Option<(String, String)>) -> bool {
         const GAP: f32 = 16.0;
         let sr = ctx.screen_rect();
-        // two boards in a huge box look lost
         let cards = (self.state.boards.len() + 1).clamp(3, 4) as f32;
         let width = (sr.width() - 20.0).min(cards * 200.0 + 60.0);
         self.request_previews();
@@ -229,7 +228,6 @@ impl RefboardApp {
         let ht = ease(ui.ctx(), Id::new(("board_card", &b.id)), over || resp.has_focus(), T_STATE);
         let p = ui.painter().clone();
         let cell = thumb_rect(r);
-        // the ring of the open board takes its room from the picture, so the edges of all cards stay in line
         let pic = cell.shrink(if current { 4.0 } else { 0.0 } + 1.2 * press(ui.ctx(), resp.id, resp.is_pointer_button_down_on()));
         let round = if current { R_SM } else { R_MD };
         let tone = Tone::of(&b.background);
@@ -422,6 +420,18 @@ impl RefboardApp {
             let next = if at == 0 { 1 } else { at - 1 };
             self.switch_board(self.state.boards[next].id.clone());
         }
+        self.imports.retain(|_, job| {
+            if job.board == id {
+                job.cancel.store(true, Ordering::Relaxed);
+                return false;
+            }
+            true
+        });
+        self.count_imports();
+        if self.import_active && self.imports.values().all(|j| !j.open) {
+            self.imports.clear();
+            self.import_hide_at = Some(Instant::now());
+        }
         let b = self.state.boards.remove(at);
         self.schedule_save();
         self.toast_with(format!("Deleted {}", b.name), ToastUndo::Board(at, Box::new(b)));
@@ -457,7 +467,6 @@ impl RefboardApp {
         overlays::field_label(ui, "Label color");
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            // the dot, not its hover box, starts at the left edge
             ui.add_space(-5.0);
             for (i, (_, _, hex)) in BOARD_PRESETS.iter().enumerate() {
                 let c = parse_hex(hex).unwrap_or(th().accent);
@@ -470,7 +479,6 @@ impl RefboardApp {
     }
 }
 
-/// Under a picture: the name of the board, then its size and age.
 const NAME_H: f32 = 44.0;
 
 fn thumb_rect(card: Rect) -> Rect {

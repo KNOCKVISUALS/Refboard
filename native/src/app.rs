@@ -66,6 +66,11 @@ use crate::storage::THUMB_EDGE;
 const MIN_ZOOM: f32 = 0.08;
 const MAX_ZOOM: f32 = 5.0;
 const TOPBAR_H: f32 = 40.0;
+
+fn traffic_light_inset(ctx: &egui::Context) -> f32 {
+    80.0 / ctx.zoom_factor()
+}
+
 const RAIL_W: f32 = 48.0;
 const INSPECTOR_W: f32 = 244.0;
 
@@ -205,12 +210,11 @@ enum Modal {
 }
 
 enum Popup {
-    BoardMenu,
-    AddMenu,
-    WindowMenu { right: f32 },
-    ShapeToolMenu { pos: Pos2 },
-    SwatchMenu { pos: Pos2, hex: String },
-    ContextMenu { pos: Pos2, item_id: Option<String>, world_pt: Pos2 },
+    Board,
+    Add,
+    ShapeTool { pos: Pos2 },
+    Swatch { pos: Pos2, hex: String },
+    Context { pos: Pos2, item_id: Option<String>, world_pt: Pos2 },
 }
 
 struct ImportJob {
@@ -235,11 +239,13 @@ pub struct RefboardApp {
     theme_fade: Option<(crate::theme::Theme, &'static crate::theme::Theme, Instant)>,
     corners_for: Option<bool>,
     window_rounded: bool,
+    asset_index: HashMap<String, usize>,
     textures: HashMap<String, TexSlot>,
     loading_tex: HashMap<String, u32>,
     failed_tex: HashMap<String, u32>,
     gray: Option<GrayPass>,
     picture_ids: Option<HashMap<String, u64>>,
+    pages: bool,
     picture_to: Option<(PathBuf, u8)>,
     crop: Option<CropMode>,
     eyedropper: Option<Eyedropper>,
@@ -270,7 +276,6 @@ pub struct RefboardApp {
     panels_hidden: bool,
     panels_told: bool,
     full_screen: bool,
-    /// The window size before full screen, to keep the middle of the board in the middle.
     was_size: Option<Vec2>,
     window_title: String,
     maximized: bool,
@@ -303,7 +308,6 @@ pub struct RefboardApp {
 
     topbar_visible: bool,
     topbar_last_active: Instant,
-    topbar_dragging_opacity: bool,
     launch_peek_until: Instant,
 
     undo_stack: Vec<UndoSnapshot>,
@@ -311,7 +315,7 @@ pub struct RefboardApp {
     nudge: Option<(Instant, Vec<String>)>,
     drop_focus: bool,
     save_dirty_at: Option<Instant>,
-    save_queued: bool,
+    pending_save: Option<u64>,
     unsaved: bool,
     tray: Option<Tray>,
     #[cfg(windows)]
@@ -343,6 +347,10 @@ pub struct RefboardApp {
     tag_input: String,
     swatch_hex_buf: String,
     swatch_hex_id: String,
+    visual: HashMap<String, String>,
+    indexing: bool,
+    index_failed: bool,
+    cutting: Option<String>,
     palette_seed: u64,
     updates: updates::Updates,
     launch: Option<launch::Launch>,
@@ -365,7 +373,6 @@ impl RefboardApp {
             s.spacing.scroll.floating_width = 4.0;
             s.spacing.scroll.dormant_handle_opacity = 0.5;
         });
-        // Ctrl with plus, minus and 0 belongs to the board
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::fonts::install(&cc.egui_ctx);
         let vp = state
@@ -385,11 +392,13 @@ impl RefboardApp {
             theme_fade: None,
             corners_for: None,
             window_rounded: false,
+            asset_index: HashMap::new(),
             textures: HashMap::new(),
             loading_tex: HashMap::new(),
             failed_tex: HashMap::new(),
             gray: cc.gl.as_ref().and_then(|gl| GrayPass::new(gl).ok()),
             picture_ids: None,
+            pages: false,
             picture_to: None,
             crop: None,
             eyedropper: None,
@@ -448,14 +457,13 @@ impl RefboardApp {
             hovered_id: None,
             topbar_visible: true,
             topbar_last_active: now,
-            topbar_dragging_opacity: false,
             launch_peek_until: now + Duration::from_millis(1600),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             nudge: None,
             drop_focus: false,
             save_dirty_at: None,
-            save_queued: false,
+            pending_save: None,
             unsaved: false,
             tray: None,
             #[cfg(windows)]
@@ -483,6 +491,10 @@ impl RefboardApp {
             tag_input: String::new(),
             swatch_hex_buf: String::new(),
             swatch_hex_id: String::new(),
+            visual: HashMap::new(),
+            indexing: false,
+            index_failed: false,
+            cutting: None,
             palette_seed: 0,
             updates: updates::Updates::new(),
             launch: None,
@@ -517,7 +529,8 @@ impl RefboardApp {
     }
 
     fn asset_by_id(&self, id: &str) -> Option<&Asset> {
-        self.state.assets.iter().find(|a| a.id == id)
+        self.asset_index.get(id).and_then(|&n| self.state.assets.get(n)).filter(|a| a.id == id)
+            .or_else(|| self.state.assets.iter().find(|a| a.id == id))
     }
 
     fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -532,7 +545,6 @@ impl RefboardApp {
         self.schedule_view_save();
     }
 
-    // just panning around, not worth asking about when you quit
     fn schedule_view_save(&mut self) {
         if self.state.settings.auto_save {
             self.save_dirty_at = Some(Instant::now() + Duration::from_millis(350));
@@ -541,7 +553,7 @@ impl RefboardApp {
 
     fn save_now(&mut self) -> Result<(), String> {
         storage::save_state(&self.state, storage::save_ticket())?;
-        (self.save_dirty_at, self.save_queued) = (None, false);
+        (self.save_dirty_at, self.pending_save) = (None, None);
         self.unsaved = false;
         Ok(())
     }
@@ -556,7 +568,7 @@ impl RefboardApp {
             self.modal = Some(Modal::Quit { error: None });
             return;
         }
-        if self.save_dirty_at.is_some() || self.save_queued {
+        if self.save_dirty_at.is_some() || self.pending_save.is_some() {
             if let Err(e) = self.save_now() {
                 self.leave_tray();
                 self.lightbox = None;
@@ -595,7 +607,6 @@ impl RefboardApp {
         self.finish_edit();
         self.sync_vp_to_board();
         if self.click_through.is_some() {
-            // winit shows the window again when it stops being on top, so hide it a frame later
             self.toggle_click_through(ctx);
             self.toast = None;
             self.hide_next = true;
@@ -627,7 +638,6 @@ impl RefboardApp {
         if std::mem::take(&mut self.hide_next) {
             self.close_window(ctx);
         }
-        // windows still sends an old "pointer left" right after the show, so wait for that one
         if let Some(at) = self.nudge_at {
             let left = at.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -651,7 +661,6 @@ impl RefboardApp {
                 TrayEvent::Quit => self.quit(ctx),
                 TrayEvent::Key(k) => self.global_key_pressed(ctx, k),
                 TrayEvent::KeysTaken(taken) => self.global_keys_answer(taken),
-                // windows is shutting down, no time for questions
                 TrayEvent::SessionEnd => {
                     self.finish_edit();
                     self.commit_crop();
@@ -676,18 +685,21 @@ impl RefboardApp {
         }
     }
 
-    fn flush_save_if_due(&mut self, force: bool) {
-        if let Some(due) = self.save_dirty_at {
-            if force {
-                if let Err(e) = self.save_now() {
-                    self.show_toast(overlays::save_trouble(&e), true);
-                }
-            } else if Instant::now() >= due {
-                self.save_dirty_at = None;
-                self.unsaved = false;
-                self.save_queued = true;
-                let _ = self.worker.tx.send(WorkerCmd::SaveState(Box::new(self.state.clone()), storage::save_ticket()));
-            }
+    // wake the idle window once when the last edit is ready to save
+    fn flush_save_if_due(&mut self, ctx: &egui::Context) {
+        let Some(due) = self.save_dirty_at else { return };
+        if let Some(delay) = due.checked_duration_since(Instant::now()) {
+            ctx.request_repaint_after(delay);
+            return;
+        }
+        let ticket = storage::save_ticket();
+        self.save_dirty_at = None;
+        if self.worker.tx.send(WorkerCmd::SaveState(Box::new(self.state.clone()), ticket)).is_ok() {
+            self.pending_save = Some(ticket);
+            self.unsaved = false;
+        } else if let Err(e) = self.save_now() {
+            self.unsaved = true;
+            self.show_toast(overlays::save_trouble(&e), true);
         }
     }
 
@@ -737,7 +749,6 @@ impl RefboardApp {
                 b.items = other.into_items();
             }
         }
-        // jump to the board the change was made on
         if self.state.active_board_id != snap.board_id {
             self.switch_board(snap.board_id.clone());
         }
@@ -787,7 +798,6 @@ impl RefboardApp {
         self.fly_to(Viewport { x: nx, y: ny, zoom: next }, false);
     }
 
-    // soft for the long trips, the wheel has to answer right away
     fn fly_to(&mut self, to: Viewport, soft: bool) {
         if !soft {
             self.vp_pull = 1.0;
@@ -798,7 +808,6 @@ impl RefboardApp {
         self.vp_target_speed = if soft { 13.0 } else { 20.0 };
     }
 
-    // the Zoom tool follows the hand, so nothing eases
     fn scrub_zoom(&mut self, at: Pos2, factor: f32) {
         self.vp_target = None;
         self.zoom_at(at, factor);
@@ -811,7 +820,6 @@ impl RefboardApp {
         let off = motion::level() == motion::Level::Off;
         self.vp_pull += (1.0 - self.vp_pull) * (1.0 - (-16.0 * dt).exp());
         let t = if off { 1.0 } else { 1.0 - (-self.vp_target_speed * self.vp_pull * dt).exp() };
-        // zoom by ratio so it feels even at any depth, and tie the pan to it so nothing swims
         let zoom = self.vp.zoom * (tgt.zoom / self.vp.zoom).powf(t);
         let gap = tgt.zoom - self.vp.zoom;
         let k = if gap.abs() > self.vp.zoom * 0.001 { (zoom - self.vp.zoom) / gap } else { t };
@@ -951,6 +959,55 @@ impl RefboardApp {
     fn process_worker_messages(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.worker.rx.try_recv() {
             match msg {
+                WorkerMsg::StateSaved(ticket, result) => {
+                    // a newer save may already have finished
+                    if self.pending_save == Some(ticket) {
+                        self.pending_save = None;
+                        if let Err(e) = result {
+                            self.unsaved = true;
+                            self.show_toast(overlays::save_trouble(&e), true);
+                        }
+                    }
+                }
+                WorkerMsg::Tagged(id, tags) => {
+                    self.visual.insert(id, tags);
+                }
+                WorkerMsg::Indexed(ok) => {
+                    self.indexing = false;
+                    self.tex_changed = true;
+                    if !ok {
+                        self.index_failed = true;
+                        self.show_toast("Some images could not be indexed. Search by file name.", true);
+                    }
+                }
+                WorkerMsg::Cut(board, item, old, result) => {
+                    self.cutting = None;
+                    self.tex_changed = true;
+                    let asset = match result {
+                        Ok(a) => *a,
+                        Err(e) => {
+                            self.show_toast(format!("Cannot remove the background. {e}"), true);
+                            continue;
+                        }
+                    };
+                    if let Some(pos) = self.state.boards.iter().position(|b| b.id == board) {
+                        if let Some(i) =
+                            self.state.boards[pos].items.iter().position(|i| i.id == item && i.asset_id.as_ref() == Some(&old) && !i.locked)
+                        {
+                            self.push_step(UndoSnapshot::of(&self.state.boards[pos], self.undo_stack.last()));
+                            if self.state.active_board_id == board {
+                                self.start_reveal(&item, &old, &asset.id);
+                            }
+                            self.state.boards[pos].items[i].asset_id = Some(asset.id.clone());
+                            self.state.assets.push(asset);
+                            self.schedule_save();
+                            self.toast_undo_step("Background removed");
+                            continue;
+                        }
+                    }
+                    storage::discard_uncommitted(&asset);
+                    self.show_toast("The image changed. Select it and try again.", true);
+                }
                 WorkerMsg::TextureLoaded {
                     asset_id,
                     tier,
@@ -977,12 +1034,10 @@ impl RefboardApp {
                 WorkerMsg::ClipboardSet { seq } => self.clipboard_set(seq),
                 WorkerMsg::BoardOpened(o) => self.board_opened(*o),
                 WorkerMsg::FullImageLoaded { asset_id, image } => {
-                    self.loading_full.remove(&asset_id);
-                    let tex = ctx.load_texture(
-                        format!("full_{asset_id}"),
-                        image,
-                        streaming::TEX_OPTS,
-                    );
+                    if !self.loading_full.remove(&asset_id) {
+                        continue;
+                    }
+                    let tex = ctx.load_texture(format!("full_{asset_id}"), image, streaming::TEX_OPTS);
                     self.full_textures.clear();
                     self.full_textures.insert(asset_id, tex);
                     self.tex_changed = true;
@@ -1030,7 +1085,14 @@ impl RefboardApp {
                     total,
                     batch_id,
                 } => {
-                    let Some(job) = self.imports.get_mut(&batch_id) else { continue };
+                    let Some(job) = self.imports.get_mut(&batch_id) else {
+                        storage::discard_uncommitted(&asset);
+                        continue;
+                    };
+                    let Some(pos) = self.state.boards.iter().position(|b| b.id == job.board) else {
+                        storage::discard_uncommitted(&asset);
+                        continue;
+                    };
                     let first = !std::mem::replace(&mut job.stepped, true);
                     let board = job.board.clone();
                     let here = board == self.state.active_board_id;
@@ -1052,15 +1114,14 @@ impl RefboardApp {
                     let id = item.id.clone();
 
                     let asset_id = asset.id.clone();
-                    self.state.assets.push(asset);
+                    self.state.assets.push(*asset);
                     self.schedule_save();
-                    let Some(pos) = self.state.boards.iter().position(|b| b.id == board) else { continue };
                     if first {
                         let snap = UndoSnapshot::of(&self.state.boards[pos], self.undo_stack.last());
                         self.push_step(snap);
                     }
                     let b = &mut self.state.boards[pos];
-                    item.z = b.items.iter().map(|i| i.z).max().unwrap_or(0) + 1;
+                    item.z = b.items.iter().map(|i| i.z).max().unwrap_or(0).saturating_add(1);
                     b.items.push(item);
                     if here {
                         self.store_texture(ctx, &asset_id, THUMB_EDGE, image);
@@ -1120,7 +1181,7 @@ impl RefboardApp {
             .map(|i| i.z)
             .max()
             .unwrap_or(0)
-            + 1
+            .saturating_add(1)
     }
 
     fn add_item(&mut self, mut item: BoardItem, select: bool) {
@@ -1240,7 +1301,6 @@ impl RefboardApp {
         self.start_import_urls(vec![url], None, note, anchor);
     }
 
-    // the first address that works counts, and the spare picture if none does
     fn start_import_urls(&mut self, urls: Vec<String>, spare: Option<Vec<u8>>, note: String, anchor: (f32, f32)) {
         let (batch_id, cancel) = self.begin_import(1);
         let _ = self.worker.tx.send(WorkerCmd::ImportUrl { urls, spare, note, anchor, batch_id, cancel });
@@ -1515,6 +1575,27 @@ impl RefboardApp {
         }
     }
 
+    fn remove_bg(&mut self, item: &BoardItem) {
+        if self.cutting.is_some() {
+            self.show_toast("Background removal is in progress", false);
+            return;
+        }
+        if item.locked {
+            self.show_toast("Unlock the image first", true);
+            return;
+        }
+        if let Some(a) = item.asset_id.as_deref().and_then(|id| self.asset_by_id(id)) {
+            if self.worker.tx.send(WorkerCmd::Cut(self.state.active_board_id.clone(), item.id.clone(), Box::new(a.clone()))).is_ok() {
+                self.cutting = Some(item.id.clone());
+                self.show_toast("Removing background…", false);
+            } else {
+                self.show_toast("Cannot start background removal. Restart Refboard.", true);
+            }
+        } else {
+            self.show_toast("The original image is missing. Import it again.", true);
+        }
+    }
+
     fn request_extract_palette(&mut self, asset_id: &str) {
         if let Some(a) = self.asset_by_id(asset_id) {
             let _ = self.worker.tx.send(WorkerCmd::ExtractPalette {
@@ -1660,7 +1741,7 @@ impl RefboardApp {
         let count = moved.len();
         if let Some(tb) = self.state.boards.iter_mut().find(|b| b.id == target_id) {
             let name = tb.name.clone();
-            let top = tb.items.iter().map(|i| i.z).max().map_or(0, |z| z + 1);
+            let top = tb.items.iter().map(|i| i.z).max().map_or(0, |z| z.saturating_add(1));
             let low = moved.iter().map(|i| i.z).min().unwrap_or(0);
             tb.items.extend(moved.into_iter().map(|mut i| {
                 i.z += top - low;
@@ -1754,6 +1835,7 @@ impl RefboardApp {
                 "eyedropper" => self.toggle_eyedropper(),
                 "pack" => self.auto_arrange(),
                 "export" => self.export_board_dialog(),
+                "pages" => self.pages_dialog(),
                 "picture" => self.save_picture_dialog(),
                 "open" => self.open_board_dialog(),
                 "click_through" => self.toggle_click_through(ctx),
@@ -1787,7 +1869,11 @@ impl RefboardApp {
                 }
                 "panels" => {
                     self.panels_hidden = !self.panels_hidden;
-                    // Tab also moves the keyboard to the first button
+                    self.popup = None;
+                    self.topbar_visible = !self.panels_hidden;
+                    if self.topbar_visible && !self.state.settings.pin_topbar {
+                        self.launch_peek_until = Instant::now() + Duration::from_millis(1600);
+                    }
                     self.drop_focus = true;
                     if self.panels_hidden && !std::mem::replace(&mut self.panels_told, true) {
                         self.show_toast("Panels hidden. Press Tab to show them.", false);
@@ -1832,9 +1918,13 @@ impl RefboardApp {
                 "t_swatch" => self.use_tool(Tool::Swatch),
                 "t_section" => self.use_tool(Tool::Section),
                 "t_heading" => self.use_tool(Tool::Heading),
-                "palette" => self.modal = Some(Modal::Palette(Default::default())),
+                "palette" => {
+                    self.index_failed = false;
+                    self.modal = Some(Modal::Palette(Default::default()));
+                }
                 "shortcuts" => self.modal = Some(Modal::Shortcuts),
                 "settings" => self.modal = Some(Modal::Settings),
+                "window_settings" => self.open_settings("window"),
                 "about" => self.open_settings("about"),
                 "global_keys" => self.open_settings("keys"),
                 "themes" => self.open_settings("appearance"),
@@ -1874,6 +1964,11 @@ impl RefboardApp {
                 "view_image" => {
                     if let [id] = self.selected.as_slice() {
                         self.open_focus_view(&id.clone());
+                    }
+                }
+                "cutout" => {
+                    if let Some(item) = self.active_board().items.iter().find(|i| self.selected.contains(&i.id)).cloned() {
+                        self.remove_bg(&item)
                     }
                 }
                 "palette_of" => {
@@ -2073,11 +2168,10 @@ impl eframe::App for RefboardApp {
         self.tick_tray(ctx);
         if self.in_tray {
             self.process_worker_messages(ctx);
-            self.flush_save_if_due(false);
+            self.flush_save_if_due(ctx);
             if let Some(t) = self.tray.as_ref().filter(|_| self.quitting) {
                 t.poke();
             }
-            // far away on purpose, a hidden window that wants a repaint eats a whole core
             ctx.request_repaint_after(Duration::from_secs(86_400));
             return;
         }
@@ -2095,7 +2189,7 @@ impl eframe::App for RefboardApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.save_queued || self.unsaved || self.save_dirty_at.is_some() {
+        if self.pending_save.is_some() || self.unsaved || self.save_dirty_at.is_some() {
             let _ = storage::save_last(&self.state);
         }
         storage::finish_pictures(Duration::from_secs(20));
@@ -2125,7 +2219,6 @@ impl RefboardApp {
         self.tick_click_through(ctx);
         self.tick_updates(ctx);
         self.process_worker_messages(ctx);
-        self.flush_save_if_due(false);
         self.handle_os_drops(ctx);
         self.handle_shortcuts(ctx);
         self.step_camera_animation(ctx);
@@ -2139,7 +2232,6 @@ impl RefboardApp {
                 (v.x, v.y) = (v.x + d.x, v.y + d.y);
             }
         }
-        // panels come in calmly and leave fast
         let pace = |on: bool| motion::secs(if on { T_STATE } else { 0.13 });
         let topbar_anim = ctx.animate_bool_with_time_and_easing(
             Id::new("topbar_anim"),
@@ -2172,12 +2264,13 @@ impl RefboardApp {
         self.draw_bottom_huds(ctx);
         self.draw_import_progress(ctx);
         self.draw_update_card(ctx);
-        self.draw_topbar(ctx, topbar_anim);
+        let native_buttons = cfg!(target_os = "macos");
+        self.draw_topbar(ctx, topbar_anim, native_buttons);
         self.draw_popups(ctx);
         self.draw_picker(ctx);
         self.draw_modals(ctx);
         self.drop_previews();
-        self.draw_lightbox(ctx);
+        self.draw_lightbox(ctx, native_buttons);
         self.draw_eyedropper(ctx);
         self.end_radius_step(ctx);
         self.draw_drop_target(ctx);
@@ -2188,6 +2281,7 @@ impl RefboardApp {
             ctx.memory_mut(|m| m.focused().map(|f| m.surrender_focus(f)));
         }
         self.tick_memory(ctx);
+        self.flush_save_if_due(ctx);
 
         if !self.maximized && !self.full_screen {
             let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("win_border")));
@@ -2326,7 +2420,6 @@ fn hit_rotate_zone(r: Rect, rot_deg: f32, screen_pt: Pos2) -> Option<f32> {
     })
 }
 
-/// The tools behind U, in the order of Shift+U.
 const SHAPES: [(Tool, &str); 4] =
     [(Tool::Shape, "t_rect"), (Tool::Ellipse, "t_ellipse"), (Tool::Separator, "t_line"), (Tool::Arrow, "t_arrow")];
 

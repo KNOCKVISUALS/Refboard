@@ -62,12 +62,10 @@ fn interface_fonts() -> [Option<FontData>; 2] {
     })
 }
 
-// both mark the zero, so it is never an O in a HEX code
 fn fixed_font() -> Option<FontData> {
     if cfg!(target_os = "macos") {
         return system_font("Menlo.ttc").map(FontData::from_static);
     }
-    // puts its digits on the baseline of the labels beside them
     let tweak = eframe::egui::FontTweak { y_offset_factor: 0.16, ..Default::default() };
     system_font("consola.ttf").map(|f| FontData::from_static(f).tweak(tweak))
 }

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 let app = URL(fileURLWithPath: CommandLine.arguments[1])
 let shots = CommandLine.arguments[2]
@@ -65,7 +66,6 @@ func drag(_ a: CGPoint, _ d: CGVector, watching app: String? = nil) -> [CGPoint]
         if let app, i % 3 == 0, let w = window(of: app) { seen.append(w.frame.origin) }
     }
     mouse(.leftMouseUp, CGPoint(x: a.x + d.dx, y: a.y + d.dy))
-    // a slow virtual mac can be seconds behind the pointer, so wait until the window is still
     var (last, still) = (window(of: app ?? id)?.frame, 0)
     for _ in 0..<20 where still < 3 {
         usleep(500_000)
@@ -126,7 +126,41 @@ if let img = NSImage(contentsOfFile: shot)?.representations.first as? NSBitmapIm
     check("the window can be captured", false)
 }
 
-let grabBar = { (f: CGRect) in CGPoint(x: f.minX + 215, y: f.minY + 18) }
+func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+    return value
+}
+
+if AXIsProcessTrusted(), let pid = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.processIdentifier {
+    let process = AXUIElementCreateApplication(pid)
+    if let main = attribute(process, kAXMainWindowAttribute) {
+        let win = main as! AXUIElement
+        let keys = [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute]
+        // check the entire button so the board title never covers it
+        let buttons = keys.compactMap { key -> CGRect? in
+            guard let value = attribute(win, key) else { return nil }
+            let button = value as! AXUIElement
+            guard let position = attribute(button, kAXPositionAttribute),
+                  let size = attribute(button, kAXSizeAttribute) else { return nil }
+            var origin = CGPoint.zero
+            var extent = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+                  AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+            return CGRect(origin: origin, size: extent)
+        }
+        let area = CGRect(origin: first.frame.origin, size: CGSize(width: 80, height: 40))
+        check("close, minimize and zoom fit at the top left",
+              buttons.count == 3 && buttons.allSatisfy { !$0.isEmpty && area.contains($0) }
+              && buttons[0].maxX <= buttons[1].minX && buttons[1].maxX <= buttons[2].minX, buttons)
+    } else {
+        check("the main window is accessible", false)
+    }
+} else {
+    print("Skipped native button positions. Accessibility access is unavailable.")
+}
+
+let grabBar = { (f: CGRect) in CGPoint(x: f.minX + 280, y: f.minY + 18) }
 if CGPreflightPostEventAccess() {
     var f = window()!.frame
     drag(CGPoint(x: f.maxX - 1, y: f.midY), CGVector(dx: -320, dy: 0))

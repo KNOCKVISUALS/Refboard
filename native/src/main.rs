@@ -39,22 +39,42 @@ fn load_app_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba: img.into_raw(), width, height })
 }
 
+fn window_viewport(native_buttons: bool) -> egui::ViewportBuilder {
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Refboard")
+        .with_inner_size([1080.0, 720.0])
+        .with_min_inner_size([320.0, 240.0])
+        .with_decorations(native_buttons)
+        .with_resizable(true)
+        .with_drag_and_drop(true);
+
+    // keep the native buttons above the transparent title bar
+    if native_buttons {
+        viewport
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
+            .with_titlebar_buttons_shown(true)
+    } else {
+        viewport
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--refboard-matte")) {
+        if let Err(e) = vision::run_helper() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
-    // already running, that one takes the files
     if !tray::claim(&storage::data_root(), &files) {
         return Ok(());
     }
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Refboard")
-        .with_inner_size([1080.0, 720.0])
-        .with_min_inner_size([320.0, 240.0])
-        .with_decorations(false)
-        .with_resizable(true)
-        .with_drag_and_drop(true);
-
+    let mut viewport = window_viewport(cfg!(target_os = "macos"));
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -90,3 +110,4 @@ fn main() -> eframe::Result<()> {
         }),
     )
 }
+mod vision;

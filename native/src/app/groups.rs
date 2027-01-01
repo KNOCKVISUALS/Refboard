@@ -1,7 +1,7 @@
 use super::*;
 
 const STEP: f32 = 1.0;
-const BIG_STEP: f32 = 10.0; // with shift held
+const BIG_STEP: f32 = 10.0;
 const PAN_STEP: f32 = 60.0;
 const SAME_RUN: Duration = Duration::from_millis(800);
 
@@ -297,7 +297,7 @@ mod tests {
         assert!((r.app.vp.x - (x - PAN_STEP)).abs() < 0.5);
 
         r.app.selected = vec![id[2].clone()];
-        r.app.popup = Some(Popup::AddMenu);
+        r.app.popup = Some(Popup::Add);
         r.key(Key::ArrowRight, Modifiers::NONE);
         assert_eq!(r.item(&id[2]).x, 0.0);
         r.app.popup = None;

@@ -9,6 +9,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
+flags=("${CARGO_ENCODED_RUSTFLAGS:-}")
+if [[ -z "${flags[0]}" ]]; then
+  read -ra flags <<< "${RUSTFLAGS:-}"
+fi
+flags+=("--remap-path-prefix=$HOME=home" "--remap-path-prefix=$PWD=refboard")
+export CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; echo "${flags[*]}")
 cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
 
 rm -rf "$app"
@@ -49,7 +55,6 @@ chmod +x "$work/scripts/postinstall"
 pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
   --identifier com.refboard.desktop --version "$version" --install-location /Applications \
   "$work/app.pkg"
-# without hostArchitectures the installer can ask for Rosetta on apple silicon
 cat > "$work/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">

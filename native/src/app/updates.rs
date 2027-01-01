@@ -3,7 +3,6 @@ use super::*;
 use crate::updater::{self, Kind, Package, Release};
 use std::sync::Mutex;
 
-// let the app open in peace first
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]

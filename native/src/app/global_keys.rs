@@ -35,7 +35,6 @@ impl Combo {
     }
 
     fn wrong(self) -> Option<&'static str> {
-        // one modifier would steal things like ctrl+c from every other program
         if [self.ctrl, self.alt, self.shift].iter().filter(|m| **m).count() < 2 {
             Some("Hold two of Ctrl, Alt and Shift with the key")
         } else if code(self.key).is_none() {
@@ -64,7 +63,6 @@ fn code(key: Key) -> Option<u32> {
         Key::ArrowRight => 0x27,
         Key::ArrowDown => 0x28,
         Key::Insert => 0x2D,
-        // windows keeps f12 for debuggers
         Key::F12 => return None,
         _ => match one {
             Some(c) if c.is_ascii_uppercase() || c.is_ascii_digit() => c as u32,
@@ -97,7 +95,6 @@ fn listen(ctx: &egui::Context) -> Heard {
             match e {
                 egui::Event::Key { key: Key::Escape, pressed: true, .. } => heard = Heard::Cancel,
                 egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
-                    // shift+1 arrives as "!", the physical key knows better
                     let key = physical_key.filter(|_| code(*key).is_none()).unwrap_or(*key);
                     heard = combo(*modifiers, key);
                 }
@@ -153,7 +150,6 @@ impl RefboardApp {
         if tab && !was_open && !self.global_keys.taken.is_empty() {
             self.global_keys.sent = None;
         }
-        // leave them alone here, one of them may be the only way out
         if self.click_through.is_some() {
             return;
         }

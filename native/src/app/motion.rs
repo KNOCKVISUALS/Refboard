@@ -19,7 +19,7 @@ pub(super) fn secs(t: f32) -> f32 {
 }
 
 const ENTER: f32 = 0.30;
-const APART: f64 = 0.022;
+const APART: f64 = 0.030;
 const SLIDE: f32 = 0.20;
 const TURN: f32 = 0.32;
 const FLIP: f32 = 0.26;
@@ -29,7 +29,6 @@ const BOARD: f32 = 0.22;
 const PICK: f32 = 0.13;
 const LEAVE: f32 = 0.17;
 const PEEL_OFF: f32 = 0.46;
-// past this many items skip the fancy stuff
 const MANY: usize = 80;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,8 +64,17 @@ struct Exit {
     from: f32,
 }
 
+struct Reveal {
+    item: String,
+    asset: String,
+    before: TextureHandle,
+    queued: f64,
+    start: Option<f64>,
+}
+
 #[derive(Default)]
 pub(super) struct Stage {
+    reveal: Option<Reveal>,
     acts: HashMap<String, (Move, f64)>,
     exits: Vec<Exit>,
     lifted: Vec<(String, f32)>,
@@ -95,19 +103,64 @@ impl Stage {
     }
 }
 
-fn swing(t: f32, total: f32, damp: f32, speed: f32) -> f32 {
-    (-damp * t).exp() * (speed * t).cos() * (1.0 - t / total).clamp(0.0, 1.0)
-}
-
 impl RefboardApp {
     fn time(&self) -> f64 {
         self.ctx.input(|i| i.time)
     }
 
+    pub(super) fn start_reveal(&mut self, item: &str, old: &str, new: &str) {
+        if let Some(tex) = self.tex(old) {
+            self.stage.reveal = Some(Reveal {
+                item: item.into(), asset: new.into(), before: tex.clone(), queued: self.time(), start: None,
+            });
+        }
+    }
+
+    pub(super) fn tick_reveal(&mut self, ctx: &egui::Context) {
+        let Some(mut effect) = self.stage.reveal.take() else {return};
+        let now = self.time();
+        if !self.active_board().items.iter().any(|i| i.id == effect.item && i.asset_id.as_ref() == Some(&effect.asset)) {
+            return;
+        }
+        if self.tex(&effect.asset).is_none() {
+            if now-effect.queued > 3. {return}
+            ctx.request_repaint_after(Duration::from_millis(150));
+        } else {
+            let start = *effect.start.get_or_insert(now);
+            if level() == Level::Off || now-start >= 0.28 || self.interaction.is_some() {return}
+            ctx.request_repaint();
+        }
+        self.stage.reveal = Some(effect);
+    }
+
+    pub(super) fn reveal_image(&self, p: &Painter, item: &BoardItem, r: Rect, new: Option<egui::TextureId>) -> bool {
+        let Some(fx) = self.stage.reveal.as_ref().filter(|e| e.item == item.id && self.picture_ids.is_none()) else {return false};
+        let (Some(start),Some(tex)) = (fx.start,new) else {
+            self.paint_board_image(p,item,fx.before.id(),r);
+            return true;
+        };
+        let t = egui::emath::easing::cubic_in_out(((self.time()-start) as f32/0.28).clamp(0.,1.));
+        if level() == Level::Subtle || item.grayscale || self.board_all_gray() {
+            self.paint_board_image(p,item,tex,r);
+            let mut fading=p.clone();
+            fading.multiply_opacity(1.-t);
+            self.paint_board_image(&fading,item,fx.before.id(),r);
+        } else {
+            let bounds=Rect::from_center_size(r.center(),super::extras::rotated_size(item)*self.vp.zoom);
+            let x=egui::lerp(bounds.x_range(),t);
+            let mut left=p.clip_rect();
+            left.max.x=left.max.x.min(x);
+            let mut right=p.clip_rect();
+            right.min.x=right.min.x.max(x);
+            self.paint_board_image(&p.with_clip_rect(left),item,tex,r);
+            self.paint_board_image(&p.with_clip_rect(right),item,fx.before.id(),r);
+        }
+        true
+    }
+
     pub(super) fn tick_motion(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
         if self.stage.windows_animates.is_none() || focused {
-            // a test gives the same result on a computer with animations turned off
             self.stage.windows_animates = Some(cfg!(test) || win32::animations_enabled());
         }
         let now = match self.state.settings.motion.as_str() {
@@ -496,13 +549,16 @@ fn detached(it: &BoardItem, all: &[BoardItem]) -> BoardItem {
 }
 
 fn reshape(it: &mut BoardItem, m: Move, t: f32) {
-    let left = 1.0 - egui::emath::easing::cubic_out((t / m.time()).clamp(0.0, 1.0));
+    let left = 1.0 - egui::emath::easing::cubic_in_out((t / m.time()).clamp(0.0, 1.0));
     match m {
         Move::Slide(d) => {
             it.x += d.x * left;
             it.y += d.y * left;
+            if level() == Level::Full {
+                it.y -= (d.length() * 0.06).min(22.) * 4. * left * (1. - left);
+            }
         }
-        Move::Turn(from) => it.rotation += normalize_angle(from - it.rotation) * swing(t, TURN, 10.0, 8.0),
+        Move::Turn(from) => it.rotation += normalize_angle(from - it.rotation) * left,
         Move::Flip(h, from) => {
             let k = (egui::emath::easing::cubic_in_out((t / FLIP).clamp(0.0, 1.0)) * std::f32::consts::PI).cos();
             if k > 0.0 {

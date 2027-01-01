@@ -1,20 +1,14 @@
-// The whiteboard: brush, highlighter and eraser. A drawn stroke is a board item with a path,
-// kept as parts of its box, so it moves, turns, copies and saves like the others.
-
 use super::extras::item_rect;
 use super::*;
 use std::borrow::Cow;
 
 pub(super) const LIGHT_INK: &str = "#ECECEF";
 pub(super) const DARK_INK: &str = "#1E1E1E";
-/// The inks the app picks by itself, on a dark board and on a light one.
-// words, quiet words and lines, for each `Tone` of the board
 pub(super) const INKS: [[&str; 4]; 3] = [
     [LIGHT_INK, LIGHT_INK, DARK_INK, DARK_INK],
     ["#A0A0AA", "#D8D8DE", "#44444E", "#5B5B66"],
     ["#5A5A68", "#9292A0", "#70707C", "#858591"],
 ];
-// chosen on purpose, so they never change with the board
 const WHITE: &str = "#FFFFFF";
 const BLACK: &str = "#000000";
 const PENS: [(&str, &str); 3] = [("Red", "#DE3B3B"), ("Green", "#239A52"), ("Blue", "#2B84DE")];
@@ -22,14 +16,12 @@ const MARKERS: [(&str, &str); 4] = [("Yellow", "#FFD400"), ("Green", "#3DDC6B"),
 const BRUSH_SIZES: [f32; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 const MARKER_SIZES: [f32; 6] = [8.0, 12.0, 20.0, 32.0, 48.0, 64.0];
 const MARKER_OPACITY: f32 = 0.4;
-const ERASER: f32 = 8.0;
+const ERASER_SIZES: [f32; 8] = [2.0, 4.0, 8.0, 16.0, 24.0, 40.0, 64.0, 100.0];
 const SIZE_W: f32 = 96.0;
-/// How near to a thin stroke a click still counts, in screen points.
 pub(super) const REACH: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Dab {
-    /// A place in the row of colours. The first one follows the board, so it always shows.
     Set(usize),
     Own(Color32),
 }
@@ -37,7 +29,6 @@ enum Dab {
 #[derive(Clone, Copy)]
 struct Choice {
     color: Dab,
-    /// The colour that X brings back.
     other: Dab,
     size: f32,
 }
@@ -45,7 +36,7 @@ struct Choice {
 pub(super) struct Ink {
     pen: Choice,
     marker: Choice,
-    /// The view whose tools the rail shows, also while it slides away.
+    eraser_size: f32,
     pub rail: Workspace,
     pub switched: f64,
     pub fading: HashMap<String, f32>,
@@ -55,7 +46,15 @@ pub(super) struct Ink {
 impl Default for Ink {
     fn default() -> Self {
         let first = |size| Choice { color: Dab::Set(0), other: Dab::Set(1), size };
-        Self { pen: first(BRUSH_SIZES[2]), marker: first(MARKER_SIZES[2]), rail: Workspace::Moodboard, switched: f64::MIN, fading: HashMap::new(), fresh: None }
+        Self {
+            pen: first(BRUSH_SIZES[2]),
+            marker: first(MARKER_SIZES[2]),
+            eraser_size: ERASER_SIZES[3],
+            rail: Workspace::Moodboard,
+            switched: f64::MIN,
+            fading: HashMap::new(),
+            fresh: None,
+        }
     }
 }
 
@@ -84,7 +83,6 @@ fn thinned(pts: impl IntoIterator<Item = Pos2>, gap: f32) -> Vec<Pos2> {
             out.push(q);
         }
     }
-    // the stroke ends where the hand stopped, without a tiny last piece that would twist a flat end
     if let Some(q) = last.filter(|q| out.last() != Some(q)) {
         if out.len() > 1 && out[out.len() - 1].distance(q) < gap * 0.5 {
             out.pop();
@@ -104,7 +102,6 @@ fn smoothed(mut v: Vec<Pos2>) -> Vec<Pos2> {
     v
 }
 
-// goes through the middles of the pieces and bends towards the points, so it never leaves the path
 fn curve(v: &[Pos2]) -> Vec<Pos2> {
     let n = v.len();
     if n < 3 {
@@ -134,7 +131,6 @@ pub(super) fn paint(p: &Painter, item: &BoardItem, rect: Rect, zoom: f32) {
             p.circle_filled(*dot, width * 0.5, col);
         }
         _ => {
-            // round ends and corners lie over the line, which only an opaque colour hides
             if opacity > 0.999 && width > 2.0 {
                 let sharp = |w: &[Pos2]| (w[1] - w[0]).normalized().dot((w[2] - w[1]).normalized()) < 0.85;
                 for q in v.windows(3).filter(|w| sharp(w)).map(|w| w[1]).chain([v[0], v[v.len() - 1]]) {
@@ -158,23 +154,42 @@ fn off_segment(q: Pos2, a: Pos2, b: Pos2) -> f32 {
     q.distance(a + d * t)
 }
 
-/// True if a world point is on the drawn line, or within `reach` of its middle.
 pub(super) fn touches(item: &BoardItem, at: Pos2, reach: f32) -> bool {
-    let r = item_rect(item);
-    let at = r.center() + world_to_local(r, item.rotation, at);
-    if !r.expand(reach).contains(at) {
-        return false;
-    }
-    let reach = reach.max(width_of(item) * 0.5);
-    let v: Vec<Pos2> = path_in(item, r).collect();
-    match v.as_slice() {
-        [dot] => dot.distance(at) <= reach,
-        _ => v.windows(2).any(|w| off_segment(at, w[0], w[1]) <= reach),
-    }
+    swept_hit(item, at, at, reach.max(width_of(item) * 0.5))
 }
 
-/// The item as it shows on this board: an ink the app picked turns dark on a light board and light on a dark one.
-/// What lies on a picture or another filled item keeps its ink, because the board is not behind it.
+// check the full drag so a fast pass cannot skip a thin stroke
+fn swept_hit(item: &BoardItem, a: Pos2, b: Pos2, reach: f32) -> bool {
+    let r = item_rect(item);
+    let local = |p| r.center() + world_to_local(r, item.rotation, p);
+    let (a, b) = (local(a), local(b));
+    if !r.expand(reach).intersects(Rect::from_two_pos(a, b)) {
+        return false;
+    }
+    let mut path = path_in(item, r);
+    let Some(mut c) = path.next() else { return false };
+    if off_segment(c, a, b) <= reach {
+        return true;
+    }
+    for d in path {
+        if off_segment(a, c, d) <= reach {
+            return true;
+        }
+        if a != b {
+            let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
+            let ab = |q: Pos2| cross(b - a, q - a);
+            let cd = |q: Pos2| cross(d - c, q - c);
+            if (ab(c) * ab(d) < 0.0 && cd(a) * cd(b) < 0.0)
+                || off_segment(b, c, d) <= reach || off_segment(d, a, b) <= reach
+            {
+                return true;
+            }
+        }
+        c = d;
+    }
+    false
+}
+
 pub(super) fn inked<'a>(items: &[BoardItem], item: &'a BoardItem, tone: Tone) -> Cow<'a, BoardItem> {
     let turn = |hex: &Option<String>| -> Option<String> {
         let (ink, rest) = hex.as_deref()?.split_at_checked(7)?;
@@ -209,7 +224,6 @@ pub(super) fn inked<'a>(items: &[BoardItem], item: &'a BoardItem, tone: Tone) ->
     Cow::Owned(out)
 }
 
-/// The picture or note that each stroke lies on, as (stroke, host).
 pub(super) fn riders(items: &[BoardItem]) -> Vec<(&BoardItem, &BoardItem)> {
     let hosts: Vec<&BoardItem> = items.iter().filter(|i| i.r#type == "image" || is_sticky(i)).collect();
     let on = |s: &BoardItem| {
@@ -224,7 +238,6 @@ pub(super) fn riders(items: &[BoardItem]) -> Vec<(&BoardItem, &BoardItem)> {
 }
 
 impl RefboardApp {
-    /// An item of the open board with the inks it shows.
     pub(super) fn shown<'a>(&self, item: &'a BoardItem) -> Cow<'a, BoardItem> {
         let b = self.active_board();
         inked(&b.items, item, Tone::of(&b.background))
@@ -238,7 +251,6 @@ impl RefboardApp {
         matches!(self.tool, Tool::Brush | Tool::Highlighter | Tool::Eraser)
     }
 
-    /// Picks a tool and opens a view that has it.
     pub(super) fn use_tool(&mut self, tool: Tool) {
         self.workspace = match tool {
             Tool::Brush | Tool::Highlighter | Tool::Eraser => Workspace::Whiteboard,
@@ -283,7 +295,6 @@ impl RefboardApp {
         out
     }
 
-    // the first two are the ink that shows on this board and the other one, for photos
     fn colors(&self, tool: Tool) -> Vec<(&'static str, &'static str)> {
         if tool == Tool::Highlighter {
             return MARKERS.to_vec();
@@ -319,10 +330,15 @@ impl RefboardApp {
     }
 
     pub(super) fn step_width(&mut self, by: isize) {
-        let sizes = if self.tool == Tool::Highlighter { MARKER_SIZES } else { BRUSH_SIZES };
-        let c = self.choice(self.tool);
-        let next = if by > 0 { sizes.into_iter().find(|s| *s > c.size) } else { sizes.into_iter().rev().find(|s| *s < c.size) };
-        c.size = next.unwrap_or(c.size);
+        let (size, sizes): (&mut f32, &[f32]) = match self.tool {
+            Tool::Eraser => (&mut self.ink.eraser_size, &ERASER_SIZES),
+            Tool::Highlighter => (&mut self.ink.marker.size, &MARKER_SIZES),
+            _ => (&mut self.ink.pen.size, &BRUSH_SIZES),
+        };
+        let next = if by > 0 { sizes.iter().find(|s| **s > *size) } else { sizes.iter().rev().find(|s| **s < *size) };
+        if let Some(next) = next {
+            *size = *next;
+        }
     }
 
     pub(super) fn swap_ink(&mut self) {
@@ -335,7 +351,6 @@ impl RefboardApp {
         (c.color, c.other) = (Dab::Set(0), Dab::Set(1));
     }
 
-    /// Lines, arrows and shapes on the whiteboard take the colour of the pen.
     pub(super) fn ink_colored(&self, item: &mut BoardItem) {
         if self.workspace != Workspace::Whiteboard {
             return;
@@ -358,7 +373,6 @@ impl RefboardApp {
         if tool == Tool::Highlighter && span < 4.0 {
             return None;
         }
-        // a wide line needs longer pieces, or its flat sides fold over each other
         let gap = if tool == Tool::Highlighter { (width * 0.3).max(3.0 / zoom) } else { 3.0 / zoom };
         let v = if span < 1.5 { vec![first] } else { smoothed(thinned(pts.iter().copied(), gap)) };
         let b = Rect::from_points(&v).expand(width * 0.5);
@@ -382,7 +396,6 @@ impl RefboardApp {
         self.stroke_item(tool, &all)
     }
 
-    // every place the pointer was in this frame while the button was down, not only the last one
     fn pointer_path(&self, ctx: &egui::Context) -> Vec<Pos2> {
         ctx.input(|i| {
             let mut v = Vec::new();
@@ -423,7 +436,9 @@ impl RefboardApp {
                 }
             }
             Interaction::Erase { gone, last } => {
-                self.erase_between(*last, *last, gone);
+                if gone.is_empty() && path.is_empty() {
+                    self.erase_between(*last, *last, gone);
+                }
                 for q in path {
                     self.erase_between(*last, q, gone);
                     *last = q;
@@ -434,13 +449,13 @@ impl RefboardApp {
     }
 
     fn erase_between(&self, a: Pos2, b: Pos2, gone: &mut HashSet<String>) {
-        let reach = ERASER / self.vp.zoom;
+        // the cursor stays the same size on screen as the board zooms
+        let reach = self.ink.eraser_size * 0.5 / self.vp.zoom;
         let items = &self.active_board().items;
         let folded: Vec<Rect> = items.iter().filter(|i| i.r#type == "section" && i.collapsed).map(item_rect).collect();
-        let steps = (a.distance(b) / (reach * 0.5)).ceil().clamp(1.0, 400.0) as usize;
         for i in items.iter().filter(|i| is_stroke(i) && !i.locked) {
             let hidden = || folded.iter().any(|r| r.contains(item_rect(i).center()));
-            let near = || (0..=steps).any(|k| touches(i, a.lerp(b, k as f32 / steps as f32), reach + width_of(i) * 0.5));
+            let near = || swept_hit(i, a, b, reach + width_of(i) * 0.5);
             if !gone.contains(&i.id) && near() && !hidden() {
                 gone.insert(i.id.clone());
             }
@@ -467,7 +482,6 @@ impl RefboardApp {
         self.ctx.request_repaint();
     }
 
-    /// The stroke under the hand, and the cursor of the tool.
     pub(super) fn paint_ink(&mut self, ctx: &egui::Context, p: &Painter, light: bool, in_canvas: bool, space: bool) {
         let mut fading = HashMap::new();
         let straight = ctx.input(|i| i.modifiers.shift);
@@ -490,7 +504,6 @@ impl RefboardApp {
             }
             _ => {}
         }
-        // the board was painted before this stroke joined it
         if let Some(id) = self.ink.fresh.take() {
             if let Some(i) = self.active_board().items.iter().find(|i| i.id == id) {
                 self.paint_item(p, i, light);
@@ -506,8 +519,9 @@ impl RefboardApp {
             p.circle_stroke(q, r, Stroke::new(w, c));
         };
         if self.tool == Tool::Eraser {
-            ring(ERASER + 1.0, 1.0, Color32::BLACK);
-            ring(ERASER - 0.25, 1.5, Color32::WHITE);
+            let radius = self.ink.eraser_size * 0.5;
+            ring(radius + 1.0, 1.0, Color32::BLACK);
+            ring(radius - 0.25, 1.5, Color32::WHITE);
             return;
         }
         let (hex, width, opacity) = self.style(self.tool);
@@ -517,10 +531,10 @@ impl RefboardApp {
         ring(r + 1.5, 1.0, Color32::BLACK);
     }
 
-    /// Colours and size of the tool, where a selection has its own bar.
     pub(super) fn draw_ink_bar(&mut self, ctx: &egui::Context, top_pad: f32) -> Option<LayerId> {
         let widths = matches!(self.tool, Tool::Brush | Tool::Highlighter);
-        let fits = widths || matches!(self.tool, Tool::Shape | Tool::Ellipse | Tool::Separator | Tool::Arrow);
+        let erasing = self.tool == Tool::Eraser;
+        let fits = erasing || widths || matches!(self.tool, Tool::Shape | Tool::Ellipse | Tool::Separator | Tool::Arrow);
         let free = self.modal.is_none() && self.lightbox.is_none() && self.click_through.is_none() && !self.tool_mode_active() && !self.panels_hidden;
         let show = fits && free && self.workspace == Workspace::Whiteboard && self.selected.is_empty();
         let alpha = ease(ctx, Id::new("ink_bar_anim"), show, T_STATE);
@@ -528,9 +542,11 @@ impl RefboardApp {
             return None;
         }
         let tool = self.tool;
-        let colors = self.colors(tool);
+        let colors = if erasing { Vec::new() } else { self.colors(tool) };
         let area = self.open_canvas();
-        let want = (colors.len() + 1) as f32 * 24.0 + if widths { 9.0 + SIZE_W } else { 0.0 } + 12.0;
+        let want = if erasing { SIZE_W } else {
+            (colors.len() + 1) as f32 * 24.0 + if widths { 9.0 + SIZE_W } else { 0.0 }
+        } + 12.0;
         let x = (self.canvas_rect.center().x - want * 0.5).min(area.right() - want - 6.0).max(area.left() + 6.0);
         let at = pos2(x, self.canvas_rect.top() + 10.0 + top_pad - (1.0 - alpha) * 6.0);
         let room = (area.right() - x - 18.0).max(100.0);
@@ -539,6 +555,10 @@ impl RefboardApp {
                     ui.set_max_width(room);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        if erasing {
+                            inspector::num_box(ui, "Size", &mut self.ink.eraser_size, 2.0..=100.0, " px", SIZE_W);
+                            return;
+                        }
                         let now = *self.choice(tool);
                         for (n, (name, hex)) in colors.iter().enumerate() {
                             let back = if now.other == Dab::Set(n) { ". Press X to switch" } else { "" };
@@ -714,6 +734,65 @@ mod tests {
         assert!(strokes(&r).len() == 1 && r.app.tool == Tool::Brush);
         r.key(Key::Escape, Modifiers::NONE);
         assert!(r.app.tool == Tool::Select && r.app.workspace == Workspace::Whiteboard);
+    }
+
+    #[test]
+    fn eraser_size_changes_hits_without_changing_the_pen() {
+        let mut r = rig();
+        let pen = r.app.ink.pen.size;
+        r.drag(pos2(300., 300.), pos2(500., 300.));
+        r.key(Key::E, Modifiers::NONE);
+        r.settle();
+        assert!(r.app.context_bar_rect.width() >= SIZE_W);
+        r.drag(pos2(340., 312.), pos2(410., 312.));
+        assert_eq!(strokes(&r).len(), 1);
+        r.key(Key::CloseBracket, Modifiers::NONE);
+        assert_eq!(r.app.ink.eraser_size, 24.);
+        r.drag(pos2(340., 312.), pos2(410., 312.));
+        assert!(strokes(&r).is_empty());
+        r.app.undo();
+        assert_eq!(strokes(&r).len(), 1);
+        r.key(Key::OpenBracket, Modifiers::NONE);
+        assert_eq!(r.app.ink.eraser_size, 16.);
+        assert_eq!(r.app.ink.pen.size, pen);
+        let bar = r.app.context_bar_rect.center();
+        r.drag(bar, bar + vec2(22., 0.));
+        assert!(r.app.ink.eraser_size > 16.);
+    }
+
+    #[test]
+    fn eraser_reach_tracks_the_cursor_at_each_zoom() {
+        let mut r = rig();
+        r.drag(pos2(300., 300.), pos2(500., 300.));
+        r.key(Key::E, Modifiers::NONE);
+        let line = strokes(&r).remove(0);
+        let (start, end) = ends(&line);
+        let middle = start.lerp(end, 0.5);
+        for zoom in [0.1, 1., 8.] {
+            r.app.vp.zoom = zoom;
+            for size in [2., 16., 100.] {
+                r.app.ink.eraser_size = size;
+                let radius = size * 0.5 / zoom + width_of(&line) * 0.5;
+                for offset in [-0.05, 0.05] {
+                    let p = middle + vec2(0., radius + offset);
+                    let mut hits = HashSet::new();
+                    r.app.erase_between(p, p, &mut hits);
+                    assert_eq!(hits.contains(&line.id), offset < 0., "{size} at {zoom}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_eraser_checks_the_complete_path() {
+        let mut i = BoardItem::new("stroke", 0., 0., 100., 100.);
+        i.points = vec![[0.5, 0.], [0.5, 1.]];
+        let hit = |item: &BoardItem, y| swept_hit(item, pos2(-10000., y), pos2(10000., y), 1.);
+        assert!(hit(&i, 50.) && hit(&i, 101.) && !hit(&i, 102.));
+        i.points.truncate(1);
+        assert!(hit(&i, 0.) && !hit(&i, 50.));
+        i.points.clear();
+        assert!(!hit(&i, 0.));
     }
 
     #[test]

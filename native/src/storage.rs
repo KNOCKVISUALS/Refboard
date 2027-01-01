@@ -107,7 +107,6 @@ fn load_state_from(base: &Path) -> (AppState, Loaded) {
         }
         damaged = true;
         let kept = base.join(format!("{}.damaged-{}.json", name.trim_end_matches(".json"), crate::model::now_ms()));
-        // keep the broken file, maybe someone can rescue it
         let _ = fs::rename(&p, kept);
     }
     (crate::model::default_state(), if damaged { Loaded::Damaged } else { Loaded::Fine })
@@ -123,7 +122,6 @@ pub fn save_ticket() -> u64 {
 
 pub fn save_state(state: &AppState, ticket: u64) -> Result<(), String> {
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    // an older save can show up late, ignore it
     if ticket > *written {
         write_state(state)?;
         *written = ticket;
@@ -160,9 +158,8 @@ fn write_state(state: &AppState) -> Result<(), String> {
     if main.exists() {
         let _ = fs::copy(&main, &bak);
     }
-    fs::rename(&tmp, &main).or_else(|_| {
-        fs::write(&main, &json).map_err(|e| format!("The boards could not be written ({e})"))
-    })?;
+    // never truncate the last good copy if replacement fails
+    fs::rename(&tmp, &main).map_err(|e| format!("The boards could not be written ({e})"))?;
     Ok(())
 }
 
@@ -179,7 +176,6 @@ pub fn clear_thumb_cache() -> usize {
     count
 }
 
-// takes the first address that gives a picture. The spare picture is a copy of the last address
 fn import_first<T>(
     mut urls: Vec<String>,
     spare: Option<Vec<u8>>,
@@ -246,14 +242,31 @@ fn fetch_image(url: &str, cancel: &AtomicBool) -> Result<(String, String, Vec<u8
     Ok((name, ext, bytes))
 }
 
+// only remove files created for a result the board never accepted
+pub fn discard_uncommitted(asset: &Asset) {
+    if !asset.id.starts_with("ast_") {
+        return;
+    }
+    let (_, originals, thumbs) = ensure_dirs();
+    for (base, name) in [(originals, &asset.file_name), (thumbs, &asset.thumb_name)] {
+        let Some(file) = name.as_deref().map(Path::new) else { continue };
+        if file.file_name() == Some(file.as_os_str()) && file.file_stem() == Some(asset.id.as_ref()) {
+            let _ = fs::remove_file(base.join(file));
+        }
+    }
+}
+
 fn finish_single(tx: &Sender<WorkerMsg>, res: Result<(Asset, ColorImage), String>, anchor: (f32, f32), batch_id: u64, cancel: &AtomicBool) {
     let cancelled = cancel.load(Ordering::Relaxed);
     let (added, last_err) = match res {
         Ok((asset, image)) if !cancelled => {
-            let _ = tx.send(WorkerMsg::ImportedAsset { asset, image, anchor, index: 0, total: 1, batch_id });
+            let _ = tx.send(WorkerMsg::ImportedAsset { asset: Box::new(asset), image, anchor, index: 0, total: 1, batch_id });
             (1, String::new())
         }
-        Ok(_) => (0, String::new()),
+        Ok((asset, _)) => {
+            discard_uncommitted(&asset);
+            (0, String::new())
+        }
         Err(e) => (0, e),
     };
     let _ = tx.send(WorkerMsg::ImportFinished { batch_id, added, skipped: 1 - added, cancelled, last_err });
@@ -312,20 +325,13 @@ fn make_thumbnail_from_image(
 
 #[derive(Debug)]
 pub enum WorkerMsg {
-    TextureLoaded {
-        asset_id: String,
-        tier: u32,
-        image: ColorImage,
-        thumb_name: Option<String>,
-    },
-    TextureFailed {
-        asset_id: String,
-        tier: u32,
-    },
-    PixelsLoaded {
-        asset_id: String,
-        image: Option<image::RgbImage>,
-    },
+    StateSaved(u64, Result<(), String>),
+    Tagged(String, String),
+    Indexed(bool),
+    Cut(String, String, String, Result<Box<Asset>, String>),
+    TextureLoaded { asset_id: String, tier: u32, image: ColorImage, thumb_name: Option<String> },
+    TextureFailed { asset_id: String, tier: u32 },
+    PixelsLoaded { asset_id: String, image: Option<image::RgbImage> },
     BoardOpened(Box<refb::Opened>),
     ClipboardSet {
         seq: u32,
@@ -347,7 +353,7 @@ pub enum WorkerMsg {
         done: usize,
     },
     ImportedAsset {
-        asset: Asset,
+        asset: Box<Asset>,
         image: ColorImage,
         anchor: (f32, f32),
         index: usize,
@@ -383,6 +389,8 @@ pub enum TexJob {
 const TEX_THREADS: usize = 2;
 
 pub enum WorkerCmd {
+    Index(Vec<Asset>),
+    Cut(String, String, Box<Asset>),
     ExportBoard {
         board: Box<Board>,
         assets: Vec<Asset>,
@@ -491,14 +499,54 @@ impl BgWorker {
             let (_, assets_dir, thumbs_dir) = ensure_dirs();
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
-                    WorkerCmd::SaveState(st, ticket) => {
-                        if let Err(e) = save_state(&st, ticket) {
-                            let _ = msg_tx.send(WorkerMsg::Toast {
-                                msg: format!("Save failed: {e}"),
-                                is_error: true,
-                            });
+                    WorkerCmd::Index(batch) => {
+                        let fallback = ctx.clone();
+                        let (tx, ctx, dir, thumbs) = (msg_tx.clone(), ctx.clone(), assets_dir.clone(), thumbs_dir.clone());
+                        if std::thread::Builder::new()
+                            .stack_size(8 << 20)
+                            .spawn(move || {
+                                let net = crate::vision::model(false);
+                                let mut ok = net.is_ok();
+                                if let Ok(net) = net {
+                                    for a in batch {
+                                        let img = {
+                                            let _lock = decode_turn();
+                                            load_asset(&thumbs, a.thumb_name.as_deref())
+                                                .or_else(|| load_asset(&dir, a.file_name.as_deref()))
+                                        };
+                                        let tags = img.and_then(|im| crate::vision::labels(&net, &im).ok());
+                                        ok &= tags.is_some();
+                                        if tx.send(WorkerMsg::Tagged(a.id, tags.unwrap_or_default())).is_err() {
+                                            return;
+                                        }
+                                        ctx.request_repaint();
+                                    }
+                                }
+                                let _ = tx.send(WorkerMsg::Indexed(ok));
+                                ctx.request_repaint();
+                            })
+                            .is_err()
+                        {
+                            let _ = msg_tx.send(WorkerMsg::Indexed(false));
+                            fallback.request_repaint();
+                        }
+                    }
+                    WorkerCmd::Cut(board, item, asset) => {
+                        let fallback=(board.clone(),item.clone(),asset.id.clone());
+                        let (tx, repaint, dir) = (msg_tx.clone(),ctx.clone(),assets_dir.clone());
+                        if thread::Builder::new().name("cutout".into()).spawn(move || {
+                            let old=asset.id.clone();
+                            let result=make_cutout(&dir,*asset).map(Box::new);
+                            let _=tx.send(WorkerMsg::Cut(board,item,old,result));
+                            repaint.request_repaint();
+                        }).is_err() {
+                            let _=msg_tx.send(WorkerMsg::Cut(fallback.0,fallback.1,fallback.2,Err("Cannot start the image worker. Try again.".into())));
                             ctx.request_repaint();
                         }
+                    }
+                    WorkerCmd::SaveState(st, ticket) => {
+                        let _ = msg_tx.send(WorkerMsg::StateSaved(ticket, save_state(&st, ticket)));
+                        ctx.request_repaint();
                     }
                     WorkerCmd::ExportBoard { board, assets, path } => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board").to_string();
@@ -595,7 +643,7 @@ impl BgWorker {
                                         Ok((asset, image)) => {
                                             added += 1;
                                             let _ = msg_tx.send(WorkerMsg::ImportedAsset {
-                                                asset,
+                                                asset: Box::new(asset),
                                                 image,
                                                 anchor,
                                                 index: added - 1,
@@ -661,7 +709,10 @@ impl BgWorker {
 
 fn save_picture(job: &picture::Job, assets_dir: &Path, path: &Path) -> WorkerMsg {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("picture");
-    let done = picture::render(job, assets_dir).and_then(|(img, missing)| picture::save(&img, path).map(|_| missing));
+    let done = match job {
+        picture::Job::Pages(pages) => picture::save_pages(pages, assets_dir, path),
+        _ => picture::render(job, assets_dir).and_then(|(img, missing)| picture::save(&img, path).map(|_| missing)),
+    };
     let (msg, is_error) = match done {
         Ok(0) => (format!("Saved {name}"), false),
         Ok(n) => (format!("Saved {name}, but {n} image file(s) were missing or unreadable"), true),
@@ -693,6 +744,33 @@ fn copy_picture(job: &picture::Job, assets_dir: &Path, was: u32, own: &mut Optio
         }
         Err(e) => failed(e.to_string()),
     }
+}
+
+fn make_cutout(dir:&Path, mut asset:Asset)->Result<Asset,String>{
+    use std::process::{Command, Stdio};
+    let source=asset.file_name.as_deref().and_then(|f|Path::new(f).file_name()).ok_or("The original file is missing.")?;
+    let file=fs::File::open(dir.join(source)).map_err(|_|"Cannot open the original image.")?;
+    let mut command=Command::new(std::env::current_exe().map_err(|e|e.to_string())?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let child=command.arg("--refboard-matte").stdin(Stdio::from(file)).output().map_err(|e|e.to_string())?;
+    if !child.status.success() || !child.stdout.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let reason=String::from_utf8_lossy(&child.stderr);
+        return Err(if reason.starts_with("No clear subject") {reason.trim().to_owned()} else {"Image processing failed. Try a smaller image.".into()});
+    }
+    asset.id=uid("ast");
+    asset.name.push_str(" cutout");
+    let name=format!("{}.png",asset.id);
+    fs::write(dir.join(&name),&child.stdout).map_err(|e|format!("Cannot save the cutout. {e}"))?;
+    asset.file_name=Some(name);
+    asset.size=child.stdout.len() as u64;
+    asset.created_at=crate::model::now_ms();
+    asset.thumb_name=None;
+    asset.palette.clear();
+    Ok(asset)
 }
 
 fn load_asset(assets_dir: &Path, file_name: Option<&str>) -> Option<DynamicImage> {

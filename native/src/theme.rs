@@ -1,14 +1,12 @@
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use std::cell::Cell;
 
-// every line and quiet fill has one of these strengths
 pub const HOVER: u8 = 20;
 pub const LINE: u8 = 24;
 pub const SELECT: u8 = 32;
 pub const EDGE: u8 = 36;
 pub const STRONG: u8 = 72;
 
-/// See-through grey exactly as strong as `alpha` says. egui's own mix in linear light and come out about four times brighter.
 pub fn veil(level: u8, alpha: u8) -> Color32 {
     let v = (level as u32 * alpha as u32 / 255) as u8;
     Color32::from_rgba_premultiplied(v, v, v, alpha)
@@ -25,7 +23,6 @@ pub struct Theme {
     pub chrome: Color32,
     pub elevated: Color32,
     pub well: Color32,
-    /// Behind the images, on every board that follows the theme.
     pub board: Color32,
     pub button: Color32,
     pub button_hover: Color32,
@@ -43,23 +40,19 @@ impl Theme {
         veil(self.ink_level, alpha)
     }
 
-    /// 0 on a dark theme and 1 on a light one, in between while one fades into the other.
     pub fn lightness(&self) -> f32 {
         1.0 - self.ink_level as f32 / 255.0
     }
 
-    /// What shadows are made of: the darkest tone this theme has.
     pub fn shade(&self) -> Color32 {
         let c = if self.light { self.text } else { self.well };
         if self.light { c } else { Color32::from_rgb(c.r() / 2, c.g() / 2, c.b() / 2) }
     }
 
-    /// A part of a switch that is not chosen: the text sunk into the well, less deep under the pointer.
     pub fn dim(&self, hover: f32) -> Color32 {
         self.sunk(if self.light { 0.68 } else { 0.54 }, hover)
     }
 
-    /// The same for the views in the top bar, which stay faint until the pointer comes.
     pub fn faint(&self, hover: f32) -> Color32 {
         self.sunk(0.25, hover)
     }
@@ -208,7 +201,6 @@ const BRAND: Theme = Theme {
     ..DARK
 };
 
-/// In the order of the picker: the first row is quiet, the second is colour.
 pub const THEMES: &[Theme] = &[
     BRAND,
     DARK,
@@ -356,7 +348,6 @@ pub const THEMES: &[Theme] = &[
 ];
 
 pub fn by_id(id: &str) -> &'static Theme {
-    // Fjord became part of Midnight, so nobody who chose it lands on the default
     let id = if id == "fjord" { "midnight" } else { id };
     THEMES.iter().find(|t| t.id == id).unwrap_or(&THEMES[0])
 }
@@ -374,7 +365,6 @@ pub fn set(theme: Theme) {
     CURRENT.set(theme);
 }
 
-/// Shadows are softer over a light board, whatever the theme is.
 pub fn over_light_board() -> bool {
     ON_LIGHT.get()
 }

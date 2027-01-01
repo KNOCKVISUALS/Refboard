@@ -1,4 +1,4 @@
-# MAP
+# Refboard 3.9.0 source map
 
 Refboard: a reference and moodboard canvas for Windows and Mac, in Rust (egui + OpenGL).
 All code is one crate in `native/`.
@@ -38,7 +38,9 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 | `macos/bundle.sh`, `macos/Info.plist` | Mac `.app`, `.pkg`, `.dmg` and `.zip` |
 | `macos/install.sh` | One-line Mac install without the Gatekeeper block (attached to releases as `install-mac.sh`) |
 | `macos/check.swift` | Uses the finished Mac app and takes screenshots |
-| `assets/` | App icons, installer art, `icons.txt` (icon paths) |
+| `assets/` | Icons, installer artwork, the two ONNX models and class names |
+| `tools/build-windows.ps1` | Windows release build with local source paths removed |
+| `tools/prepare_isnet.py` | Prepares the background removal model |
 | `THIRD-PARTY-NOTICES.txt` | Licences |
 
 ## `native/src/`
@@ -64,6 +66,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `pins.rs` | Pinterest: larger sizes of a picture, the picture of a pin |
 | `palette.rs` | Palette extraction from images |
 | `tiers.rs` | Which texture resolution to use |
+| `vision.rs` | Local classification, subject masks, fine edge refinement and the background removal helper |
 | `vector.rs` | Icon path data to polylines |
 
 ### Look and platform
@@ -99,7 +102,7 @@ Entry: `main.rs` starts the window; `app.rs` holds the app, its frame loop and t
 | `boards.rs` | Board overview; create, copy, delete |
 | `arranging.rs` | Auto-arrange and its buttons |
 | `global_keys.rs` | Shortcuts that work in any program and their Settings section |
-| `ink.rs` | Whiteboard: brush, highlighter, eraser, their options bar; how strokes are kept, painted and hit |
+| `ink.rs` | Whiteboard tools, size controls, stroke rendering and eraser hit detection |
 | `groups.rs` | Groups and arrow-key nudge |
 | `clip.rs` | Copy, cut, paste, duplicate |
 | `../screen_pick.rs` | Desktop eyedropper: frozen screen, loupe, click (Windows) |

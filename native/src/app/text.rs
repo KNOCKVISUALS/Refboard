@@ -9,7 +9,6 @@ const STICKY_SIDE: f32 = 200.0;
 const STICKY_PAD: f32 = 16.0;
 const STICKY_FONT: f32 = 20.0;
 const STICKY_MIN_FONT: f32 = 10.0;
-// old notes used this size, dont touch
 const OLD_STICKY_FONT: f32 = 12.5;
 const NOTE_GAP: f32 = 24.0;
 const MAX_FONT_PX: f32 = 400.0;

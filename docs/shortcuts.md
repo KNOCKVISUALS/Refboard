@@ -1,4 +1,4 @@
-# Shortcuts
+# Refboard 3.9.0 shortcuts
 
 The keys and the tool names follow Photoshop and Illustrator.
 
@@ -8,6 +8,8 @@ On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>
 
 ## Tools
 
+The eraser removes complete strokes. Drag the Size field or type a value from 2 to 100 px. The brush, highlighter, and eraser each keep their own size while the app is open.
+
 | Action | Keys |
 | --- | --- |
 | Selection tool | <kbd>V</kbd> |
@@ -15,15 +17,15 @@ On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>
 | Brush tool | <kbd>B</kbd> |
 | Highlighter tool | <kbd>Shift</kbd>+<kbd>B</kbd> |
 | Eraser tool | <kbd>E</kbd> |
-| Decrease brush size | <kbd>[</kbd> (Whiteboard view) |
-| Increase brush size | <kbd>]</kbd> (Whiteboard view) |
+| Decrease tool size | <kbd>[</kbd> (Whiteboard view) |
+| Increase tool size | <kbd>]</kbd> (Whiteboard view) |
 | Switch brush colors | <kbd>X</kbd> (Whiteboard view) |
 | Default brush colors | <kbd>D</kbd> (Whiteboard view) |
 | Type tool | <kbd>T</kbd> |
 | Note tool | <kbd>N</kbd> |
 | Swatch tool | <kbd>S</kbd> |
 | Frame tool | <kbd>K</kbd> or <kbd>Shift</kbd>+<kbd>O</kbd> |
-| Shape tools | <kbd>U</kbd> |
+| Shape tool | <kbd>U</kbd> |
 | Next shape tool | <kbd>Shift</kbd>+<kbd>U</kbd> |
 | Rectangle tool | <kbd>M</kbd> |
 | Ellipse tool | <kbd>L</kbd> |
@@ -69,7 +71,7 @@ On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>
 | Moodboard view | <kbd>2</kbd> |
 | Whiteboard view | <kbd>3</kbd> |
 | Properties panel | <kbd>F7</kbd> |
-| Show or hide panels | <kbd>Tab</kbd> |
+| Show or hide the top bar, left toolbar and open panels | <kbd>Tab</kbd> |
 | Full screen mode | <kbd>F</kbd> |
 | Value check | <kbd>Shift</kbd>+<kbd>G</kbd> |
 | Show or hide frame rate | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> |
@@ -109,7 +111,8 @@ On a Mac, use <kbd>Cmd</kbd> for <kbd>Ctrl</kbd> and <kbd>Option</kbd> for <kbd>
 | Open board file | <kbd>Ctrl</kbd>+<kbd>O</kbd> |
 | Save a copy | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> |
 | Save | <kbd>Ctrl</kbd>+<kbd>S</kbd> |
-| Export as | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> |
+| Export A4 pages | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> |
+| Export image | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> |
 
 ## Window
 

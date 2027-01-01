@@ -3,7 +3,6 @@ use super::*;
 use crate::picture::{self, Shot};
 
 const PX_PER_UNIT: f32 = 2.0;
-// bigger than this and some apps wont open it anymore
 const MAX_SIDE: u32 = 8192;
 const MAX_AREA: u64 = 40_000_000;
 const MARGIN: f32 = 24.0;
@@ -60,7 +59,68 @@ fn frame(shown: &[BoardItem], all: &[BoardItem], ppp: f32, max_side: u32, max_ar
     None
 }
 
+fn sheets(items: &[BoardItem]) -> Vec<Vec<String>> {
+    let mut blocks: Vec<(Rect, Vec<String>)> = Vec::new();
+    for item in items {
+        let mut r = covered(std::slice::from_ref(item), items, 1.);
+        let mut ids = vec![item.id.clone()];
+        while let Some(j) = blocks.iter().position(|(b, _)| b.intersects(r) && b.intersect(r).area() > 0.) {
+            let (b, more) = blocks.swap_remove(j);
+            r = r.union(b);
+            ids.extend(more);
+        }
+        blocks.push((r, ids));
+    }
+    blocks.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()).then(a.0.left().total_cmp(&b.0.left())));
+    let mut pages: Vec<(Rect, Vec<String>)> = vec![];
+    for (r, ids) in blocks {
+        if let Some((b, list)) = pages.iter_mut().find(|(b, _)| {
+            let u = b.union(r);
+            u.width() <= 1120. && u.height() <= 740.
+        }) {
+            *b = b.union(r);
+            list.extend(ids);
+        } else {
+            pages.push((r, ids))
+        }
+    }
+    pages.into_iter().map(|(_, ids)| ids).collect()
+}
+
 impl RefboardApp {
+    fn print_items(&self, only: Option<&[String]>) -> Vec<BoardItem> {
+        self.paint_order()
+            .into_iter()
+            .map(|n| &self.active_board().items[n])
+            .filter(|i| only.is_none_or(|ids| ids.contains(&i.id)))
+            .map(|i| {
+                let mut item = i.clone();
+                item.collapsed = false;
+                item
+            })
+            .collect()
+    }
+
+    pub(super) fn pages_dialog(&mut self) {
+        if let Some(mut path) = rfd::FileDialog::new()
+            .add_filter("Landscape A4 PDF", &["pdf"])
+            .add_filter("Landscape A4 PNG", &["png"])
+            .add_filter("Landscape A4 JPG", &["jpg", "jpeg"])
+            .set_file_name(self.board_file_name())
+            .save_file()
+        {
+            if !path.extension().is_some_and(|e| ["pdf", "jpg", "jpeg", "png"].iter().any(|s| e.eq_ignore_ascii_case(s))) {
+                path.as_mut_os_string().push(".pdf");
+            }
+            self.commit_crop();
+            self.finish_edit();
+            self.pages = true;
+            self.picture_to = Some((path, 1));
+            self.show_toast("Preparing A4 pages…", false);
+            self.ctx.request_repaint();
+        }
+    }
+
     pub(super) fn save_picture_dialog(&mut self) {
         let name = self.board_file_name();
         let picked = rfd::FileDialog::new()
@@ -84,7 +144,8 @@ impl RefboardApp {
             s.push(".png");
             s.into()
         };
-        self.show_toast("Exporting…", false);
+        self.show_toast("Saving picture…", false);
+        self.pages = false;
         self.picture_to = Some((path, 1));
         self.ctx.request_repaint();
     }
@@ -99,6 +160,30 @@ impl RefboardApp {
             ctx.request_repaint();
             return;
         }
+        if self.pages {
+            let shown = self.print_items(None);
+            let mut atlas = None;
+            let pages = sheets(&shown)
+                .iter()
+                .map(|ids| {
+                    let mut page = self.shoot(ctx, Some(ids), MAX_SIDE, MAX_AREA)?;
+                    if let Some(previous) = &atlas {
+                        if page.font.as_ref() == std::sync::Arc::as_ref(previous) {
+                            page.font = previous.clone();
+                        }
+                    }
+                    atlas = Some(page.font.clone());
+                    Some(page)
+                })
+                .collect::<Option<Vec<_>>>();
+            self.pages = false;
+            if let Some(pages) = pages.filter(|p| !p.is_empty()) {
+                self.worker.picture(picture::Job::Pages(pages), picture::To::File(path));
+            } else {
+                self.show_toast("No printable items. Check the board.", true)
+            }
+            return;
+        }
         match self.shoot(ctx, None, MAX_SIDE, MAX_AREA) {
             Some(shot) => {
                 self.worker.picture(picture::Job::Board(Box::new(shot)), picture::To::File(path));
@@ -109,8 +194,25 @@ impl RefboardApp {
 
     pub(super) fn shoot(&mut self, ctx: &egui::Context, only: Option<&[String]>, max_side: u32, max_area: u64) -> Option<Shot> {
         let ppp = ctx.pixels_per_point();
-        let mut shown = visible(&self.active_board().items, self.paint_order(), only);
-        let (zoom, area, size) = frame(&shown, &self.active_board().items, ppp, max_side, max_area)?;
+        let mut shown = if self.pages && only.is_some() {
+            self.print_items(only)
+        } else {
+            visible(&self.active_board().items, self.paint_order(), only)
+        };
+        let (zoom, area, size) = if self.pages && only.is_some() {
+            let mut z = 2. / ppp;
+            for _ in 0..8 {
+                let b = covered(&shown, &self.active_board().items, z);
+                if !b.is_finite() {
+                    return None;
+                }
+                z = z.min(2300. / (b.width().max(1.) * ppp)).min(1520. / (b.height().max(1.) * ppp));
+            }
+            let center = covered(&shown, &self.active_board().items, z).center();
+            (z, Rect::from_min_size(center - vec2(1240., 825.) / (ppp * z), Vec2::ZERO), [2480, 1754])
+        } else {
+            frame(&shown, &self.active_board().items, ppp, max_side, max_area)?
+        };
 
         let mut files = Vec::new();
         let mut ids = HashMap::new();
@@ -141,6 +243,13 @@ impl RefboardApp {
         for i in &shown {
             self.paint_item(&p, i, light);
         }
+        if self.pages && only.is_some() {
+            let right = pos2(2410. / ppp, 1685. / ppp);
+            if light {
+                p.rect_filled(Rect::from_min_max(right - vec2(280., 42.) / ppp, right + vec2(26., 42.) / ppp), 12., Color32::from_gray(56));
+            }
+            crate::brand::watermark(&p, right, 36. / ppp);
+        }
         (self.vp, self.canvas_rect, self.hovered_id, self.peels, self.gray, self.interaction, self.picture_ids) = was;
 
         let shapes = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
@@ -154,7 +263,7 @@ impl RefboardApp {
             .collect();
         let glyphs = ctx.fonts(|f| f.image());
         let font = egui::ColorImage { size: glyphs.size, pixels: glyphs.srgba_pixels(None).collect() };
-        Some(Shot { size, ppp, bg: bg_color(&bg_id), gray: self.active_board().grayscale, parts, font, files })
+        Some(Shot { size, ppp, bg: bg_color(&bg_id), gray: self.active_board().grayscale, parts, font: font.into(), files })
     }
 }
 
@@ -299,7 +408,7 @@ mod tests {
         r.app.active_board_mut().items[n].collapsed = true;
         let inside = r.app.active_board().items[inside].id.clone();
         assert_eq!(whole(&mut r).size, size(400.0, FOLDED / 2.0));
-        assert!(shoot(&mut r, Some(&[inside.clone()]), MAX_SIDE, MAX_AREA).is_none());
+        assert!(shoot(&mut r, Some(std::slice::from_ref(&inside)), MAX_SIDE, MAX_AREA).is_none());
         r.app.active_board_mut().items[n].collapsed = false;
         assert_eq!(shoot(&mut r, Some(&[inside]), MAX_SIDE, MAX_AREA).unwrap().size, size(100.0, 100.0));
         assert!(shoot(&mut empty(), None, MAX_SIDE, MAX_AREA).is_none());
@@ -318,6 +427,31 @@ mod tests {
                 assert!(x as f32 > PAD && y as f32 >= PAD);
             }
         }
+    }
+
+    #[test]
+    fn landscape_pages_keep_overlaps_and_watermark() {
+        let mut r = empty();
+        put(&mut r, "sticky", 0., 0., 300., 240.);
+        put(&mut r, "shape", 250., 100., 240., 240.);
+        put(&mut r, "shape", 3000., 100., 2000., 3000.);
+        let ids = sheets(&r.app.active_board().items);
+        assert_eq!(ids.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+        r.app.pages = true;
+        let shots = ids.iter().map(|page| shoot(&mut r, Some(page), MAX_SIDE, MAX_AREA).unwrap()).collect::<Vec<_>>();
+        let dir = std::env::temp_dir().join(uid("landscape"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for ext in ["pdf", "jpg", "png"] {
+            picture::save_pages(&shots, &dir, &dir.join(format!("print.{ext}"))).unwrap();
+        }
+        let bytes = std::fs::read(dir.join("print.pdf")).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("/Count 2"));
+        for name in ["print.png", "print-002.png", "print.jpg", "print-002.jpg"] {
+            let page = image::open(dir.join(name)).unwrap().into_rgb8();
+            assert_eq!(page.dimensions(), (2480, 1754));
+            assert!(page.rows().skip(1640).flat_map(|row| row.skip(2100)).filter(|p| p[0] > 235 && p[1] > 235 && p[2] > 235).count() > 500);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

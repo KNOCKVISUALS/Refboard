@@ -10,10 +10,8 @@ pub(super) const R_SM: f32 = 6.0;
 pub(super) const R_MD: f32 = 10.0;
 pub(super) const R_LG: f32 = 14.0;
 
-/// Height of a button, a field, a row and a tab.
 pub(super) const ROW: f32 = 28.0;
 
-/// The type sizes of the interface. Board text has its own.
 pub(super) mod ty {
     use super::FontId;
     use crate::fonts::strong;
@@ -36,7 +34,6 @@ pub(super) mod ty {
     pub fn title() -> FontId {
         strong(20.0)
     }
-    /// For values that change: every digit is as wide as the next.
     pub fn value() -> FontId {
         FontId::monospace(12.0)
     }
@@ -53,14 +50,13 @@ pub(super) enum Lift {
     Dialog,
 }
 
-/// A close dark edge, a middle and a wide soft one. One blur alone ends in a visible line.
 pub(super) fn lift(r: Rect, radius: f32, kind: Lift) -> egui::Shape {
     let layers: &[(i8, u8, u8, u8)] = match kind {
         Lift::Small => &[(1, 3, 72, 31)],
         Lift::Float => &[(10, 32, 51, 18), (4, 12, 56, 20), (1, 2, 77, 26)],
         Lift::Dialog => &[(20, 56, 66, 66), (8, 24, 61, 61), (1, 2, 77, 77)],
     };
-    let (soft, shade) = (theme::over_light_board(), th().shade());
+    let (soft, shade) = (theme::over_light_board(), lerp_color(th().shade(), th().accent, 0.075));
     let layer = |&(y, blur, strong, light): &(i8, u8, u8, u8)| {
         let color = shade.gamma_multiply_u8(if soft { light } else { strong });
         Shadow { offset: [0, y], blur, spread: 0, color }.as_shape(r, radius).into()
@@ -68,7 +64,6 @@ pub(super) fn lift(r: Rect, radius: f32, kind: Lift) -> egui::Shape {
     egui::Shape::Vec(layers.iter().map(layer).collect())
 }
 
-/// How far a panel and its contents have faded in. The panel is solid before the contents show, so nothing shines through.
 pub(super) fn stages(t: f32) -> (f32, f32) {
     let s = |x: f32| {
         let x = x.clamp(0.0, 1.0);
@@ -77,7 +72,6 @@ pub(super) fn stages(t: f32) -> (f32, f32) {
     (s(t / 0.4), s((t - 0.25) / 0.75))
 }
 
-/// The edge of a floating panel. A see-through one lets a white board shine through as a ring.
 pub(super) fn rim(fill: Color32) -> Stroke {
     Stroke::new(1.0_f32, fill.blend(th().ink(EDGE)))
 }
@@ -87,7 +81,6 @@ pub(super) fn panel(r: Rect, radius: f32, fill: Color32, kind: Lift) -> egui::Sh
     egui::Shape::Vec(vec![lift(r, radius, kind), face.into()])
 }
 
-/// A floating panel around `body`, `t` of the way in.
 pub(super) fn float<R>(ui: &mut egui::Ui, pad: egui::Margin, t: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let (solid, inside) = stages(t);
     let mut p = ui.painter().clone();
@@ -111,7 +104,7 @@ pub(super) fn spring(ctx: &egui::Context, id: Id, target: f32) -> f32 {
 
 fn spring_with(ctx: &egui::Context, id: Id, target: f32, stiffness: f32, damping: f32) -> f32 {
     const REST: f32 = 0.0015;
-    if motion::level() == motion::Level::Off {
+    if motion::level() == motion::Level::Off || ctx.input(|i| i.pointer.any_down()) {
         ctx.data_mut(|d| d.insert_temp(id, (target, 0.0_f32)));
         return target;
     }
@@ -140,7 +133,6 @@ pub(super) fn press(ctx: &egui::Context, id: Id, down: bool) -> f32 {
     ctx.animate_bool_with_time(id.with("press"), down, motion::secs(0.07))
 }
 
-/// Black or white, the one that reads better on `bg`. It is never below 4.5:1.
 pub(super) fn on_color(bg: Color32) -> Color32 {
     let c = egui::Rgba::from(bg);
     let l = 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b();
@@ -157,12 +149,10 @@ pub(super) fn paint_card(p: &Painter, r: Rect, radius: f32, fill: Color32) {
     p.add(panel(r, radius, fill, Lift::Float));
 }
 
-/// Selected: a lighter grey, never a tint. The icon on it carries the colour.
 pub(super) fn paint_highlight(p: &Painter, r: Rect, radius: f32) {
     p.rect_filled(r, radius, th().ink(SELECT));
 }
 
-/// The chosen part of a row of tabs.
 fn paint_thumb(p: &Painter, r: Rect, t: f32, moving: bool) {
     let fill = if th().light { th().elevated } else { th().button_hover };
     let mut parts = vec![egui::epaint::RectShape::filled(r, R_XS, fill).into()];
@@ -172,15 +162,22 @@ fn paint_thumb(p: &Painter, r: Rect, t: f32, moving: bool) {
     for part in &mut parts {
         if let egui::Shape::Rect(s) = part {
             s.fill = s.fill.gamma_multiply(t);
-            // on whole pixels the slow end of a slide would go in steps
             s.round_to_pixels = moving.then_some(false);
         }
     }
     p.extend(parts);
+    let mut sheen = egui::Mesh::default();
+    let top = th().ink(18).gamma_multiply(t);
+    let area = r.shrink(2.0);
+    for (pos, color) in [(area.left_top(), top), (area.right_top(), top),
+                         (area.right_center(), Color32::TRANSPARENT), (area.left_center(), Color32::TRANSPARENT)] {
+        sheen.colored_vertex(pos, color);
+    }
+    sheen.add_triangle(0, 1, 2);
+    sheen.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(sheen));
 }
 
-/// Paints the raised part of a switch and tells how far it covers each of the `n` parts,
-/// so that words and icons light up with it.
 pub(super) fn slide_thumb(p: &Painter, id: Id, on: Option<usize>, n: usize, part: impl Fn(f32) -> Rect) -> Vec<f32> {
     let ctx = p.ctx();
     if motion::level() == motion::Level::Subtle {
@@ -215,7 +212,7 @@ struct BtnState {
 }
 
 fn paint_icon_btn(p: &Painter, r: Rect, icon: Icon, size: f32, danger: bool, s: BtnState) {
-    let br = r.shrink(s.press * 1.5);
+    let br = r.shrink2(r.size() * (0.015 * s.press));
     let hover = s.hover * (1.0 - s.active);
     if s.active > 0.01 {
         paint_highlight_faded(p, br, s.active);
@@ -224,7 +221,8 @@ fn paint_icon_btn(p: &Painter, r: Rect, icon: Icon, size: f32, danger: bool, s: 
         p.rect_filled(br, R_SM, if danger { th().danger.gamma_multiply(0.18 * hover) } else { th().ink((HOVER as f32 * hover) as u8) });
     }
     let lit = lerp_color(s.rest, if danger { th().danger } else { th().text }, s.hover);
-    icons::draw(p, Rect::from_center_size(r.center(), Vec2::splat(size * (1.0 - 0.1 * s.press))), icon, lerp_color(lit, th().accent_bright, s.active));
+    let scale = 1.0 + 0.03 * s.hover * (1.0 - s.press) - 0.03 * s.press;
+    icons::draw(p, Rect::from_center_size(r.center(), Vec2::splat(size * scale)), icon, lerp_color(lit, th().accent_bright, s.active));
     if s.focus {
         focus_ring(p, br, R_SM);
     }
@@ -234,8 +232,8 @@ fn paint_highlight_faded(p: &Painter, r: Rect, t: f32) {
     p.rect_filled(r, R_SM, th().ink(SELECT).gamma_multiply(t));
 }
 
-pub(super) fn draw_icon_btn(ctx: &egui::Context, p: &Painter, id: Id, r: Rect, icon: Icon, sz: f32, active: bool, hovered: bool, rest: Color32) {
-    let focus = ctx.memory(|m| m.has_focus(id));
+pub(super) fn draw_icon_btn(p: &Painter, resp: &egui::Response, icon: Icon, sz: f32, active: bool, rest: Color32) {
+    let (ctx, id, r, hovered, focus) = (&resp.ctx, resp.id, resp.rect, resp.hovered(), resp.has_focus());
     let state = BtnState {
         hover: ease(ctx, id.with("hov"), hovered || focus, T_HOVER),
         active: ease(ctx, id.with("act"), active, T_STATE),
@@ -265,11 +263,10 @@ pub(super) fn ui_icon_btn(
         rest: ui.visuals().override_text_color.unwrap_or(th().text_sec),
     };
     paint_icon_btn(ui.painter(), r, icon, icon_sz, danger, state);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tip));
     resp.on_hover_text(tip)
 }
 
-/// Icon buttons in a panel start where the text above them starts, not 6 px further in.
 pub(super) fn icon_row<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let area = ui.available_rect_before_wrap();
     let r = Rect::from_min_max(area.min - vec2((ROW - 16.0) * 0.5, 0.0), pos2(area.right(), area.top() + ROW));
@@ -280,11 +277,21 @@ pub(super) fn icon_row<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) ->
     out
 }
 
+pub(super) fn paint_progress(p: &Painter, r: Rect) {
+    let rail = Rect::from_min_size(pos2(r.left()+5.,r.bottom()-3.),vec2((r.width()-10.).max(1.),2.));
+    p.rect_filled(rail,1.,th().accent.gamma_multiply(0.22));
+    if motion::level() == motion::Level::Off {return;}
+    let phase = p.ctx().input(|i|(i.time/1.35).fract() as f32);
+    let x = rail.left()+rail.width()*(1.4*egui::emath::easing::cubic_in_out(phase)-0.4);
+    let bar = Rect::from_min_size(pos2(x,rail.top()), vec2(rail.width()*0.4,2.));
+    p.with_clip_rect(rail.intersect(p.clip_rect())).rect_filled(bar,1.,th().accent);
+    p.ctx().request_repaint_after(Duration::from_millis(33));
+}
+
 pub(super) fn inspector_sep(ui: &mut egui::Ui) {
     sep(ui, 17.0);
 }
 
-/// Between two groups: more air than between the fields inside them.
 pub(super) fn group_sep(ui: &mut egui::Ui) {
     sep(ui, 25.0);
 }
@@ -294,7 +301,6 @@ fn sep(ui: &mut egui::Ui, tall: f32) {
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, th().ink(LINE)));
 }
 
-/// Wide enough for the label and the same air on both sides.
 pub(super) fn btn_width(ui: &egui::Ui, label: &str) -> f32 {
     ui.painter().layout_no_wrap(label.into(), ty::body(), Color32::PLACEHOLDER).size().x + 24.0
 }
@@ -310,20 +316,19 @@ pub(super) fn ui_pill_btn(ui: &mut egui::Ui, label: &str, width: f32, danger: bo
         _ => (lerp_color(th().button, th().button_hover, ht), th().text),
     };
     let p = ui.painter();
-    let br = r.shrink(pt * 1.2);
+    let br = r.shrink2(r.size() * (pt * 0.015));
     p.rect_filled(br, R_SM, fill);
     if !enabled {
         p.rect_stroke(br, R_SM, Stroke::new(1.0_f32, th().ink(LINE)), StrokeKind::Inside);
     }
-    p.text(r.center(), Align2::CENTER_CENTER, label, ty::body(), fg);
+    paint_text_truncated(p, r.center(), Align2::CENTER_CENTER, label, ty::label(), fg, r.width() - 6.0);
     if resp.has_focus() {
         focus_ring(p, br, R_SM);
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled && ui.is_enabled(), label));
     resp
 }
 
-/// A label, the value to type at the end of the same line, and the slider under both.
 pub(super) fn slide_row(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, log: bool, unit: &str) -> egui::Response {
     slide_row_as(ui, say(label, ty::small(), th().text_sec), v, range, log, unit)
 }
@@ -384,13 +389,11 @@ pub(super) fn paint_slider(p: &Painter, r: Rect, frac: f32, knob: f32, focus: bo
     }
 }
 
-/// A number to drag or type. Digits end at the same place in every box, the unit hangs behind them.
 pub(super) fn number(ui: &mut egui::Ui, r: Rect, v: &mut f32, range: std::ops::RangeInclusive<f32>, unit: &str) -> egui::Response {
     let p = ui.painter().clone();
     p.rect_filled(r, R_SM, th().well);
     let edge = p.add(egui::Shape::Noop);
     let g = p.layout_no_wrap(unit.into(), ty::value(), th().text_sec);
-    // "12 px" but "12%"
     let gap = if unit.starts_with(char::is_alphabetic) { 4.0 } else { 0.0 };
     let slot = 8.0 + g.size().x + gap;
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Max)));
@@ -425,7 +428,6 @@ pub(super) fn segmented_control<'a>(
     let room = track.width() - pad * 2.0;
     let n = options.len().max(1) as f32;
     let texts: Vec<f32> = options.iter().map(|o| p.layout_no_wrap(o.1.into(), ty::body(), th().text).size().x).collect();
-    // give long labels more room when its cramped
     let tight = texts.iter().any(|t| *t + 12.0 > room / n);
     let spare = (room - texts.iter().sum::<f32>()) / n;
     let edge = |i: usize| track.left() + pad + if tight { texts[..i].iter().sum::<f32>() + spare * i as f32 } else { room / n * i as f32 };
@@ -441,7 +443,16 @@ pub(super) fn segmented_control<'a>(
     for (i, (val, lbl)) in options.iter().enumerate() {
         let seg_id = id.with(i);
         let r = seg(i as f32);
-        let resp = ui.interact(r, seg_id, Sense::click());
+        let resp = ui.interact(r, seg_id, Sense::click_and_drag());
+        if resp.drag_stopped() {
+            if let Some(pt) = resp.interact_pointer_pos().filter(|pt| track.contains(*pt)) {
+                if let Some(j) = (0..options.len()).find(|&j| seg(j as f32).x_range().contains(pt.x)) {
+                    if options[j].0 != current {
+                        picked = Some(options[j].0);
+                    }
+                }
+            }
+        }
         let active = *val == current;
         let ht = ease(ui.ctx(), seg_id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
         p.text(r.center(), Align2::CENTER_CENTER, *lbl, ty::body(), lerp_color(th().dim(ht), th().text, cover[i]));
@@ -489,10 +500,10 @@ pub(super) fn menu_row(
     let ht = ease(ui.ctx(), resp.id.with("hov"), resp.hovered() || resp.has_focus(), T_HOVER);
     let pt = press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
     let p = ui.painter();
-    let br = r.shrink(pt);
+    let br = r.shrink2(r.size() * (0.015 * pt));
     p.rect_filled(br, R_SM, if danger { th().danger.gamma_multiply(0.16 * ht) } else { th().ink((HOVER as f32 * ht) as u8) });
 
-    let mark = pos2(r.left() + 16.0, r.center().y);
+    let mark = pos2(r.left() + 16.0 + ht, r.center().y);
     if let Some(ic) = icon {
         let col = if active { th().accent_bright } else { lerp_color(th().text_sec, if danger { th().danger } else { th().text }, ht) };
         icons::draw(p, Rect::from_center_size(mark, Vec2::splat(16.0)), ic, col);
@@ -561,7 +572,6 @@ pub(super) fn dot_btn(ui: &mut egui::Ui, col: Color32, on: bool) -> egui::Respon
     let at = ease(ui.ctx(), resp.id.with("act"), on, T_STATE);
     let p = ui.painter();
     p.circle_filled(r.center(), 7.0 + ht - at, col);
-    // a yellow on a light panel and a black on a dark one still have an edge
     p.circle_stroke(r.center(), 7.0 + ht - at, Stroke::new(1.0_f32, th().text_muted));
     p.circle_stroke(r.center(), 10.0, Stroke::new(1.75_f32, th().accent_bright.gamma_multiply(at)));
     if resp.has_focus() {
@@ -570,7 +580,6 @@ pub(super) fn dot_btn(ui: &mut egui::Ui, col: Color32, on: bool) -> egui::Respon
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Title at the left edge, the cross at the right one. True when the cross is clicked.
 pub(super) fn overlay_title(ui: &mut egui::Ui, title: &str, about: &str) -> bool {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if about.is_empty() { 28.0 } else { 46.0 }), Sense::hover());
     let p = ui.painter();
@@ -588,7 +597,6 @@ pub(super) fn text_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui_pill_btn(ui, label, w, false, true)
 }
 
-/// Scrolls up and down. The bar is in the margin of the panel, so the contents have the same width with it and without it.
 pub(super) fn scroll_area<R>(ui: &mut egui::Ui, id: &str, max_h: f32, fill: Color32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     const GUTTER: f32 = 8.0;
     let area = ui.available_rect_before_wrap();
@@ -605,11 +613,9 @@ pub(super) fn scroll_area<R>(ui: &mut egui::Ui, id: &str, max_h: f32, fill: Colo
     out.inner
 }
 
-/// The end of a list that goes on: it fades into the panel instead of cutting a row in half.
 fn scroll_fades(ui: &egui::Ui, shown: Rect, offset: f32, all: f32, fill: Color32) {
     const H: f32 = 24.0;
     const STEPS: usize = 6;
-    // the clip leaves 3 px for focus rings
     let r = shown.expand(4.0);
     for (left, at, dir) in [(offset, r.top(), 1.0), (all - shown.height() - offset, r.bottom(), -1.0)] {
         let k = (left / H).clamp(0.0, 1.0);
@@ -651,4 +657,3 @@ pub(super) fn paint_text_truncated(
     let r = align.anchor_size(pos, g.size());
     p.galley(r.min, g, color);
 }
-

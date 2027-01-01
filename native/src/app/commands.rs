@@ -8,9 +8,8 @@ const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
 const ANY_SHIFT: u8 = 4;
 const ALT: u8 = 16;
-const INK: u8 = 8; // on the whiteboard
+const INK: u8 = 8;
 
-/// Shift changes the brackets into another key before they get here.
 fn shifted(key: Key) -> Option<Key> {
     match key {
         Key::OpenBracket => Some(Key::OpenCurlyBracket),
@@ -86,6 +85,7 @@ pub(super) const ACTIONS: &[Action] = &[
     a("palette", "Find anything", APP, None, &[Chord(Key::F, CTRL)], "search command palette"),
     a("shortcuts", "Keyboard shortcuts", APP, None, &[Chord(Key::Questionmark, ANY_SHIFT), Chord(Key::F1, PLAIN), Chord(Key::K, CTRL | ALT | SHIFT)], "keys help cheat sheet"),
     a("settings", "Settings…", APP, Some(Icon::Settings), &[Chord(Key::K, CTRL), Chord(Key::Comma, CTRL)], "preferences options"),
+    a("window_settings", "Window settings…", APP, Some(Icon::PanelTop), &[], "opacity transparency always on top click through tray"),
     a("about", "About Refboard", APP, None, &[], "version credits licence notices"),
     a("global_keys", "Shortcuts in any program…", APP, None, &[], "global hotkeys system keys background tray"),
     a("themes", "Change theme…", APP, Some(Icon::Contrast), &[], "appearance colours dark light"),
@@ -105,7 +105,8 @@ pub(super) const ACTIONS: &[Action] = &[
     a("open", "Open board file…", BOARD, Some(Icon::Folder), &[Chord(Key::O, CTRL)], "refb load import"),
     a("export", "Save a copy…", BOARD, Some(Icon::Export), &[Chord(Key::S, CTRL | ALT), Chord(Key::S, CTRL | SHIFT)], "refb export board share file"),
     a("save", "Save", BOARD, None, &[Chord(Key::S, CTRL)], "write store keep"),
-    a("picture", "Export as…", BOARD, Some(Icon::Canvas), &[Chord(Key::W, CTRL | ALT | SHIFT), Chord(Key::E, CTRL | ALT)], "png jpg jpeg image picture save share"),
+    a("picture", "Export image…", BOARD, Some(Icon::Canvas), &[Chord(Key::W, CTRL | ALT | SHIFT), Chord(Key::E, CTRL | ALT)], "png jpg jpeg image picture save share"),
+    a("pages", "Export A4 pages…", BOARD, Some(Icon::Export), &[Chord(Key::E, CTRL | SHIFT)], "pdf png jpg jpeg image export share"),
     a("delete_board", "Delete board…", BOARD, Some(Icon::Trash), &[], "remove"),
 
     a("import", "Place images…", ADD, Some(Icon::Canvas), &[Chord(Key::P, CTRL | SHIFT)], "import add photo picture file open embedded"),
@@ -119,8 +120,8 @@ pub(super) const ACTIONS: &[Action] = &[
     a("t_brush", "Brush tool", TOOL, Some(Icon::Brush), &[Chord(Key::B, PLAIN)], "draw sketch freehand write whiteboard pen pencil paintbrush"),
     a("t_highlighter", "Highlighter tool", TOOL, Some(Icon::Highlighter), &[Chord(Key::B, SHIFT)], "draw marker mark whiteboard"),
     a("t_eraser", "Eraser tool", TOOL, Some(Icon::Eraser), &[Chord(Key::E, ANY_SHIFT)], "rub out remove stroke drawing whiteboard"),
-    a("ink_smaller", "Decrease brush size", TOOL, None, &[Chord(Key::OpenBracket, INK)], "thinner line width"),
-    a("ink_larger", "Increase brush size", TOOL, None, &[Chord(Key::CloseBracket, INK)], "thicker line width"),
+    a("ink_smaller", "Decrease tool size", TOOL, None, &[Chord(Key::OpenBracket, INK)], "thinner brush eraser highlighter line width"),
+    a("ink_larger", "Increase tool size", TOOL, None, &[Chord(Key::CloseBracket, INK)], "thicker brush eraser highlighter line width"),
     a("ink_swap", "Switch brush colors", TOOL, None, &[Chord(Key::X, INK)], "foreground background swap"),
     a("ink_default", "Default brush colors", TOOL, None, &[Chord(Key::D, INK)], "foreground background reset black white"),
     a("t_text", "Type tool", TOOL, Some(Icon::Type), &[Chord(Key::T, ANY_SHIFT)], "type write text"),
@@ -128,7 +129,7 @@ pub(super) const ACTIONS: &[Action] = &[
     a("t_sticky", "Note tool", TOOL, Some(Icon::Sticky), &[Chord(Key::N, ANY_SHIFT)], "post-it comment sticky"),
     a("t_swatch", "Swatch tool", TOOL, Some(Icon::Swatch), &[Chord(Key::S, PLAIN)], "color colour"),
     a("t_section", "Frame tool", TOOL, Some(Icon::Section), &[Chord(Key::K, PLAIN), Chord(Key::O, SHIFT)], "group area section artboard"),
-    a("t_shape_group", "Shape tools", TOOL, Some(Icon::Square), &[Chord(Key::U, PLAIN)], "draw rectangle ellipse connector line arrow"),
+    a("t_shape_group", "Shape tool", TOOL, Some(Icon::Square), &[Chord(Key::U, PLAIN)], "draw rectangle ellipse connector line arrow"),
     a("t_shape_cycle", "Next shape tool", TOOL, None, &[Chord(Key::U, SHIFT)], "draw cycle line arrow"),
     a("t_rect", "Rectangle tool", TOOL, Some(Icon::Square), &[Chord(Key::M, PLAIN)], "draw shape box square"),
     a("t_ellipse", "Ellipse tool", TOOL, Some(Icon::Ellipse), &[Chord(Key::L, PLAIN)], "draw shape circle oval"),
@@ -162,6 +163,7 @@ pub(super) const ACTIONS: &[Action] = &[
     a("flip_h", "Flip horizontal", IMG, Some(Icon::FlipH), &[Chord(Key::H, SHIFT)], "mirror horizontally"),
     a("flip_v", "Flip vertical", IMG, Some(Icon::FlipV), &[Chord(Key::V, SHIFT)], "mirror vertically"),
     a("gray", "Grayscale", IMG, Some(Icon::Contrast), &[Chord(Key::U, CTRL | SHIFT)], "black white desaturate value"),
+    a("cutout", "Remove background", IMG, Some(Icon::Cutout), &[], "remove bg cutout transparent"),
     a("palette_of", "Extract palette", IMG, Some(Icon::Palette), &[], "colours colors swatches"),
 
     a("pack", "Auto-arrange", ARR, Some(Icon::AutoArrange), &[Chord(Key::P, CTRL)], "tidy clean up layout"),
@@ -257,6 +259,10 @@ pub(super) fn pressed(ctx: &egui::Context, view: Workspace) -> Vec<&'static str>
 pub(super) struct PaletteState {
     query: String,
     at: usize,
+    results: Vec<Hit>,
+    last_query: Option<String>,
+    indexed: usize,
+    checked: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -264,7 +270,7 @@ enum Target {
     Act(&'static str),
     Theme(&'static str),
     Board(String),
-    Item(String),
+    Item(String, String),
 }
 
 struct Hit {
@@ -299,8 +305,6 @@ fn score(query: &str, name: &str, also: &str) -> Option<i32> {
     Some(total * 100 - name.len() as i32)
 }
 
-const LIST_MAX: usize = 40;
-
 impl RefboardApp {
     pub(super) fn blocked(&self, id: &str) -> Option<&'static str> {
         let items = &self.active_board().items;
@@ -322,8 +326,9 @@ impl RefboardApp {
             a if a.starts_with("al_") => why(n < 2, "Select two or more items first"),
             "dist_h" | "dist_v" => why(n < 3, "Select three or more items first"),
             "flip_h" | "flip_v" => why(!image(), "Select an image first"),
-            "crop" | "view_image" | "palette_of" => why(n != 1 || !image(), "Select one image first"),
-            "sel_all" | "fit_all" | "pack" | "export" | "picture" => why(items.is_empty(), "This board is empty"),
+            "cutout" if self.cutting.is_some() => Some("Already processing an image"),
+            "crop" | "view_image" | "palette_of" | "cutout" => why(n != 1 || !image(), "Select one image first"),
+            "sel_all" | "fit_all" | "pack" | "export" | "picture" | "pages" => why(items.is_empty(), "This board is empty"),
             a if a.starts_with("arr_") => why(items.is_empty(), "This board is empty"),
             "sec_next" | "sec_prev" => why(!items.iter().any(|i| i.r#type == "section"), "No frames on this board"),
             "next_board" | "prev_board" => why(self.state.boards.len() < 2, "There is only one board"),
@@ -358,7 +363,7 @@ impl RefboardApp {
         if q.is_empty() {
             let mut out: Vec<Hit> = self.flow.recent.iter().map(|id| act(action(id), "Recent", 0)).collect();
             let suggested: &[&str] = if !self.selected.is_empty() {
-                &["dup", "crop", "palette_of", "front", "group", "lock"]
+                &["dup", "crop", "palette_of", "cutout", "front", "group", "lock"]
             } else if self.active_board().items.is_empty() {
                 &["import", "paste", "new_board", "open"]
             } else {
@@ -400,43 +405,70 @@ impl RefboardApp {
             }
         }
         out.extend(others().filter_map(|b| score(q, &b.name, "board").map(|s| board(b, s + 300))));
-        if q.chars().count() >= 2 {
-            for it in &self.active_board().items {
-                let asset = it.asset_id.as_deref().filter(|_| it.r#type == "image").and_then(|a| self.asset_by_id(a));
-                let own = [&it.title, &it.text, &it.caption, &it.name].into_iter().flatten().find(|s| !s.trim().is_empty());
-                let name = own.map(String::as_str).or(asset.map(|a| a.name.as_str())).unwrap_or("");
-                let also = asset.map(|a| format!("{} {}", a.name, a.tags.join(" "))).unwrap_or_default();
-                let also = format!("{also} {}", it.hex.as_deref().unwrap_or(""));
-                let Some(s) = score(q, name, &also).filter(|_| !name.is_empty()) else { continue };
-                let (icon, kind) = match it.r#type.as_str() {
-                    "image" => (Icon::Canvas, "Image"),
-                    "sticky" => (Icon::Sticky, "Note"),
-                    "swatch" => (Icon::Swatch, "Swatch"),
-                    "section" => (Icon::Section, "Section"),
-                    "link" => (Icon::Link, "Link"),
-                    "heading" => (Icon::Heading, "Heading"),
-                    _ => (Icon::Type, "Text"),
-                };
-                out.push(Hit {
-                    target: Target::Item(it.id.clone()),
-                    icon: Some(icon),
-                    name: name.split_whitespace().take(14).collect::<Vec<_>>().join(" "),
-                    group: format!("{kind} on this board"),
-                    keys: None,
-                    blocked: None,
-                    score: s - 1500,
-                });
+        if !q.is_empty() {
+            let assets: HashMap<_, _> = self.state.assets.iter().map(|a| (a.id.as_str(), a)).collect();
+            for b in &self.state.boards {
+                for it in &b.items {
+                    let asset = it.asset_id.as_deref().filter(|_| it.r#type == "image").and_then(|a| assets.get(a).copied());
+                    let own = [&it.title, &it.text, &it.caption, &it.name].into_iter().flatten().find(|s| !s.trim().is_empty());
+                    let name = own.map(String::as_str).or(asset.map(|a| a.name.as_str())).unwrap_or("");
+                    let also = asset.map(|a| format!("{} {}", a.name, a.tags.join(" "))).unwrap_or_default();
+                    let fields = [&it.title, &it.text, &it.caption, &it.name, &it.label, &it.source_url, &it.hex]
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let extra = asset
+                        .map(|a| format!("{} {} {}", a.description, a.source_url, self.visual.get(&a.id).map_or("", String::as_str)))
+                        .unwrap_or_default();
+                    let also = format!("{also} {fields} {extra} {}", it.colors.as_deref().unwrap_or_default().join(" "));
+                    let name = if name.is_empty() { it.label.as_deref().unwrap_or(&it.r#type) } else { name };
+                    let Some(s) = score(q, name, &also).filter(|_| !name.is_empty()) else { continue };
+                    let (icon, kind) = match it.r#type.as_str() {
+                        "image" => (Icon::Canvas, "Image"),
+                        "sticky" => (Icon::Sticky, "Note"),
+                        "swatch" => (Icon::Swatch, "Swatch"),
+                        "section" => (Icon::Section, "Section"),
+                        "link" => (Icon::Link, "Link"),
+                        "heading" => (Icon::Heading, "Heading"),
+                        _ => (Icon::Type, "Text"),
+                    };
+                    out.push(Hit {
+                        target: Target::Item(b.id.clone(), it.id.clone()),
+                        icon: Some(icon),
+                        name: name.split_whitespace().take(14).collect::<Vec<_>>().join(" "),
+                        group: format!("{kind} / {}", b.name),
+                        keys: None,
+                        blocked: None,
+                        score: s - 1500,
+                    });
+                }
             }
         }
         out.sort_by_key(|h| std::cmp::Reverse(h.score));
-        out.truncate(LIST_MAX);
         out
     }
 
     pub(super) fn draw_palette(&mut self, ctx: &egui::Context, st: &mut PaletteState) -> bool {
-        const ROW: f32 = 34.0;
+        const ROW: f32 = 44.0;
         let sr = ctx.screen_rect();
-        let hits = self.hits(&st.query);
+        if !st.checked && !self.indexing && st.query.trim().chars().count() >= 2 && !self.index_failed {
+            st.checked = true;
+            let ids: HashSet<_> = self.state.boards.iter().flat_map(|b| &b.items).filter_map(|i| i.asset_id.as_ref()).collect();
+            let batch: Vec<_> =
+                self.state.assets.iter().filter(|a| ids.contains(&a.id) && !self.visual.contains_key(&a.id)).cloned().collect();
+            if !batch.is_empty() {
+                self.indexing = self.worker.tx.send(WorkerCmd::Index(batch)).is_ok();
+            }
+        }
+        let indexing = self.indexing;
+        if st.last_query.as_deref() != Some(&st.query) || st.indexed != self.visual.len() {
+            st.results = self.hits(&st.query);
+            st.last_query = Some(st.query.clone());
+            st.indexed = self.visual.len();
+        }
+        let hits = &st.results;
         let last = hits.len().saturating_sub(1);
         let (up, down, enter) = ctx.input_mut(|i| {
             let m = egui::Modifiers::NONE;
@@ -453,7 +485,8 @@ impl RefboardApp {
         let list_h = (ROW * 9.5).min(sr.height() - top - 100.0).max(ROW);
         let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO);
 
-        let dismissed = self.overlay(ctx, "palette", 560.0, Some(top), true, 8, |_, ui, first| {
+        let dismissed = self.overlay(ctx, "palette", 540.0, Some(top), true, 8, |app, ui, first| {
+            let since = app.overlay_age(ctx);
             ui.spacing_mut().item_spacing.y = 0.0;
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             paint_search(ui.painter(), Rect::from_center_size(pos2(bar.left() + 20.0, bar.center().y), Vec2::splat(16.0)), th().text_sec);
@@ -470,18 +503,40 @@ impl RefboardApp {
             );
             if resp.changed() {
                 st.at = 0;
+                run = None;
+                ctx.request_repaint();
             }
             if !resp.has_focus() {
                 resp.request_focus();
             }
             keycaps(ui.painter(), pos2(bar.right() - 6.0, bar.center().y), "Esc", 1.0);
             inspector_sep(ui);
+            if indexing {
+                ui.label("Searching image content…");
+                if hits.is_empty() {
+                    return;
+                }
+            }
             if hits.is_empty() {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
-                let (p, x, room) = (ui.painter(), r.left() + 38.0, r.width() - 48.0);
-                let msg = format!("Nothing called \"{}\"", st.query.trim());
-                paint_text_truncated(p, pos2(x, r.top() + 16.0), Align2::LEFT_CENTER, &msg, ty::body(), th().text, room);
-                paint_text_truncated(p, pos2(x, r.top() + 36.0), Align2::LEFT_CENTER, "Try another word, like \"tidy\" or \"mirror\".", ty::small(), th().text_sec, room);
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
+                let p = ui.painter();
+                let msg = format!("No matches for \"{}\"", st.query.trim());
+                paint_text_truncated(
+                    p,
+                    r.center() - vec2(0.0, 10.0),
+                    Align2::CENTER_CENTER,
+                    &msg,
+                    FontId::proportional(13.0),
+                    th().text,
+                    r.width() - 20.0,
+                );
+                p.text(
+                    r.center() + vec2(0.0, 12.0),
+                    Align2::CENTER_CENTER,
+                    "Try another word, like \"tidy\" or \"mirror\".",
+                    FontId::proportional(13.0),
+                    th().text_sec,
+                );
                 return;
             }
             scroll_area(ui, "palette_list", list_h, th().elevated, |ui| {
@@ -490,8 +545,9 @@ impl RefboardApp {
                 let row = |i: f32| Rect::from_min_size(pos2(list.left(), list.top() + i * ROW), vec2(w, ROW)).shrink2(vec2(2.0, 1.0));
                 let at = if first { st.at as f32 } else { spring(ui.ctx(), Id::new("palette_slide"), st.at as f32) };
                 let p = ui.painter().clone();
-                paint_highlight(&p, row(at.clamp(0.0, last as f32)), R_SM);
-                for (i, h) in hits.iter().enumerate() {
+                p.rect_filled(row(at.clamp(0.0, last as f32)), R_SM, th().accent.gamma_multiply(0.24));
+                let first_row = ((ui.clip_rect().top() - list.top()) / ROW).floor().max(0.) as usize;
+                for (i, h) in hits.iter().enumerate().skip(first_row).take(12) {
                     let r = row(i as f32);
                     if !ui.is_rect_visible(r) {
                         continue;
@@ -503,9 +559,25 @@ impl RefboardApp {
                     if resp.clicked() {
                         run = Some(i);
                     }
-                    paint_hit(&p, r, h, st.at == i);
+                    let mut row_p = p.clone();
+                    if motion::level() == motion::Level::Full && st.query.is_empty() {
+                        let t = ((since - i.min(8) as f32 * 0.03) / 0.15).clamp(0., 1.);
+                        if t < 1. {
+                            ctx.request_repaint();
+                        }
+                        row_p.multiply_opacity(egui::emath::easing::cubic_out(t));
+                    }
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, h.blocked.is_none(), format!("{} {}", h.name, h.group))
+                    });
+                    let preview = match &h.target {
+                        Target::Item(board,item) if board == &app.state.active_board_id => app.active_board().items.iter()
+                            .find(|it| &it.id == item).and_then(|it| it.asset_id.as_deref()).and_then(|id| app.tex(id)),
+                        _ => None,
+                    };
+                    paint_hit(&row_p, r, h, st.at == i, preview);
                 }
-                if up || down {
+                if up || down || resp.changed() {
                     ui.scroll_to_rect(row(st.at as f32), None);
                 }
             });
@@ -531,7 +603,24 @@ impl RefboardApp {
             }
             Target::Theme(id) => self.set_theme(id),
             Target::Board(id) => self.switch_board(id),
-            Target::Item(id) => {
+            Target::Item(board, id) => {
+                if board != self.state.active_board_id {
+                    self.switch_board(board);
+                }
+                if let Some(item) = self.active_board().items.iter().find(|i| i.id == id) {
+                    let center = extras::item_rect(item).center();
+                    let hidden =
+                        |i: &BoardItem| i.collapsed && i.r#type == "section" && i.id != id && extras::item_rect(i).contains(center);
+                    if self.active_board().items.iter().any(hidden) {
+                        self.push_undo();
+                        for i in &mut self.active_board_mut().items {
+                            if hidden(i) {
+                                i.collapsed = false;
+                            }
+                        }
+                        self.schedule_save();
+                    }
+                }
                 self.selected = vec![id];
                 self.fit_selection();
             }
@@ -595,25 +684,39 @@ impl RefboardApp {
     }
 }
 
-fn paint_hit(p: &Painter, r: Rect, h: &Hit, current: bool) {
+fn paint_hit(p: &Painter, r: Rect, h: &Hit, current: bool, preview: Option<&TextureHandle>) {
     let dim = if h.blocked.is_some() { 0.55 } else { 1.0 };
     let c = pos2(r.left() + 18.0, r.center().y);
     let col = if current { th().accent_bright } else { th().text_sec }.gamma_multiply(dim);
-    if let Some(i) = h.icon {
-        icons::draw(p, Rect::from_center_size(c, Vec2::splat(16.0)), i, col);
+    if let Some(tex) = preview {
+        let size = tex.size_vec2();
+        let rect = Rect::from_center_size(c, size * (26. / size.max_elem()));
+        p.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)), Color32::WHITE);
+    } else { match h.icon {
+        Some(i) => icons::draw(p, Rect::from_center_size(c, Vec2::splat(14.0)), i, col),
+        None => {
+            p.circle_filled(c, 2.0, col);
+        }
+    }
     }
     let mut right = r.right() - 10.0;
     if let Some(k) = &h.keys {
         right -= keycaps(p, pos2(right, r.center().y), k, dim) + 10.0;
     }
     let side = h.blocked.unwrap_or(&h.group);
-    let quiet = if current { th().text } else if h.blocked.is_some() { th().text_sec } else { th().text_muted };
-    let g = p.layout_no_wrap(side.into(), ty::small(), Color32::PLACEHOLDER);
-    let name_w = p.layout_no_wrap(h.name.clone(), ty::body(), th().text).size().x;
+    if matches!(h.target,Target::Item(..)) {
+        let left = r.left() + 39.;
+        let w = right - left;
+        paint_text_truncated(p, pos2(left, r.center().y - 8.), Align2::LEFT_CENTER, &h.name, crate::fonts::strong(14.), th().text, w);
+        paint_text_truncated(p, pos2(left, r.center().y + 8.), Align2::LEFT_CENTER, side, FontId::proportional(12.), th().text_sec, w);
+        return;
+    }
+    let g = p.layout_no_wrap(side.into(), FontId::proportional(13.0), th().text_sec);
+    let name_w = p.layout_no_wrap(h.name.clone(), FontId::proportional(13.0), th().text).size().x;
     let left = r.left() + 36.0;
     if left + name_w.min(110.0) + g.size().x + 14.0 < right {
         right -= g.size().x;
-        p.galley(pos2(right, r.center().y - g.size().y * 0.5), g, quiet);
+        p.galley(pos2(right, r.center().y - g.size().y * 0.5), g, th().text_sec);
         right -= 12.0;
     }
     paint_text_truncated(p, pos2(left, r.center().y), Align2::LEFT_CENTER, &h.name, ty::body(), th().text.gamma_multiply(dim), right - left);
@@ -622,6 +725,28 @@ fn paint_hit(p: &Painter, r: Rect, h: &Hit, current: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_includes_other_boards_and_all_fields() {
+        let mut r = super::super::tests::Rig::new();
+        let mut b = r.app.active_board().clone();
+        b.id = uid("board");
+        b.items.clear();
+        for _ in 0..51 {
+            let mut item = BoardItem::new("sticky", 0., 0., 100., 100.);
+            item.title = Some("Animal".into());
+            item.text = Some("Black cat".into());
+            b.items.push(item);
+        }
+        let id = b.id.clone();
+        r.app.state.boards.push(b);
+        let hits = r.app.hits("cat");
+        let targets: Vec<_> = hits.iter().filter(|h| matches!(&h.target,Target::Item(b,_) if b==&id)).collect();
+        assert_eq!(targets.len(), 51);
+        r.app.go_to(&r.ctx, targets[0].target.clone());
+        assert_eq!(r.app.state.active_board_id, id);
+        assert_eq!(r.app.selected.len(), 1);
+    }
 
     #[test]
     fn no_two_actions_share_a_shortcut() {

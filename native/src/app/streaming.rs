@@ -10,7 +10,7 @@ pub(super) const TEX_OPTS: TextureOptions = TextureOptions {
     ..TextureOptions::LINEAR
 };
 const MAX_TEX_JOBS: usize = 6;
-// keep sharp ones a moment in case you scroll right back
+// allow a short pan back before dropping the larger texture
 const DROP_SHARP_AFTER: Duration = Duration::from_millis(1500);
 
 pub(super) struct TexSlot {
@@ -18,6 +18,7 @@ pub(super) struct TexSlot {
     pub tier: u32,
     pub src_edge: u32,
     pub last_seen: Instant,
+    referenced: Instant,
 }
 
 impl RefboardApp {
@@ -29,7 +30,7 @@ impl RefboardApp {
         let Some(asset) = self.asset_by_id(asset_id) else { return };
         let src_edge = asset.width.max(asset.height).max(1);
         let tex = ctx.load_texture(format!("img_{asset_id}"), image, TEX_OPTS);
-        self.textures.insert(asset_id.into(), TexSlot { tex, tier, src_edge, last_seen: Instant::now() });
+        self.textures.insert(asset_id.into(), TexSlot { tex, tier, src_edge, last_seen: Instant::now(), referenced: Instant::now() });
         self.tex_changed = true;
     }
 
@@ -42,11 +43,17 @@ impl RefboardApp {
         let zoom = self.vp.zoom;
         let settled = self.vp_target.is_none() && self.interaction.is_none();
 
+        if self.asset_index.len() != self.state.assets.len() {
+            self.asset_index = self.state.assets.iter().enumerate().map(|(n,a)| (a.id.clone(),n)).collect();
+        }
         let mut need: HashMap<&str, (f32, f32)> = HashMap::new();
         let id = &self.state.active_board_id;
         let Some(board) = self.state.boards.iter().find(|b| &b.id == id).or(self.state.boards.first()) else { return };
         for it in &board.items {
             let Some(aid) = it.asset_id.as_deref().filter(|_| it.r#type == "image") else { continue };
+            if let Some(slot) = self.textures.get_mut(aid) {
+                slot.referenced = now;
+            }
             let c = self.world_to_screen(pos2(it.x + it.w * 0.5, it.y + it.h * 0.5));
             if !view.intersects(Rect::from_center_size(c, rotated_size(it) * zoom)) {
                 continue;
@@ -71,6 +78,7 @@ impl RefboardApp {
             }
         }
 
+        let dense = need.len() >= 64;
         let mut jobs: Vec<(bool, f32, &str, u32)> = Vec::new();
         for (&aid, &(edge, dist)) in &need {
             let slot = self.textures.get_mut(aid);
@@ -80,12 +88,15 @@ impl RefboardApp {
                     s.last_seen = now;
                     s.src_edge
                 }
-                None => match self.state.assets.iter().find(|a| a.id == aid) {
+                None => match self.asset_by_id(aid) {
                     Some(a) => a.width.max(a.height).max(1),
                     None => continue,
                 },
             };
             let mut want = tiers::wanted(edge, focus_zoom, src_edge, max_side, have);
+            if dense && dist >= 0. && want == tiers::PROXY && edge <= if have == Some(128) {128.} else {108.} {
+                want = 128;
+            }
             if let Some(&cap) = self.failed_tex.get(aid) {
                 if cap == 0 {
                     continue;
@@ -102,20 +113,23 @@ impl RefboardApp {
             if self.loading_tex.len() >= MAX_TEX_JOBS || !tiers::may_load(in_flight, tier) {
                 break;
             }
-            if let Some(a) = self.state.assets.iter().find(|a| a.id == aid) {
+            if let Some(a) = self.asset_by_id(aid) {
                 in_flight += tiers::load_cost(tier);
-                self.loading_tex.insert(aid.into(), tier);
-                let _ = self.worker.tex_tx.send(TexJob::Texture {
+                let job = TexJob::Texture {
                     asset_id: a.id.clone(),
                     file_name: a.file_name.clone(),
                     thumb_name: a.thumb_name.clone(),
                     tier,
-                });
+                };
+                self.loading_tex.insert(aid.into(), tier);
+                let _ = self.worker.tex_tx.send(job);
             }
         }
 
+        let leaving = self.stage.leaving();
         let mut waiting = false;
         self.textures.retain(|_, s| {
+            if !leaving && s.referenced != now { return false; }
             let off = s.last_seen != now;
             let expired = off && s.tier > THUMB_EDGE && now - s.last_seen > DROP_SHARP_AFTER;
             waiting |= off && !expired && s.tier > THUMB_EDGE;
@@ -124,15 +138,11 @@ impl RefboardApp {
         let on_screen: usize =
             self.textures.values().filter(|s| s.last_seen == now).map(|s| tiers::bytes(s.tex.size())).sum();
         let budget = tiers::offscreen_budget(on_screen);
-        let mut idle: Vec<(Instant, usize, String)> = Vec::new();
-        let mut total = 0;
-        for (k, s) in self.textures.iter().filter(|(_, s)| s.last_seen != now) {
-            let b = tiers::bytes(s.tex.size());
-            total += b;
-            idle.push((s.last_seen, b, k.clone()));
-        }
+        let mut total: usize = self.textures.values().filter(|s| s.last_seen != now).map(|s| tiers::bytes(s.tex.size())).sum();
         if total > budget {
-            idle.sort_by_key(|e| e.0);
+            let mut idle: Vec<_> = self.textures.iter().filter(|(_, s)| s.last_seen != now)
+                .map(|(k, s)| (s.last_seen, tiers::bytes(s.tex.size()), k.clone())).collect();
+            idle.sort_unstable_by_key(|e| e.0);
             for (_, b, k) in idle {
                 if total <= budget {
                     break;

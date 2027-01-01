@@ -1,6 +1,5 @@
 name: Mac app
 
-# release.yml starts this for pull requests, for main and for releases
 on:
   workflow_dispatch:
   workflow_call:
@@ -9,7 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  # github has few arm machines, so only the app job waits for one
   test:
     runs-on: macos-26-intel
     steps:
@@ -18,7 +16,6 @@ jobs:
         working-directory: native
 
   app:
-    # apps act differently by the sdk they were built with, so build with the current one
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
@@ -67,7 +64,6 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
-  # an older system, on an intel mac
   older-mac:
     needs: app
     runs-on: macos-15-intel

@@ -10,6 +10,7 @@ pub enum Icon {
     Minus,
     Sidebar,
     PanelTop,
+    More,
     Pin,
     WinMin,
     WinMax,
@@ -60,6 +61,7 @@ pub enum Icon {
     FlipH,
     FlipV,
     Contrast,
+    Cutout,
     Eyedropper,
     ClickThrough,
     Pack,
@@ -106,7 +108,6 @@ fn art() -> &'static HashMap<&'static str, Vec<Line>> {
     })
 }
 
-// line gets thicker with size but only up to a point
 pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let st = Stroke::new((rect.width() / 24.0 * 1.9).clamp(1.2, 1.8), color);
     let name = match icon {
@@ -116,6 +117,15 @@ pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::WinMax => {
             boxed(p, rect, (6.0, 6.0, 12.0, 12.0), 1.3, st);
+            return;
+        }
+        Icon::Cutout => {
+            for (x,y,dx,dy) in [(2.,2.,5.,5.),(22.,2.,-5.,5.),(2.,22.,5.,-5.),(22.,22.,-5.,-5.)] {
+                p.add(Shape::line(vec![s_pt(rect,x+dx,y),s_pt(rect,x,y),s_pt(rect,x,y+dy)],st));
+            }
+            p.circle_stroke(s_pt(rect,12.,8.5),rect.width()*0.145,st);
+            p.add(Shape::line(vec![s_pt(rect,5.5,18.5),s_pt(rect,6.5,16.),s_pt(rect,9.,14.5),
+                s_pt(rect,15.,14.5),s_pt(rect,17.5,16.),s_pt(rect,18.5,18.5)],st));
             return;
         }
         Icon::WinClose => "X",
@@ -228,7 +238,7 @@ mod tests {
     #[test]
     fn every_icon_has_art_inside_its_box() {
         use Icon::*;
-        const OURS: [Icon; 3] = [WinMin, WinMax, WinClose];
+        const OURS: [Icon; 4] = [WinMin, WinMax, WinClose, Cutout];
         let all = include_str!("icons.rs").split("pub enum Icon {").nth(1).unwrap().split('}').next().unwrap();
         for name in all.split(',').map(str::trim).filter(|n| !n.is_empty()) {
             if OURS.iter().any(|o| format!("{o:?}") == name) {

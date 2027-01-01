@@ -179,7 +179,7 @@ fn cut_takes_items_off_and_undo_brings_them_back() {
     let steps = r.app.undo_stack.len();
     r.frame(vec![Event::Cut]);
     let left: Vec<String> = r.app.active_board().items.iter().map(|i| i.id.clone()).collect();
-    assert_eq!(left, [c.clone()]);
+    assert_eq!(left, std::slice::from_ref(&c));
     assert!(r.app.selected.is_empty());
     assert_eq!(r.app.toast.as_ref().map(|t| t.0.as_str()), Some("Cut 2 items"));
     assert!(r.app.flow.toast_undo.is_some(), "the message offers Undo");
@@ -360,7 +360,7 @@ fn right_click_and_marquee_take_the_whole_group() {
     r.hover(pb);
     r.button(pb, PointerButton::Secondary, true);
     r.button(pb, PointerButton::Secondary, false);
-    assert!(matches!(r.app.popup, Some(Popup::ContextMenu { .. })));
+    assert!(matches!(r.app.popup, Some(Popup::Context { .. })));
     assert_eq!(picked(&r), sorted(&[&a, &b]));
 }
 
@@ -466,7 +466,7 @@ fn arrow_keys_belong_to_what_is_open() {
     let mut r = rig();
     let a = boxed(&mut r, 0.0, 0.0);
     select(&mut r, &[&a]);
-    r.app.popup = Some(Popup::AddMenu);
+    r.app.popup = Some(Popup::Add);
     r.key(Key::ArrowRight, Modifiers::NONE);
     assert_eq!(r.item(&a).x, 0.0, "a menu is open");
     r.app.popup = None;

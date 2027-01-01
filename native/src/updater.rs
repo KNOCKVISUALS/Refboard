@@ -236,7 +236,6 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
     }
 }
 
-// hash has to match or we dont run it
 pub fn verified(path: &Path, p: &Package) -> bool {
     file_sha256(path).is_ok_and(|h| h == p.sha256)
 }

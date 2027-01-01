@@ -1,6 +1,4 @@
 #!/bin/bash
-# installs the newest refboard:
-# curl -fsSL https://github.com/KNOCKVISUALS/Refboard/releases/latest/download/install-mac.sh | bash
 set -euo pipefail
 
 main() {

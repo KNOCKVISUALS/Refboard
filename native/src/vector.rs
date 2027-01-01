@@ -23,11 +23,10 @@ pub fn parse(d: &str, steps: usize) -> Vec<Line> {
                     )
                 }));
             }
-            (b'Z', Some(l)) => {
-                if l[0].distance(l[l.len() - 1]) > 0.001 {
+            (b'Z', Some(l))
+                if l[0].distance(l[l.len() - 1]) > 0.001 => {
                     l.push(l[0]);
                 }
-            }
             _ => {}
         }
         rest = &rest[end..];

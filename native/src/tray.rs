@@ -228,7 +228,6 @@ mod imp {
             self.poke();
         }
 
-        // a hidden window never gets a paint, but a size message still wakes it up
         fn poke(&self) {
             unsafe {
                 if IsWindowVisible(self.main) != 0 {
@@ -252,7 +251,6 @@ mod imp {
             }
         }
 
-        // winit skips a move to the spot it saw last, so without this a click with a still hand is lost
         fn nudge_pointer(&self) {
             const WM_MOUSEMOVE: u32 = 0x0200;
             let mut at = Point { x: 0, y: 0 };
@@ -297,7 +295,6 @@ mod imp {
                 (up, GetForegroundWindow() == self.main || GetWindowLongPtrW(self.main, GWL_EXSTYLE) & TOPMOST != 0)
             };
             match k {
-                // pinned over photoshop it has no focus, but one press should still hide it
                 HotKey::Show if !(up && seen) => self.show_main(),
                 HotKey::ClickThrough if !up => {
                     self.show_main();
@@ -359,7 +356,6 @@ mod imp {
                 SetMenuDefaultItem(menu, CMD_SHOW as u32, 0);
                 SetForegroundWindow(hwnd);
                 let cmd = TrackPopupMenuEx(menu, RETURN_CMD_NO_NOTIFY, x, y, hwnd, 0) as usize;
-                // without this the menu sticks around when you click away
                 PostMessageW(hwnd, WM_NULL, 0, 0);
                 DestroyMenu(menu);
                 match cmd {
@@ -410,7 +406,6 @@ mod imp {
                 }
                 0
             }
-            // small heartbeat while hidden, or imports and saves would just sit there
             WM_TIMER => {
                 KillTimer(hwnd, 1);
                 if s.hidden.load(Ordering::SeqCst) {
@@ -472,7 +467,6 @@ mod imp {
                 PostQuitMessage(0);
                 0
             }
-            // explorer restarted and forgot our icon
             m if m != 0 && m == s.taskbar_created.load(Ordering::SeqCst) => {
                 s.added.store(false, Ordering::SeqCst);
                 s.sync_icon();
@@ -667,7 +661,6 @@ mod imp {
             if Instant::now() >= end {
                 return true;
             }
-            // the other one is probably still closing
             std::thread::sleep(Duration::from_millis(60));
         }
     }

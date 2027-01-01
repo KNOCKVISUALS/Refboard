@@ -4,7 +4,6 @@ use super::extras::{item_rect, rotated_size};
 use crate::arrange::{self, BoxIn, Layout};
 
 const GLIDE: f32 = 0.35;
-// small delay so they dont all move at once
 const GLIDE_STAGGER: f32 = 0.09;
 
 pub(super) struct Glide {
@@ -178,7 +177,6 @@ impl RefboardApp {
         let mut origin = if tidy { bounds.min } else { (bounds.center() - size * 0.5).round() };
         const PAD: f32 = 20.0;
         const HEAD: f32 = 34.0;
-        // a drawing on a picture goes where the picture goes
         let riding: Vec<(String, String)> = ink::riders(items)
             .into_iter()
             .filter(|(s, host)| !s.locked && s.group_id.is_none() && targets.iter().any(|t| t.id == host.id))
@@ -317,20 +315,16 @@ impl RefboardApp {
     }
 
     pub(super) fn respace_slider(&mut self, ui: &mut egui::Ui) {
-        if self.gap_slider(ui, say("Spacing", ty::small(), th().text_sec)) {
-            self.arrange_with(self.last_layout, true);
-        }
-    }
-
-    pub(super) fn gap_slider(&mut self, ui: &mut egui::Ui, label: egui::RichText) -> bool {
         let gap = &mut self.state.settings.arrange_gap;
-        let r = slide_row_as(ui, label, gap, 0.0..=80.0, false, "px");
+        let r = slide_row(ui, "Spacing", gap, 0.0..=80.0, false, "px");
         if r.changed() {
             *gap = gap.round();
             self.gap_changed = true;
             self.schedule_save();
         }
-        !r.dragged() && !commands::typing(ui.ctx()) && std::mem::take(&mut self.gap_changed)
+        if !r.dragged() && !commands::typing(ui.ctx()) && std::mem::take(&mut self.gap_changed) {
+            self.arrange_with(self.last_layout, true);
+        }
     }
 }
 

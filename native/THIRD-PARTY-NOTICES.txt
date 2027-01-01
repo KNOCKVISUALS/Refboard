@@ -34,3 +34,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Local image models and labels
+
+IS-Net by Xuebin Qin and contributors
+https://github.com/xuebinqin/DIS
+ONNX conversion distributed by rembg
+https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx
+Refboard uses the primary mask output at 768 pixels and stores large weights in half precision.
+
+MobileNetV2 from the ONNX Model Zoo
+https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet
+Model file mobilenetv2-7.onnx
+
+ImageNet class names from PyTorch Hub
+https://github.com/pytorch/hub/blob/master/imagenet_classes.txt
+
+Inference with tract
+https://github.com/sonos/tract

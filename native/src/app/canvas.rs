@@ -2,7 +2,6 @@ use super::*;
 
 pub(super) const ON_DARK: Color32 = Color32::from_gray(0xE8);
 
-/// The accent for marks on a board, which can be lighter or darker than the theme.
 pub(super) fn accent_on(t: &crate::theme::Theme, bg: &str) -> Color32 {
     match (is_light_bg(bg), t.light) {
         (false, false) => t.accent,
@@ -17,7 +16,6 @@ impl RefboardApp {
         let sr = ctx.screen_rect();
         let left = sr.left();
         let right = sr.right() - INSPECTOR_W * insp_anim;
-        // minimized windows report no size, fitting the board to that ruins the view
         if ctx.input(|i| i.viewport().minimized) != Some(true) && sr.is_positive() {
             self.canvas_rect = Rect::from_min_max(pos2(left, sr.top()), pos2(right.max(left + 40.0), sr.bottom()));
         }
@@ -82,6 +80,7 @@ impl RefboardApp {
 
         self.validate_crop();
         self.stream_textures(ctx);
+        self.tick_reveal(ctx);
         self.tick_peels(ctx);
         let (dx, alpha) = self.board_entrance(ctx);
         self.vp.x += dx;
@@ -152,7 +151,7 @@ impl RefboardApp {
         self.paint_crop(&p);
 
         self.draw_inline_editor(ctx, &p, layer, light);
-        let sorted_idx = self.paint_order();
+        let sorted_idx = if sorted_idx.len() == self.active_board().items.len() { sorted_idx } else { self.paint_order() };
 
         let mut custom_rotate_cursor: Option<(Pos2, f32)> = None;
         let ptr_pos = ctx.input(|i| i.pointer.hover_pos());
@@ -318,14 +317,13 @@ impl RefboardApp {
     pub(super) fn paint_order(&self) -> Vec<usize> {
         let items = &self.active_board().items;
         let mut idx: Vec<usize> = (0..items.len()).collect();
-        idx.sort_by_key(|&i| (items[i].r#type != "section", items[i].z));
+        idx.sort_unstable_by_key(|&i| (items[i].r#type != "section", items[i].z, i));
         idx
     }
 
     pub(super) fn paint_item(&self, p: &Painter, item: &BoardItem, light: bool) {
         let tone = Tone::of(&self.active_board().background);
         let item = &*ink::inked(&self.active_board().items, item, tone);
-        // pictures and text turn themselves, everything else gets spun after the fact
         let spin = item.rotation.abs() > 0.01 && matches!(item.r#type.as_str(), "shape" | "separator" | "swatch" | "palette" | "link" | "stroke");
         if !spin {
             return self.paint_flat(p, item, light);
@@ -363,13 +361,16 @@ impl RefboardApp {
                         Some(ids) => ids.get(aid).map(|n| egui::TextureId::User(n * 2 + item.grayscale as u64)),
                         None => self.tex(aid).map(|t| t.id()),
                     };
-                    if let Some(tex) = tex {
+                    if self.reveal_image(p, item, rect, tex) {
+                    } else if let Some(tex) = tex {
                         self.paint_board_image(p, item, tex, rect);
                     } else {
-                        // its own first colour until it is loaded, so the board does not flash grey
                         let first = self.asset_by_id(aid).and_then(|a| parse_hex(a.palette.first()?));
                         let fill = first.unwrap_or(Color32::from_gray(if light { 0xE4 } else { 0x2A }));
                         p.add(egui::Shape::convex_polygon(rounding::outline(rect, corner, rot), fill, Stroke::NONE));
+                    }
+                    if self.cutting.as_ref() == Some(&item.id) && self.picture_ids.is_none() && rect.width() > 42. && rot.abs() < 0.01 {
+                        paint_progress(p, rect);
                     }
                     if let Some(ref cap) = item.caption {
                         if !cap.is_empty() && sz.x > 60.0 && rot.abs() < 0.01 {
@@ -713,7 +714,6 @@ impl RefboardApp {
         if space { ctrl } else { self.tool == Tool::Zoom }
     }
 
-    // Windows has no magnifier cursor of its own
     fn paint_zoom_cursor(&self, ctx: &egui::Context, p: &Painter, in_canvas: bool, space: bool) {
         let (at, m) = ctx.input(|i| (i.pointer.hover_pos(), i.modifiers));
         let held = matches!(self.interaction, Some(Interaction::Zoom { .. }));
@@ -863,11 +863,14 @@ impl RefboardApp {
         if self.editing_id.is_some() && in_canvas && !over_editor && (primary_pressed || secondary_clicked) {
             self.finish_edit();
         }
-        let sorted_idx = &self.paint_order()[..];
+        let reordered;
+        let sorted_idx = if tool_mode || self.active_board().items.len() != sorted_idx.len() {
+            reordered = self.paint_order();
+            reordered.as_slice()
+        } else { sorted_idx };
         let in_canvas = in_canvas && !tool_mode && (!over_editor || middle_pressed);
         let inking = self.drawing();
         let zooming = self.zooming(ctrl, space_held);
-        // nothing else starts before the stroke ends
         let stroking = matches!(self.interaction, Some(Interaction::Ink { .. } | Interaction::Erase { .. }));
 
         if let ([id], None, None, None) = (self.selected.as_slice(), &self.editing_id, &self.interaction, &self.popup) {
@@ -884,7 +887,7 @@ impl RefboardApp {
             if let Some(pos) = ptr_pos {
                 if let Some(hx) = self.hit_image_swatch(sorted_idx, pos) {
                     self.popup_opened_at = Instant::now();
-                    self.popup = Some(Popup::SwatchMenu { pos, hex: hx });
+                    self.popup = Some(Popup::Swatch { pos, hex: hx });
                 } else {
                     let hit = hit_test_top_idx(&self.active_board().items, sorted_idx, self.screen_to_world(pos), ink::REACH / self.vp.zoom)
                         .map(|i| i.id.clone());
@@ -897,7 +900,7 @@ impl RefboardApp {
                         }
                     }
                     self.popup_opened_at = Instant::now();
-                    self.popup = Some(Popup::ContextMenu {
+                    self.popup = Some(Popup::Context {
                         pos,
                         item_id: hit,
                         world_pt: self.screen_to_world(pos),
@@ -961,7 +964,6 @@ impl RefboardApp {
             if over_plus.is_some() {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
             } else if zooming {
-                // painted with the board
             } else if space_held || self.tool == Tool::Pan {
                 ctx.set_cursor_icon(CursorIcon::Grab);
             } else if self.has_tools() && self.tool != Tool::Select {
@@ -1268,7 +1270,6 @@ impl RefboardApp {
                     let (sx, sy) = handle.sx_sy();
                     let (min_w, min_h) = (ow.clamp(1.0, 32.0), oh.clamp(1.0, 24.0));
                     let lock = if *keep_aspect { !shift } else { shift };
-                    // from the centre both sides move
                     let (ldx, ldy) = if alt { (ldx * 2.0, ldy * 2.0) } else { (ldx, ldy) };
 
                     let mut nw = if sx != 0.0 { (ow + sx * ldx).max(min_w) } else { ow };

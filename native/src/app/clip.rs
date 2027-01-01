@@ -3,7 +3,6 @@ use super::*;
 use crate::crop;
 use crate::picture;
 
-// pasted copies step aside by this much
 const STEP: f32 = 24.0;
 const MAX_SIDE: u32 = 4096;
 const MAX_AREA: u64 = 16_000_000;
@@ -124,7 +123,6 @@ impl RefboardApp {
         }
     }
 
-    /// Leaves the originals and gives their copies to the hand.
     pub(super) fn drag_copies(&mut self, held: &mut [DragItem], still: &mut Vec<Rect>) {
         let all = &self.active_board().items;
         let picked: Vec<BoardItem> =

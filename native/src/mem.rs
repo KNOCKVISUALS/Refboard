@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 static DECODE: Mutex<()> = Mutex::new(());
 
-// one big decode at a time, they eat a lot of ram
 pub fn decode_turn() -> MutexGuard<'static, ()> {
     DECODE.lock().unwrap_or_else(|e| e.into_inner())
 }

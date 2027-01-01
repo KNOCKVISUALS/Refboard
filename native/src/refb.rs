@@ -45,7 +45,6 @@ fn base_name(name: &str) -> Option<String> {
 
 pub fn export(board: &Board, assets: &[Asset], assets_dir: &Path, dest: &Path) -> Result<usize, String> {
     let mut tmp = dest.as_os_str().to_owned();
-    // write next to it first so a crash cant ruin the old file
     tmp.push(".part");
     let tmp = PathBuf::from(tmp);
     let res = write_archive(board, assets, assets_dir, &tmp)

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::win32::{RELEASE_KEYS, WINDOW_RADIUS};
+use crate::win32::RELEASE_KEYS;
 
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
@@ -49,23 +49,8 @@ pub fn set_window_opacity(view: isize, opacity: f32) {
 
 pub fn set_window_icons(_view: isize) {}
 
-pub fn set_rounded_corners(view: isize, round: bool) -> bool {
-    unsafe {
-        let Some(w) = window(view) else { return false };
-        let view = view as *mut AnyObject;
-        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
-        let _: () = msg_send![w, setOpaque: false];
-        let _: () = msg_send![w, setBackgroundColor: clear];
-        let _: () = msg_send![view, setWantsLayer: true];
-        let layer: *mut AnyObject = msg_send![view, layer];
-        if layer.is_null() {
-            return false;
-        }
-        let _: () = msg_send![layer, setCornerRadius: if round { WINDOW_RADIUS as f64 } else { 0.0 }];
-        let _: () = msg_send![layer, setMasksToBounds: true];
-        let _: () = msg_send![w, invalidateShadow];
-    }
-    true
+pub fn set_rounded_corners(_view: isize, round: bool) -> bool {
+    round
 }
 
 pub fn sync_window_style(view: isize, _opacity: f32, click_through: bool) -> bool {

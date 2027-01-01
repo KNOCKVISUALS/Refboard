@@ -7,7 +7,6 @@ use std::f32::consts::{FRAC_PI_2, PI};
 const SLICES: usize = 14;
 const UNROLL: f32 = 0.36;
 const FACE_DOWN: f32 = 0.62;
-// more than this at once just looks messy
 const AT_ONCE: usize = 10;
 
 #[derive(Clone, Copy)]
@@ -372,7 +371,7 @@ fn paint_sheet(p: &Painter, rect: Rect, rad: f32, sheet: &[Mesh; 2], writing: Op
     let side = curl.dir.rot90();
 
     let mut bend = |m: &Mesh, out: &mut Vec<Mesh>, paper: bool| {
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let v = [0, 1, 2].map(|k| {
                 let v = m.vertices[t[k] as usize];
                 V { pos: v.pos, uv: v.uv, color: v.color, s: b.along(v.pos) }
