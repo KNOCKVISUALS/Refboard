@@ -8,7 +8,7 @@
 **To draw a fox, you look at pictures of foxes. Refboard puts them in one window and keeps it in front while you draw.**
 
 <a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
-<a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Mac-3.9.0.dmg"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 Free for Windows and Mac. The Mac version needs macOS 11 or later.
 
@@ -67,7 +67,7 @@ Press <kbd>B</kbd> for the brush or <kbd>E</kbd> for the eraser. Drag **Size** o
 The fox sits like the one in the old print. The moon came from another print.
 
 <a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe"><img src="docs/download-windows.svg" height="52" alt="Download for Windows"></a>&nbsp;
-<a href="#install"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
+<a href="https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Mac-3.9.0.dmg"><img src="docs/download-mac.svg" height="52" alt="Download for Mac"></a>
 
 <details>
 <summary>More that Refboard can do</summary>
@@ -92,13 +92,7 @@ Version 3.9.0. [All downloads](https://github.com/KNOCKVISUALS/Refboard/releases
 
 **Windows.** Download the [installer](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Setup-3.9.0.exe) and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
-**Mac.** Open Terminal and paste this line. It works on Apple silicon and Intel.
-
-```
-curl -fsSL https://github.com/KNOCKVISUALS/Refboard/releases/latest/download/install-mac.sh | bash
-```
-
-You can also download the `.pkg` from [the latest release](https://github.com/KNOCKVISUALS/Refboard/releases/latest). Apple has not checked the app, so macOS blocks it the first time. Open it once, then choose **Open Anyway** in System Settings > Privacy & Security.
+**Mac.** Download the [Mac disk image](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Mac-3.9.0.dmg). Open the DMG and drag **Refboard** to **Applications**. Eject the disk image, then open **Refboard** from Applications. The same download works on Apple silicon and Intel Macs.
 
 Refboard looks for a new version once a day and downloads it, and you choose when to restart. You can turn this off in Settings > Updates.
 

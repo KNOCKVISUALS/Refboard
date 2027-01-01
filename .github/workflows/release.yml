@@ -80,4 +80,4 @@ jobs:
         run: |
           cd files
           gh release create "v$VERSION" --verify-tag --latest --title "Refboard $VERSION" --notes-file ../docs/release-notes.md \
-            "Refboard-Setup-$VERSION.exe" "Refboard-Mac-$VERSION.pkg" "Refboard-Mac-$VERSION.dmg" "Refboard-Mac-$VERSION.zip" install-mac.sh
+            "Refboard-Setup-$VERSION.exe" "Refboard-Mac-$VERSION.dmg" "Refboard-Mac-$VERSION.zip"

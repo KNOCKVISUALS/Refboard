@@ -35,10 +35,9 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 native/macos/bundle.sh
 ```
 
-This makes four things in `dist-installer`, for Apple silicon and Intel (macOS 11 or later):
+The build creates three files in `dist-installer`, for Apple silicon and Intel (macOS 11 or later):
 
 - `Refboard.app`
-- `Refboard-Mac-x.y.z.pkg`, the installer
 - `Refboard-Mac-x.y.z.dmg`, to drag from
 - `Refboard-Mac-x.y.z.zip`, for the updater in the app
 
@@ -50,10 +49,10 @@ The app checks this repository's GitHub releases once a day (Settings > Updates)
 
 1. Set `version` in `native/Cargo.toml` and `AppVersion` in `native/installer.iss`, and run `cargo check` to update `Cargo.lock`.
 2. Write what is new in `docs/release-notes.md`.
-3. Update the three Windows download links and the Install version in `README.md`. Check the version in each documentation page.
+3. Update the Windows and Mac download links and the Install version in `README.md`. Check the version in each documentation page.
 4. Commit the release changes. Push the commit and its matching tag. The tag for this release is `v3.9.0`.
 
-The tag starts the "Build and release" workflow. It tests and builds the Windows installer and the Mac files, installs both, and then publishes the release with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.pkg`, `Refboard-Mac-x.y.z.dmg`, `Refboard-Mac-x.y.z.zip` and `install-mac.sh`. If one step fails, nothing is published. If GitHub had no free Mac ("The job was not acquired by Runner"), choose "Re-run failed jobs" on the page of the run. Pull requests run the same steps without the release.
+The tag starts the "Build and release" workflow. It tests and builds the Windows installer and the Mac files, installs both, and then publishes the release with `Refboard-Setup-x.y.z.exe`, `Refboard-Mac-x.y.z.dmg` and `Refboard-Mac-x.y.z.zip`. If one step fails, nothing is published. If GitHub had no free Mac ("The job was not acquired by Runner"), choose "Re-run failed jobs" on the page of the run. Pull requests run the same steps without the release.
 
 
 ## Background removal model

@@ -35,9 +35,8 @@ From `native/`: `cargo run`, `cargo test`, `cargo build --release`.
 | `Cargo.toml` | Dependencies and version (`installer.iss` has its own `AppVersion`) |
 | `build.rs` | Windows exe icon and version info |
 | `installer.iss` | Windows installer and update |
-| `macos/bundle.sh`, `macos/Info.plist` | Mac `.app`, `.pkg`, `.dmg` and `.zip` |
-| `macos/install.sh` | One-line Mac install without the Gatekeeper block (attached to releases as `install-mac.sh`) |
-| `macos/check.swift` | Uses the finished Mac app and takes screenshots |
+| `macos/bundle.sh`, `macos/Info.plist` | Mac `.app`, `.dmg` and `.zip` |
+| `macos/check-dmg.sh`, `macos/check.swift` | Verify the DMG, run the app and take screenshots on GitHub runners |
 | `assets/` | Icons, installer artwork, the two ONNX models and class names |
 | `tools/build-windows.ps1` | Windows release build with local source paths removed |
 | `tools/prepare_isnet.py` | Prepares the background removal model |

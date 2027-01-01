@@ -42,31 +42,4 @@ ln -s /Applications "$work/dmg/Applications"
 hdiutil create -quiet -ov -volname Refboard -srcfolder "$work/dmg" -format UDZO "$out/Refboard-Mac-$version.dmg"
 rm -f "$out/Refboard-Mac-$version.zip"
 ditto -c -k --keepParent "$app" "$out/Refboard-Mac-$version.zip"
-mkdir -p "$work/root" "$work/scripts"
-ditto "$app" "$work/root/Refboard.app"
-pkgbuild --analyze --root "$work/root" "$work/component.plist" >/dev/null
-plutil -replace 0.BundleIsRelocatable -bool NO "$work/component.plist"
-cat > "$work/scripts/postinstall" <<'SH'
-#!/bin/sh
-user=$(stat -f %Su /dev/console)
-[ "$user" = root ] || chown -R "$user" "$2/Refboard.app"
-SH
-chmod +x "$work/scripts/postinstall"
-pkgbuild --root "$work/root" --component-plist "$work/component.plist" --scripts "$work/scripts" \
-  --identifier com.refboard.desktop --version "$version" --install-location /Applications \
-  "$work/app.pkg"
-cat > "$work/distribution.xml" <<XML
-<?xml version="1.0" encoding="utf-8"?>
-<installer-gui-script minSpecVersion="2">
-  <title>Refboard</title>
-  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
-  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
-  <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
-  <choices-outline><line choice="app"/></choices-outline>
-  <choice id="app" title="Refboard"><pkg-ref id="com.refboard.desktop"/></choice>
-  <pkg-ref id="com.refboard.desktop" version="$version">app.pkg</pkg-ref>
-</installer-gui-script>
-XML
-productbuild --distribution "$work/distribution.xml" --package-path "$work" "$out/Refboard-Mac-$version.pkg"
-cp macos/install.sh "$out/install-mac.sh"
 ls -lh "$out"

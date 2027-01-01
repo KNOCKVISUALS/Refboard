@@ -25,38 +25,24 @@ jobs:
         run: |
           otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -w sdk
           test "$(otool -arch all -l dist-installer/Refboard.app/Contents/MacOS/refboard-native | grep -cE 'sdk 26')" = 2
-      - name: The package is for both kinds of Mac
+      - name: Check the app from the DMG
+        run: bash native/macos/check-dmg.sh
+      - name: Verify the updater ZIP
         run: |
-          pkgutil --expand dist-installer/Refboard-Mac-*.pkg expanded
-          grep 'hostArchitectures="arm64,x86_64"' expanded/Distribution
-          lipo dist-installer/Refboard.app/Contents/MacOS/refboard-native -verify_arch arm64 x86_64
-      - name: Install the package
-        run: |
-          sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
-          codesign --verify --deep --strict /Applications/Refboard.app
-          owner=$(stat -f %Su /Applications/Refboard.app)
-          echo "owned by $owner"
-          test "$owner" = "$(stat -f %Su /dev/console)"
+          ditto -x -k dist-installer/Refboard-Mac-*.zip "$RUNNER_TEMP/update"
+          codesign --verify --deep --strict "$RUNNER_TEMP/update/Refboard.app"
+          cmp /Applications/Refboard.app/Contents/MacOS/refboard-native "$RUNNER_TEMP/update/Refboard.app/Contents/MacOS/refboard-native"
       - name: Use it
         run: |
           defaults write com.apple.dock autohide -bool true && killall Dock
-          swift native/macos/check.swift dist-installer/Refboard.app shots
-      - name: Install with the script
-        run: |
-          sudo rm -rf /Applications/Refboard.app
-          REFBOARD_URL="file://$(ls "$PWD"/dist-installer/Refboard-Mac-*.zip)" bash dist-installer/install-mac.sh
-          sleep 8
-          pgrep -x refboard-native
-          ! xattr -p com.apple.quarantine /Applications/Refboard.app
+          swift native/macos/check.swift /Applications/Refboard.app shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Refboard-Mac
           path: |
-            dist-installer/*.pkg
             dist-installer/*.dmg
-            dist-installer/*.zip
-            dist-installer/install-mac.sh
+            dist-installer/Refboard-Mac-*.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,7 +59,8 @@ jobs:
         with:
           name: Refboard-Mac
           path: dist-installer
-      - run: sudo installer -pkg dist-installer/Refboard-Mac-*.pkg -target /
+      - name: Check the app from the DMG
+        run: bash native/macos/check-dmg.sh
       - name: Use it
         run: |
           defaults write com.apple.dock autohide -bool true && killall Dock

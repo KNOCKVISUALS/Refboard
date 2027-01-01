@@ -17,10 +17,5 @@
 Boards with drawings need version 3.8.0 or later.
 
 ## Install on a Mac
-Paste this in Terminal:
 
-```
-curl -fsSL https://github.com/KNOCKVISUALS/Refboard/releases/latest/download/install-mac.sh | bash
-```
-
-You can also use the .pkg. Apple has not checked the app, so macOS blocks it the first time. Open it once, then choose Open Anyway in System Settings > Privacy & Security.
+Download the [Mac disk image](https://github.com/KNOCKVISUALS/Refboard/releases/download/v3.9.0/Refboard-Mac-3.9.0.dmg). Open the DMG and drag **Refboard** to **Applications**. Eject the disk image, then open **Refboard** from Applications. The same download works on Apple silicon and Intel Macs.
