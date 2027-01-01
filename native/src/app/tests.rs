@@ -1575,11 +1575,22 @@ fn the_frame_rate_is_a_setting_and_lets_the_app_sleep() {
     assert!(!shown(&mut r), "off means off, also with the pointer there");
     r.key(Key::F, Modifiers::CTRL | Modifiers::SHIFT);
     assert!(r.app.state.settings.show_fps && shown(&mut r));
-    for _ in 0..24 {
+    // let the tooltip close before measuring idle frames
+    r.hover(pos2(600.0, 400.0));
+    let mut idle = 0;
+    for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(120));
-        r.frame_after(3.0, vec![]);
+        r.frame_after(0.12, vec![]);
+        if r.sleep() > Duration::from_millis(600) {
+            idle += 1;
+            if idle == 3 {
+                break;
+            }
+        } else {
+            idle = 0;
+        }
     }
-    assert!(r.sleep() > Duration::from_millis(600), "{:?}", r.sleep());
+    assert_eq!(idle, 3, "frame counter still requests a repaint in {:?}", r.sleep());
     let old = r#"{"gridMode":"dots"}"#;
     assert!(!serde_json::from_str::<crate::model::Settings>(old).unwrap().show_fps);
 }

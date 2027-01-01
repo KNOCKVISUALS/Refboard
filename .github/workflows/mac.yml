@@ -16,7 +16,7 @@ jobs:
         working-directory: native
 
   app:
-    runs-on: macos-26
+    runs-on: ${{ github.ref_type == 'tag' && 'macos-26' || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v5
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
